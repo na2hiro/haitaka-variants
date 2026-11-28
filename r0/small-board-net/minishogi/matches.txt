@@ -13,3 +13,4 @@ minishogi kf3-deep-vs-kf2 games 512 A score 0.5049 W-L-D 258 253 1 pairedElo 3.4
 minishogi kf3-deep-vs-kf3 games 512 A score 0.4688 W-L-D 239 271 2 pairedElo -21.7 [-35.8, -7.7] fallbacks A/B 0 0 nps A/B 489011/488435 depth A/B 11 12
 minishogi kf4-vs-hc games 512 A score 0.6465 W-L-D 331 181 0 pairedElo 104.9 [83.2, 126.5] fallbacks A/B 0 0 nps A/B 495763/564650 depth A/B 255 255
 minishogi kf4-vs-kf3 games 512 A score 0.5127 W-L-D 262 249 1 pairedElo 8.8 [-5.8, 23.5] fallbacks A/B 0 0 nps A/B 496535/495381 depth A/B 10 10
+minishogi kf4-vs-fsf games 512 A score 0.3877 W-L-D 196 311 5 pairedElo -79.4 [-98.3, -60.5] fallbacks A/B 0 0 nps A/B 492963/1830867 depth A/B 10 245
