@@ -26,13 +26,26 @@ engine of its own rule.
 | Tenkyo | v1.4 | `tenkyo-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,955 | `0a7e052aff8704b4529f1981e8e760f98c5471427317396244ec869fa5eaa931` | +502 |
 | Tenjiku | v1.4 | `tenjiku-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,956 | `e80faf92282bb79694d3a1480e04c0945aecc6c5476b8674e35e6eb73b35a59a` | +446 |
 
+### Small boards
+
+The ordinary-movement small rules use a plain KingFreeA net sized to their board
+(no donor block) with an L1=128 transformer, so their engines are built with the
+rule feature plus `nnue-l1-128`, for example
+`cargo build -p haitaka_cli --release --features minishogi,nnue-l1-128`.
+The training record is [nnue-small-board-results.md](nnue-small-board-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|
+| Minishogi | v1.4 | `minishogi-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,430 | `3fda937ca636e525492a237f7b35d286c44c3453c111298a40eda8eb2e943762` | +105 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
 Shogitter as "Haitaka NNUE v1.4" and carried in the model id (`annan-v1.4`).
 
-- **format**: the network's shape. `1` is KingFreeA+Donor with L1=256 and 8
-  layer stacks. It goes up only when the engine build must change (new input
+- **format**: the network's shape, counted per rule. `1` is KingFreeA+Donor
+  with L1=256 and 8 layer stacks for the donor rules, and KingFreeA with
+  L1=128 and 8 layer stacks for the small boards. It goes up only when the engine build must change (new input
   features or layer sizes), so nets with the same format load into the same
   engine build of their rule.
 - **generation**: the self-play generation the net was trained through (the
