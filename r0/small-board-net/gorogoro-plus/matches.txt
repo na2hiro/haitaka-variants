@@ -1,0 +1,9 @@
+gorogoro-plus hc-vs-fsf games 512 A score 0.0488 W-L-D 25 487 0 pairedElo -515.8 [-584.0, -447.7] fallbacks A/B 0 0 nps A/B 200514/1315554 depth A/B 9 245
+gorogoro-plus kf1-vs-hc games 512 A score 0.7256 W-L-D 371 140 1 pairedElo 168.9 [139.7, 198.1] fallbacks A/B 0 0 nps A/B 342403/232563 depth A/B 10 10
+gorogoro-plus kf1-vs-fsf games 512 A score 0.0918 W-L-D 47 465 0 pairedElo -398.1 [-447.6, -348.6] fallbacks A/B 0 0 nps A/B 320461/1359137 depth A/B 255 245
+gorogoro-plus kf2-vs-hc games 512 A score 0.7520 W-L-D 383 125 4 pairedElo 192.7 [163.4, 221.9] fallbacks A/B 0 0 nps A/B 370928/260767 depth A/B 11 10
+gorogoro-plus kf2-vs-kf1 games 512 A score 0.6045 W-L-D 307 200 5 pairedElo 73.7 [51.1, 96.3] fallbacks A/B 0 0 nps A/B 363467/359914 depth A/B 9 10
+gorogoro-plus kf3-vs-hc games 512 A score 0.8115 W-L-D 414 95 3 pairedElo 253.6 [220.0, 287.2] fallbacks A/B 0 0 nps A/B 370369/254368 depth A/B 255 255
+gorogoro-plus kf3-vs-kf2 games 512 A score 0.5342 W-L-D 268 233 11 pairedElo 23.8 [1.1, 46.4] fallbacks A/B 0 0 nps A/B 364910/362583 depth A/B 16 255
+gorogoro-plus kf4-vs-hc games 512 A score 0.8105 W-L-D 414 96 2 pairedElo 252.5 [219.0, 286.0] fallbacks A/B 0 0 nps A/B 389739/267835 depth A/B 255 255
+gorogoro-plus kf4-vs-kf3 games 512 A score 0.5664 W-L-D 287 219 6 pairedElo 46.4 [22.8, 70.1] fallbacks A/B 0 0 nps A/B 370104/372324 depth A/B 10 11

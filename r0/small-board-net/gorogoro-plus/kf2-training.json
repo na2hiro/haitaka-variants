@@ -1,0 +1,93 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf2",
+  "l1": 128,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "gorogoro-plus",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 18432,
+  "max_steps": 18432,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 18432,
+ "bestValLoss": 0.0002731832961712599,
+ "nnueBytes": 309231,
+ "trainRows": 11813041,
+ "valRows": 71306,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.0007482730762040167,
+   "valMae": 337.01588751297226
+  },
+  {
+   "epoch": 6,
+   "step": 4096,
+   "trainLoss": 0.0004408299387606007,
+   "valLoss": 0.0003266935534116725,
+   "valMae": 226.28541777690518,
+   "lr": 0.0013343239426004043,
+   "elapsedSec": 197.45021414756775
+  },
+  {
+   "epoch": 12,
+   "step": 8192,
+   "trainLoss": 0.000315977716560667,
+   "valLoss": 0.00029316166580603585,
+   "valMae": 213.79935769780946,
+   "lr": 0.0009052140161567027,
+   "elapsedSec": 391.9044659137726
+  },
+  {
+   "epoch": 18,
+   "step": 12288,
+   "trainLoss": 0.00029279626664902025,
+   "valLoss": 0.00027770116894092515,
+   "valMae": 206.57685538383868,
+   "lr": 0.0004147559357480318,
+   "elapsedSec": 586.3179478645325
+  },
+  {
+   "epoch": 23,
+   "step": 16384,
+   "trainLoss": 0.00028271332502072255,
+   "valLoss": 0.0002740563554968335,
+   "valMae": 205.21268897427987,
+   "lr": 9.39764606219579e-05,
+   "elapsedSec": 781.0480818748474
+  },
+  {
+   "epoch": 26,
+   "step": 18432,
+   "trainLoss": 0.0002797590003069672,
+   "valLoss": 0.0002731832961712599,
+   "valMae": 204.8963113202255,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 878.3551750183105
+  }
+ ]
+}
