@@ -38,6 +38,7 @@ The training record is [nnue-small-board-results.md](nnue-small-board-results.md
 |---|---|---|---|---|---:|---|---:|
 | Minishogi | v1.4 | `minishogi-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,430 | `3fda937ca636e525492a237f7b35d286c44c3453c111298a40eda8eb2e943762` | +105 |
 | Judkins | v1.4 | `judkins-v1.4` | kf4 | KingFreeA (6x6), L1=128 | 343,788 | `f292b8201af8c55d1e32cc7076f8002dd06ca0f700d4f82123c28f02d6068e6c` | +108 |
+| Gorogoro | v1.4 | `gorogoro-v1.4` | kf4 | KingFreeA (5x6), L1=128 | 309,229 | `e4350352258547adffb21db6392d681079184800cacb9e1855724ec30f57ea72` | +358 |
 
 ### Versions
 
