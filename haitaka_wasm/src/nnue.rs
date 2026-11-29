@@ -50,11 +50,36 @@ const DONOR_PAIR_BLOCK_HASH: u32 = 0x467cdf71;
 const DONOR_KNIGHT8_BLOCK_HASH: u32 = 0x3cc37189;
 #[cfg(feature = "anki")]
 const DONOR_KNIGHT8_ANKI_BLOCK_HASH: u32 = DONOR_KNIGHT8_BLOCK_HASH ^ 0x6a09_e667;
-/// Small-board KingFreeA tail: mixes the rule ID and the board size into the
-/// feature-set hash, so a net only loads into the engine of its own small rule.
-#[cfg(feature = "small-board")]
+/// Shogitter rule ID of a plain-KingFreeA build: the selected small board, or the
+/// 9x9 win-condition rule (those share the standard `SelectedRule`).
+#[cfg(feature = "plain-king-free")]
+const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
+    haitaka::SelectedRule::RULE_ID
+} else {
+    let mut id = 0u32;
+    let rules: [(bool, u32); 6] = [
+        (cfg!(feature = "oute"), 34),
+        (cfg!(feature = "sanmaime"), 35),
+        (cfg!(feature = "inochinotokin"), 152),
+        (cfg!(feature = "shihonkangen"), 53),
+        (cfg!(feature = "ningenshogi"), 144),
+        (cfg!(feature = "tennouzan"), 172),
+    ];
+    let mut i = 0;
+    while i < rules.len() {
+        if rules[i].0 {
+            id = id.wrapping_mul(0x0100_0193) ^ rules[i].1;
+        }
+        i += 1;
+    }
+    id
+};
+/// Plain KingFreeA tail (small boards and the 9x9 win-condition rules): mixes the
+/// rule ID and the board size into the feature-set hash, so a net only loads into
+/// the engine of its own rule.
+#[cfg(feature = "plain-king-free")]
 const SMALL_BOARD_BLOCK_HASH: u32 = 0x534d_4231
-    ^ (haitaka::SelectedRule::RULE_ID).wrapping_mul(0x9e37_79b1)
+    ^ PLAIN_RULE_ID.wrapping_mul(0x9e37_79b1)
     ^ ((FILES as u32) << 8 | RANKS as u32);
 /// Number of values in each perspective's feature-transformer accumulator.
 ///
@@ -253,13 +278,13 @@ const HALFKAV2_DONOR_KNIGHT8_FEATURE_SET_HASH: u32 =
     composite_feature_set_hash(HALFKAV2_FEATURE_SET_HASH, DONOR_KNIGHT8_MODE_BLOCK_HASH);
 const HALFKAV2_DONOR_SINGLE_NETWORK_HASH: u32 =
     network_hash(HALFKAV2_DONOR_SINGLE_FEATURE_SET_HASH);
-#[cfg(feature = "small-board")]
+#[cfg(feature = "plain-king-free")]
 const KING_FREE_A_SMALL_FEATURE_SET_HASH: u32 =
     composite_feature_set_hash(KING_FREE_A_FEATURE_SET_HASH, SMALL_BOARD_BLOCK_HASH);
-// Never matched outside small-board builds (the family is unsupported there).
-#[cfg(not(feature = "small-board"))]
+// Never matched outside plain-KingFreeA builds (the family is unsupported there).
+#[cfg(not(feature = "plain-king-free"))]
 const KING_FREE_A_SMALL_FEATURE_SET_HASH: u32 = 0;
-#[cfg(feature = "small-board")]
+#[cfg(feature = "plain-king-free")]
 const KING_FREE_A_SMALL_NETWORK_HASH: u32 = network_hash(KING_FREE_A_SMALL_FEATURE_SET_HASH);
 #[cfg_attr(
     not(any(
@@ -309,7 +334,7 @@ enum FeatureFamily {
     KingZone9ADonorSingle,
     KingFreeADonorPair,
     KingFreeADonorKnight8,
-    /// KingFreeA without a donor block, sized to a small board.
+    /// KingFreeA without a donor block (sized to the board of a small rule).
     KingFreeA,
 }
 
@@ -369,7 +394,7 @@ impl FeatureFamily {
             KING_FREE_A_DONOR_KNIGHT8_NETWORK_HASH => Some(Self::KingFreeADonorKnight8),
             #[cfg(feature = "anki")]
             HALFKAV2_DONOR_KNIGHT8_NETWORK_HASH => Some(Self::HalfKAv2DonorKnight8),
-            #[cfg(feature = "small-board")]
+            #[cfg(feature = "plain-king-free")]
             KING_FREE_A_SMALL_NETWORK_HASH => Some(Self::KingFreeA),
             _ => None,
         }
@@ -530,7 +555,7 @@ pub const KING_ZONE9_A_DONOR_SINGLE_FEATURES: usize =
 pub const KING_FREE_A_BASE_FEATURES: usize = KING_FREE_BASE_FEATURES;
 pub const KING_FREE_A_DONOR_PAIR_FEATURE_NAME: &str = "KingFreeA+DonorPairSlots";
 pub const KING_FREE_A_DONOR_KNIGHT8_FEATURE_NAME: &str = "KingFreeA+DonorKnight8Slots";
-/// Small-board KingFreeA (no donor block).
+/// Plain KingFreeA (no donor block): the small boards and the 9x9 win-condition rules.
 pub const KING_FREE_A_FEATURE_NAME: &str = "KingFreeA";
 
 /// The KingFreeA family of this build's donor rule: the single-donor rules use
@@ -540,9 +565,13 @@ pub const KING_FREE_A_FEATURE_NAME: &str = "KingFreeA";
 const KING_FREE_BUILD_FAMILY: FeatureFamily = FeatureFamily::KingFreeADonorPair;
 #[cfg(feature = "anki")]
 const KING_FREE_BUILD_FAMILY: FeatureFamily = FeatureFamily::KingFreeADonorKnight8;
-#[cfg(feature = "small-board")]
+#[cfg(all(feature = "plain-king-free", not(feature = "donor-category")))]
 const KING_FREE_BUILD_FAMILY: FeatureFamily = FeatureFamily::KingFreeA;
-#[cfg(not(any(feature = "antouzai", feature = "anki", feature = "small-board")))]
+#[cfg(not(any(
+    feature = "antouzai",
+    feature = "anki",
+    all(feature = "plain-king-free", not(feature = "donor-category"))
+)))]
 const KING_FREE_BUILD_FAMILY: FeatureFamily = FeatureFamily::KingFreeADonorSingle;
 /// Transformer rows of this build's KingFreeA family.
 pub const KING_FREE_BUILD_FEATURES: usize = KING_FREE_BUILD_FAMILY.num_real_features();
@@ -2697,7 +2726,9 @@ const fn family_supported_by_build(family: FeatureFamily) -> bool {
         FeatureFamily::KingZone9ADonorSingle => cfg!(feature = "anhoku"),
         FeatureFamily::KingFreeADonorPair => cfg!(feature = "antouzai"),
         FeatureFamily::KingFreeADonorKnight8 => cfg!(feature = "anki"),
-        FeatureFamily::KingFreeA => cfg!(feature = "small-board"),
+        FeatureFamily::KingFreeA => {
+            cfg!(all(feature = "plain-king-free", not(feature = "donor-category")))
+        }
     }
 }
 
@@ -4146,7 +4177,12 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "small-board", not(target_arch = "wasm32")))]
+#[cfg(all(
+    test,
+    feature = "plain-king-free",
+    not(feature = "donor-category"),
+    not(target_arch = "wasm32")
+))]
 mod small_board_tests {
     use super::*;
     use rand::prelude::IndexedRandom;
@@ -4235,6 +4271,7 @@ mod small_board_tests {
         assert!(checked > 5_000, "only {checked} moves checked");
     }
 
+    #[cfg(feature = "small-board")]
     #[test]
     fn nine_by_nine_networks_are_rejected() {
         let mut bytes = Vec::new();
@@ -4248,5 +4285,30 @@ mod small_board_tests {
         // A KingFreeA header of this rule is accepted up to the (missing) body.
         let error = NnueModel::from_bytes(&bytes).unwrap_err().to_string();
         assert!(!error.contains("NNUE_UNSUPPORTED_RULESET"), "{error}");
+    }
+
+    /// A 9x9 win-condition build reads its own KingFreeA header, and the header
+    /// differs from every other plain rule's.
+    #[cfg(not(feature = "small-board"))]
+    #[test]
+    fn win_condition_builds_read_their_own_king_free_header() {
+        assert_eq!(SQUARES, 81);
+        assert_eq!(KING_FREE_BUILD_FEATURES, 1944);
+        assert!(KING_FREE_BUILD_SUPPORTED);
+        assert_ne!(PLAIN_RULE_ID, 0);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&VERSION.to_le_bytes());
+        bytes.extend_from_slice(&KING_FREE_A_SMALL_NETWORK_HASH.to_le_bytes());
+        let error = NnueModel::from_bytes(&bytes).unwrap_err().to_string();
+        assert!(!error.contains("not supported"), "{error}");
+        for other in [34u32, 35, 152, 53, 144, 172] {
+            if other == PLAIN_RULE_ID {
+                continue;
+            }
+            let tail = 0x534d_4231 ^ other.wrapping_mul(0x9e37_79b1) ^ (9 << 8 | 9);
+            let hash = network_hash(composite_feature_set_hash(KING_FREE_A_FEATURE_SET_HASH, tail));
+            assert_ne!(hash, KING_FREE_A_SMALL_NETWORK_HASH);
+            assert_eq!(FeatureFamily::from_network_hash(hash), None);
+        }
     }
 }

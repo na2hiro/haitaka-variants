@@ -3,7 +3,8 @@
 # (mbp is reserved for ML; evaluation matches run on another host.)
 # usage: small_net_rule_pipeline.sh <rule> [jobs=8] [threads=8] [generations=4]
 # SRC (source tree, default ~/proj/hv-donors) and TGT (cargo target dir) can be overridden; L1 sets
-# the transformer width (256 by default, 128 for the small boards).
+# the transformer width (256 by default, 128 for the small boards). SFNN=1 also builds this
+# rule's sfnn_usi for matches against TuyouraOu11 micro.
 # g1 is taught by the handcrafted eval, each later generation by the previous net. Every
 # net is trained from scratch on all data so far for ~25 epochs and exported from its
 # last checkpoint (~25 epochs, at least 1024 steps).
@@ -31,6 +32,11 @@ if [ ! -x $LEARN ]; then
   # The CLI is built alongside: the evaluation matches run this rule's haitaka_cli.
   (cd $SRC && CARGO_TARGET_DIR=$TGT cargo build -q --release -p haitaka_learn -p haitaka_cli --features $R,nnue-l1-$L1) > build.log 2>&1 \
      || { log "build failed"; tail -20 build.log; exit 1; }
+fi
+# Rules whose Shogitter default is SFNN are also matched against it (sfnn_usi, same rule build).
+if [ "${SFNN:-0}" = 1 ] && [ ! -x $TGT/release/examples/sfnn_usi ]; then
+  (cd $SRC && CARGO_TARGET_DIR=$TGT cargo build -q --release -p haitaka_wasm --example sfnn_usi --features $R,nnue-l1-$L1) >> build.log 2>&1 \
+     || { log "sfnn_usi build failed"; tail -20 build.log; exit 1; }
 fi
 
 generate() { # name games seed nodes [teacher]
