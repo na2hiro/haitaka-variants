@@ -37,6 +37,7 @@ The training record is [nnue-small-board-results.md](nnue-small-board-results.md
 | Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) |
 |---|---|---|---|---|---:|---|---:|
 | Minishogi | v1.4 | `minishogi-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,430 | `3fda937ca636e525492a237f7b35d286c44c3453c111298a40eda8eb2e943762` | +105 |
+| Judkins | v1.4 | `judkins-v1.4` | kf4 | KingFreeA (6x6), L1=128 | 343,788 | `f292b8201af8c55d1e32cc7076f8002dd06ca0f700d4f82123c28f02d6068e6c` | +108 |
 
 ### Versions
 
