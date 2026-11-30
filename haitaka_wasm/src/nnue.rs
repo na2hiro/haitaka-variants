@@ -78,9 +78,8 @@ const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
 /// rule ID and the board size into the feature-set hash, so a net only loads into
 /// the engine of its own rule.
 #[cfg(feature = "plain-king-free")]
-const SMALL_BOARD_BLOCK_HASH: u32 = 0x534d_4231
-    ^ PLAIN_RULE_ID.wrapping_mul(0x9e37_79b1)
-    ^ ((FILES as u32) << 8 | RANKS as u32);
+const SMALL_BOARD_BLOCK_HASH: u32 =
+    0x534d_4231 ^ PLAIN_RULE_ID.wrapping_mul(0x9e37_79b1) ^ ((FILES as u32) << 8 | RANKS as u32);
 /// Number of values in each perspective's feature-transformer accumulator.
 ///
 /// NNUE files must be serialized for the same width as the runtime. The width
@@ -2727,7 +2726,10 @@ const fn family_supported_by_build(family: FeatureFamily) -> bool {
         FeatureFamily::KingFreeADonorPair => cfg!(feature = "antouzai"),
         FeatureFamily::KingFreeADonorKnight8 => cfg!(feature = "anki"),
         FeatureFamily::KingFreeA => {
-            cfg!(all(feature = "plain-king-free", not(feature = "donor-category")))
+            cfg!(all(
+                feature = "plain-king-free",
+                not(feature = "donor-category")
+            ))
         }
     }
 }
@@ -4306,7 +4308,10 @@ mod small_board_tests {
                 continue;
             }
             let tail = 0x534d_4231 ^ other.wrapping_mul(0x9e37_79b1) ^ (9 << 8 | 9);
-            let hash = network_hash(composite_feature_set_hash(KING_FREE_A_FEATURE_SET_HASH, tail));
+            let hash = network_hash(composite_feature_set_hash(
+                KING_FREE_A_FEATURE_SET_HASH,
+                tail,
+            ));
             assert_ne!(hash, KING_FREE_A_SMALL_NETWORK_HASH);
             assert_eq!(FeatureFamily::from_network_hash(hash), None);
         }

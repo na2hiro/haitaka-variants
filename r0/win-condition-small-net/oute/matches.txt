@@ -9,3 +9,4 @@ oute kf3-vs-kf2 games 512 A score 0.6309 W-L-D 323 189 0 pairedElo 93.1 [66.0, 1
 oute kf4-vs-hc games 512 A score 0.8291 W-L-D 424 87 1 pairedElo 274.3 [237.8, 310.9] fallbacks A/B 0 0 nps A/B 614032/698708 depth A/B 6 7
 oute kf4-vs-kf3 games 512 A score 0.5996 W-L-D 307 205 0 pairedElo 70.2 [44.0, 96.3] fallbacks A/B 0 0 nps A/B 566561/547891 depth A/B 7 6
 oute kf4-vs-sfnn games 512 A score 0.8574 W-L-D 439 73 0 pairedElo 311.7 [271.5, 351.8] fallbacks A/B 0 0 nps A/B 604520/228944 depth A/B 6 7
+oute kf4-vs-sfnnw games 512 A score 0.8164 W-L-D 418 94 0 pairedElo 259.2 [223.2, 295.2] fallbacks A/B 0 0 nps A/B 585560/230883 depth A/B 6 7

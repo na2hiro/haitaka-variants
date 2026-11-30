@@ -1,7 +1,7 @@
 # 勝利条件系ルールの小型NNUE計画
 
 - 作成: 2026-11-30
-- 状態: 着手（フェーズ0）
+- 状態: フェーズ0完了、フェーズ1の途中（[学習記録](../docs/nnue-win-condition-results.md)）。王手と命のと金は SFNN に勝ち、切り替える候補。天王山は SFNN に届かず、切り替えない。資本還元と三枚目は学習中
 - 前提: 性能変化系12ルール（KingFreeA+Donor）と5五系5ルール（盤に合わせた KingFreeA）で、自己対局から学習した小型ネットが手書き評価に勝った（[性能変化系](../docs/nnue-small-net-results.md)、[5五系](../docs/nnue-small-board-results.md)）。同じ手順を、9×9 で勝ち方だけが違うルールに使う。
 - 経緯: [5五系の計画](small-net-beyond-donor-plan.md) のフェーズ4
 

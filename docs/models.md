@@ -42,6 +42,21 @@ The training record is [nnue-small-board-results.md](nnue-small-board-results.md
 | Gorogoro Plus | v1.4 | `gorogoro-plus-v1.4` | kf4 | KingFreeA (5x6), L1=128 | 309,234 | `002dea7b14c4af1a9b6bf88c6a1201eebd31882b58a6de1b3f770886482cba87` | +253 |
 | Minishogi Kingin | v1.4 | `minishogi-kingin-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,437 | `f61e9de35b9bae6b49f7132ba0eb9345de78a00b497b42a6de86a44ab5ea62d4` | +200 |
 
+### 9x9 win-condition rules
+
+These rules move like standard shogi and only end differently, so they use a plain
+9x9 KingFreeA net (1,944 rows, no donor block) with an L1=256 transformer. Their
+engines are built with the rule feature plus `nnue-l1-256`, for example
+`cargo build -p haitaka_cli --release --features oute,nnue-l1-256`. They are adopted
+only where they also beat SFNN (TuyouraOu11 micro), Shogitter's default there. The
+training record is [nnue-win-condition-results.md](nnue-win-condition-results.md); the
+Elo values are native ones and the browser margin can be smaller.
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|---:|
+| Oute | v1.4 | `oute-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,673 | `1bb05ac78b5163b2aa0a9f5176e855000bb13769e79efb459463bc3eed2faf00` | +274 | +312 |
+| Inochi no Tokin | v1.4 | `inochinotokin-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,682 | `70887766f99b76bcee7c92f4f7d73eee4ee87a61f68e65672d92c7e5f2c14f09` | +470 | +454 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
@@ -49,7 +64,8 @@ Shogitter as "Haitaka NNUE v1.4" and carried in the model id (`annan-v1.4`).
 
 - **format**: the network's shape, counted per rule. `1` is KingFreeA+Donor
   with L1=256 and 8 layer stacks for the donor rules, and KingFreeA with
-  L1=128 and 8 layer stacks for the small boards. It goes up only when the engine build must change (new input
+  L1=128 and 8 layer stacks for the small boards, and KingFreeA with L1=256 and
+  8 layer stacks for the 9x9 win-condition rules. It goes up only when the engine build must change (new input
   features or layer sizes), so nets with the same format load into the same
   engine build of their rule.
 - **generation**: the self-play generation the net was trained through (the
