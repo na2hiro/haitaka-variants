@@ -3183,6 +3183,28 @@ pub fn search_board_impl_with_eval_mode_and_node_budget_and_training_trace_in_wo
     )
 }
 
+/// Fixed-node SFNN search, for self-play generation.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn search_board_impl_sfnn_with_node_budget_in_workspace(
+    board: &Board,
+    max_nodes: u64,
+    max_depth: u8,
+    model: Arc<SfnnModel>,
+    mode: SearchEvalMode,
+    workspace: &mut SearchWorkspace,
+) -> Result<NodeBudgetSearchSummary, String> {
+    search_board_with_node_budget_in_workspace(
+        board,
+        max_nodes,
+        max_depth,
+        EvaluationStrategy::Sfnn { model, mode },
+        workspace,
+        false,
+    )
+    .map(|(summary, _)| summary)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn search_impl_sfnn(

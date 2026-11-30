@@ -18,9 +18,11 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use haitaka::{Board, Color, GameStatus, Move};
+use haitaka_wasm::sfnn::{MICRO_ARCH, SfnnModel};
 use haitaka_wasm::{
     NnueModel, SearchEvalMode, SearchWorkspace,
     search_board_impl_handcrafted_with_node_budget_in_workspace,
+    search_board_impl_sfnn_with_node_budget_in_workspace,
     search_board_impl_with_eval_mode_and_node_budget_in_workspace,
 };
 use rand::rngs::StdRng;
@@ -49,9 +51,46 @@ pub struct GenerateArgs {
     pub seed: u64,
     pub jobs: usize,
     pub nnue: Option<PathBuf>,
+    /// Directory of a TuyouraOu11 micro model; excludes `nnue`.
+    pub sfnn_dir: Option<PathBuf>,
     pub output: PathBuf,
     /// Games per resumable shard file under `<output>.shards/`.
     pub shard_games: u64,
+}
+
+/// The evaluation behind every search of a run.
+#[derive(Clone)]
+enum Teacher {
+    Handcrafted,
+    Nnue(Arc<NnueModel>),
+    Sfnn(Arc<SfnnModel>),
+}
+
+/// Loads the teacher and returns it with its identity hash. SFNN hashes both of its
+/// files, so a shard is never reused across evaluators.
+fn load_teacher(nnue: Option<&Path>, sfnn_dir: Option<&Path>) -> Result<(Teacher, Option<String>)> {
+    ensure!(
+        nnue.is_none() || sfnn_dir.is_none(),
+        "choose either --nnue or --sfnn-dir"
+    );
+    if let Some(path) = nnue {
+        let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+        let model =
+            NnueModel::from_bytes(&bytes).map_err(|e| anyhow!("load {}: {e}", path.display()))?;
+        return Ok((Teacher::Nnue(Arc::new(model)), Some(sha256_hex(&bytes))));
+    }
+    if let Some(dir) = sfnn_dir {
+        let read = |name: &str| {
+            let path = dir.join(name);
+            fs::read(&path).with_context(|| format!("read {}", path.display()))
+        };
+        let (nn, progress) = (read("nn.bin")?, read("progress.bin")?);
+        let model = SfnnModel::from_bytes(&nn, &progress, MICRO_ARCH)
+            .map_err(|e| anyhow!("load SFNN {}: {e}", dir.display()))?;
+        let sha = format!("sfnn:{}:{}", sha256_hex(&nn), sha256_hex(&progress));
+        return Ok((Teacher::Sfnn(Arc::new(model)), Some(sha)));
+    }
+    Ok((Teacher::Handcrafted, None))
 }
 
 #[derive(Default)]
@@ -77,11 +116,11 @@ fn legal_moves(board: &Board) -> Vec<Move> {
 fn search(
     board: &Board,
     nodes: u64,
-    model: &Option<Arc<NnueModel>>,
+    teacher: &Teacher,
     ws: &mut SearchWorkspace,
 ) -> Result<(Option<Move>, Option<i32>, u64)> {
-    let summary = match model {
-        Some(m) => search_board_impl_with_eval_mode_and_node_budget_in_workspace(
+    let summary = match teacher {
+        Teacher::Nnue(m) => search_board_impl_with_eval_mode_and_node_budget_in_workspace(
             board,
             nodes,
             64,
@@ -89,7 +128,17 @@ fn search(
             SearchEvalMode::Incremental,
             ws,
         ),
-        None => search_board_impl_handcrafted_with_node_budget_in_workspace(board, nodes, 64, ws),
+        Teacher::Sfnn(m) => search_board_impl_sfnn_with_node_budget_in_workspace(
+            board,
+            nodes,
+            64,
+            m.clone(),
+            SearchEvalMode::Incremental,
+            ws,
+        ),
+        Teacher::Handcrafted => {
+            search_board_impl_handcrafted_with_node_budget_in_workspace(board, nodes, 64, ws)
+        }
     }
     .map_err(|e| anyhow!(e))?;
     let mv = summary
@@ -105,7 +154,7 @@ fn search(
     Ok((mv, score, summary.total_nodes))
 }
 
-fn play_game(index: u64, args: &GenerateArgs, model: &Option<Arc<NnueModel>>) -> Result<GameOut> {
+fn play_game(index: u64, args: &GenerateArgs, teacher: &Teacher) -> Result<GameOut> {
     let mut rng = StdRng::seed_from_u64(args.seed ^ index.wrapping_mul(0x9e37_79b9_7f4a_7c15));
     let mut board = Board::startpos();
     let mut out = GameOut::default();
@@ -139,7 +188,7 @@ fn play_game(index: u64, args: &GenerateArgs, model: &Option<Arc<NnueModel>>) ->
             out.capped = true;
             break;
         }
-        let (mv, score, nodes) = search(&board, args.nodes, model, &mut ws)?;
+        let (mv, score, nodes) = search(&board, args.nodes, teacher, &mut ws)?;
         out.nodes += nodes;
         let Some(mut mv) = mv else { break };
         if let Some(score) = score {
@@ -377,16 +426,7 @@ fn write_shard(
 /// assembled output is the same however the run was split or resumed.
 pub fn run(args: GenerateArgs) -> Result<()> {
     ensure!(args.shard_games > 0, "--shard-games must be positive");
-    let (model, teacher_sha256) = match &args.nnue {
-        Some(path) => {
-            let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
-            let sha = sha256_hex(&bytes);
-            let model = NnueModel::from_bytes(&bytes)
-                .map_err(|e| anyhow!("load {}: {e}", path.display()))?;
-            (Some(Arc::new(model)), Some(sha))
-        }
-        None => (None, None),
-    };
+    let (teacher, teacher_sha256) = load_teacher(args.nnue.as_deref(), args.sfnn_dir.as_deref())?;
     let identity = Identity {
         rule: build_rule(),
         first_game: args.first_game,
@@ -451,8 +491,8 @@ pub fn run(args: GenerateArgs) -> Result<()> {
     let results: Vec<Result<()>> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..jobs)
             .map(|_| {
-                let (args, model, plans, identity, shard_dir) =
-                    (&args, model.clone(), &plans, &identity, &shard_dir);
+                let (args, teacher, plans, identity, shard_dir) =
+                    (&args, teacher.clone(), &plans, &identity, &shard_dir);
                 let (next, failed, finished, open, written, pending) =
                     (&next, &failed, &finished, &open, &written, &pending);
                 scope.spawn(move || -> Result<()> {
@@ -462,7 +502,7 @@ pub fn run(args: GenerateArgs) -> Result<()> {
                             let Some(&index) = pending.get(k) else {
                                 break;
                             };
-                            let game = play_game(args.first_game + index, args, &model)?;
+                            let game = play_game(args.first_game + index, args, &teacher)?;
                             let plan = plans[(index / args.shard_games) as usize];
                             let ready = {
                                 let mut open = open.lock().unwrap();
@@ -545,7 +585,11 @@ pub fn run(args: GenerateArgs) -> Result<()> {
         "games": args.games,
         "firstGame": args.first_game,
         "nodesPerMove": args.nodes,
-        "evaluator": args.nnue.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "handcrafted".into()),
+        "evaluator": match &teacher {
+            Teacher::Handcrafted => "handcrafted".to_string(),
+            Teacher::Sfnn(_) => format!("sfnn:{MICRO_ARCH}"),
+            Teacher::Nnue(_) => args.nnue.as_ref().unwrap().display().to_string(),
+        },
         "teacherSha256": identity.teacher_sha256,
         "rule": identity.rule,
         "randomPlies": args.random_plies,
@@ -587,4 +631,19 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("rename to {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn teacher_choice_is_exclusive_and_defaults_to_handcrafted() {
+        let (teacher, sha) = load_teacher(None, None).unwrap();
+        assert!(matches!(teacher, Teacher::Handcrafted));
+        assert_eq!(sha, None);
+        let missing = Path::new("/nonexistent-teacher");
+        assert!(load_teacher(Some(missing), Some(missing)).is_err());
+        assert!(load_teacher(None, Some(missing)).is_err());
+    }
 }

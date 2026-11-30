@@ -4,7 +4,8 @@
 # usage: small_net_rule_pipeline.sh <rule> [jobs=8] [threads=8] [generations=4]
 # SRC (source tree, default ~/proj/hv-donors) and TGT (cargo target dir) can be overridden; L1 sets
 # the transformer width (256 by default, 128 for the small boards). SFNN=1 also builds this
-# rule's sfnn_usi for matches against TuyouraOu11 micro.
+# rule's sfnn_usi for matches against TuyouraOu11 micro. SFNN_DIR replaces the handcrafted
+# teacher (val, probe, g1) by the TuyouraOu11 micro model in that directory.
 # g1 is taught by the handcrafted eval, each later generation by the previous net. Every
 # net is trained from scratch on all data so far for ~25 epochs and exported from its
 # last checkpoint (~25 epochs, at least 1024 steps).
@@ -22,7 +23,7 @@ TGT=${TGT:-$SRC/target-$R}
 LEARN=$TGT/release/haitaka_learn
 PY=~/smallnet/venv/bin/python
 TRAINER=$SRC/scripts/small_net_train.py
-W=~/smallnet-rules/$R
+W=${WORK:-~/smallnet-rules/$R}  # WORK keeps an experiment apart from the rule's main run
 mkdir -p $W/gen $W/feat $W/runs $W/models
 cd $W
 log() { echo "$(date '+%m-%d %H:%M') $*"; }
@@ -41,6 +42,7 @@ fi
 
 generate() { # name games seed nodes [teacher]
   local teacher=""; [ -n "${5:-}" ] && teacher="--nnue $5"
+  [ -z "${5:-}" ] && [ -n "${SFNN_DIR:-}" ] && teacher="--sfnn-dir $SFNN_DIR"
   if [ ! -s gen/$1.bin ]; then
     caffeinate -i $LEARN small-net-generate --games $2 --nodes $4 --random-plies 8 --random-move-rate 0.05 \
       --adjudicate-score 3000 --adjudicate-plies 4 --max-plies 200 --seed $3 --jobs $J $teacher \
