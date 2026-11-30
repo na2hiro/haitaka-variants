@@ -99,7 +99,7 @@ gen val $GAMESVAL 9999 $NODES
 gen g1 $GAMES1 101 $NODES
 LIST=feat/g1.feat
 train kf1 $LIST
-for i in $(seq 2 $GENS); do
+for ((i = 2; i <= GENS; i++)); do  # not seq: BSD seq counts down from 2 to 1
   p=$((i - 1))
   gen g$i $GAMESN $((i * 101)) $NODES models/kf$p.nnue
   LIST=$LIST,feat/g$i.feat
