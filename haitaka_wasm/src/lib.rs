@@ -22,8 +22,8 @@ use haitaka::search::{
     search_ordered_moves, select_root_move,
 };
 use haitaka::{
-    Board, Color, DfpnOptions, DfpnResult as CoreDfpnResult, DfpnStatus, GameStatus, HistoryAdjudication, Move,
-    Piece, PositionHistory, RuleSpec, SelectedRule,
+    Board, Color, DfpnOptions, DfpnResult as CoreDfpnResult, DfpnStatus, GameStatus,
+    HistoryAdjudication, Move, Piece, PositionHistory, RuleSpec, SelectedRule,
 };
 use instant::Instant;
 use movepick::{
@@ -4698,7 +4698,10 @@ mod tests {
 
     mod search_experiment;
 
+    #[cfg(not(feature = "tenjiku-mate"))]
     const DFPN_MATE_SFEN: &str = "8k/6G2/7B1/9/9/9/9/9/K8 b R 1";
+    #[cfg(feature = "tenjiku-mate")]
+    const DFPN_MATE_SFEN: &str = "8k/6G2/7K1/9/9/9/9/9/9 b G 1";
     const DFPN_NO_MATE_SFEN: &str = "4k4/9/9/9/9/9/9/9/4K4 b - 1";
     #[cfg(feature = "annan")]
     const DFPN_ANNAN_PROBLEM_SFEN: &str = "7p1/8k/5+R3/6P2/7G1/9/9/9/9 b N 1";
@@ -4964,14 +4967,16 @@ mod tests {
     #[test]
     #[cfg(not(feature = "fushiyo"))]
     fn usi_session_marks_terminal_resign_as_no_legal_move() {
-        // Avoid an adjacent rook: in NekoNeko it would give the king rook moves.
+        // Avoid an adjacent rook in NekoNeko. In Tenjiku Shogi use a Gold
+        // because a checking rook would let the King escape along a rank.
+        let position = if cfg!(feature = "tenjiku-mate") {
+            format!("position sfen {DFPN_MATE_SFEN} moves G*1b")
+        } else {
+            "position sfen 8k/6G2/9/9/9/9/9/9/K8 b R 1 moves R*1d".to_string()
+        };
         let mut session = UsiSession::default();
         assert!(session.terminal_notifications().is_empty());
-        assert!(
-            session
-                .handle_line("position sfen 8k/6G2/9/9/9/9/9/9/K8 b R 1 moves R*1d")
-                .is_empty()
-        );
+        assert!(session.handle_line(&position).is_empty());
         let terminal = session.terminal_notifications();
         assert_eq!(session.handle_line("go depth 1"), terminal);
         assert_eq!(session.terminal_notifications(), terminal);
@@ -5853,6 +5858,7 @@ mod tests {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[cfg(not(any(feature = "fushiyo", feature = "oute")))]
@@ -6345,7 +6351,9 @@ mod tests {
     )))]
     #[cfg(not(feature = "fushiyo"))]
     fn fixed_depth_ordering_matches_reference_scores_on_representative_openings() {
-        let depths: &[u8] = if cfg!(any(
+        let depths: &[u8] = if cfg!(feature = "tenjiku-mate") {
+            &[2]
+        } else if cfg!(any(
             feature = "annan",
             feature = "anhoku",
             feature = "antouzai",
@@ -6456,6 +6464,7 @@ mod tests {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
@@ -6557,6 +6566,7 @@ mod tests {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[cfg(not(any(feature = "shihonkangen", feature = "ningenshogi")))]
@@ -6612,6 +6622,7 @@ mod tests {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[cfg(not(any(feature = "shihonkangen", feature = "ningenshogi")))]

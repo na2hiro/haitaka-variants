@@ -972,7 +972,8 @@ fn profile_display_ruleset(ruleset: &str) -> String {
         "taimen" => "Taimen".to_string(),
         "haimen" => "Haimen".to_string(),
         "tenkyo" => "Tenkyo".to_string(),
-        "tenjiku" => "Tenjiku".to_string(),
+        "tenjiku" => "Kanan".to_string(),
+        "tenjiku-mate" => "Tenjiku".to_string(),
         "anki" => "Anki".to_string(),
         other => {
             let mut chars = other.chars();
@@ -4232,6 +4233,8 @@ mod tests {
             ("tenkyo", 151)
         } else if cfg!(feature = "tenjiku") {
             ("tenjiku", 56)
+        } else if cfg!(feature = "tenjiku-mate") {
+            ("tenjiku-mate", 176)
         } else if cfg!(feature = "anki") {
             ("anki", 94)
         } else {
@@ -5272,9 +5275,14 @@ mod tests {
             Some((None, GameTerminationReason::RepetitionDraw))
         );
 
-        let mut mate: Board = "8k/6G2/7B1/9/9/9/9/9/K8 b R 1".parse().unwrap();
+        let (sfen, mating_move) = if cfg!(feature = "tenjiku-mate") {
+            ("8k/6G2/7K1/9/9/9/9/9/9 b G 1", "G*1b")
+        } else {
+            ("8k/6G2/7B1/9/9/9/9/9/K8 b R 1", "R*1b")
+        };
+        let mut mate: Board = sfen.parse().unwrap();
         let mut mate_history = PositionHistory::new(mate.clone());
-        mate.try_play("R*1b".parse().unwrap()).unwrap();
+        mate.try_play(mating_move.parse().unwrap()).unwrap();
         mate_history.push(mate.clone());
         assert_eq!(
             terminal_adjudication(&mate, &mate_history, Color::Black),
