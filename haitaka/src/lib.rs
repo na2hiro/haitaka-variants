@@ -1,6 +1,6 @@
 //#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![cfg_attr(
-    not(any(feature = "variant-board", feature = "donor-category")),
+    not(any(feature = "variant-board", feature = "donor-category", feature = "tenjiku-mate")),
     doc = include_str!("../README.md")
 )]
 #![cfg_attr(
@@ -248,6 +248,7 @@ pub mod extended;
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )
 ))]

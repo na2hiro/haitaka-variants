@@ -773,6 +773,7 @@ fn tsume() {
     feature = "yokonekoneko",
     feature = "tenkyo",
     feature = "tenjiku",
+    feature = "tenjiku-mate",
     feature = "anki"
 )))]
 #[cfg(not(feature = "shihonkangen"))]
