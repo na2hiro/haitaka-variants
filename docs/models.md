@@ -24,7 +24,7 @@ engine of its own rule.
 | Yokoneko | v1.4 | `yokoneko-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,957 | `590eff3ee18cd26923213890b1e04b1a387231ceab66e7ad3c52be4123915642` | +332 |
 | Yokonekoneko | v1.4 | `yokonekoneko-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,961 | `ed1bfba5ce64bf9c03e66d17797443b38a830a6cf344d16c1150fe1842cb7ddb` | +482 |
 | Tenkyo | v1.4 | `tenkyo-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,955 | `0a7e052aff8704b4529f1981e8e760f98c5471427317396244ec869fa5eaa931` | +502 |
-| Tenjiku | v1.4 | `tenjiku-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,956 | `e80faf92282bb79694d3a1480e04c0945aecc6c5476b8674e35e6eb73b35a59a` | +446 |
+| Kanan (`tenjiku`) | v1.4 | `tenjiku-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,956 | `e80faf92282bb79694d3a1480e04c0945aecc6c5476b8674e35e6eb73b35a59a` | +446 |
 | Anki | v1.4 | `anki-v1.4` | kf4 | KingFreeA+DonorKnight8Slots | 8,183,913 | `846bc5d1c34ae2e5ca340eb53a83d5502bb5cdf2673fb9cda5f675a7c3d7d927` | +245 |
 
 ### Versions

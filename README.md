@@ -9,7 +9,7 @@ Haitaka Variantsは、変則将棋AIやその機械学習に関するリポジ�
   - WebAssembly (WASM)にコンパイルしてブラウザ上で動かした場合、数十万NPS (ノード毎秒)読め、これだけで５秒以内に絞っても深さ５とか６まで読めるので安南初心者からすると結構強いAIになっています。
   - 現状、手書きの非常にナイーブな（合法手の数と駒得のみを用いた）評価関数となっています。
 - NNUEモデルの学習と評価
-  - **現在の方式（成功）: 玉の位置で分けない小型NNUE（KingFreeA+Donor、約2MB。安騎だけ約8MB）を、CPUだけで自己対局から学習します。** 安北・安南・背面・対面・安東西・ネコ・ネコネコ・横ネコ・横ネコネコ・点鏡・天竺・安騎で、手書き評価に100ms/手で+245〜+502 Elo（安北は1秒/手で+244）勝ちました。学習記録は[docs/nnue-small-net-results.md](./docs/nnue-small-net-results.md)、採用したモデルとバージョン（v1.4 のような表記）の付け方は[docs/models.md](./docs/models.md)にあります。
+  - **現在の方式（成功）: 玉の位置で分けない小型NNUE（KingFreeA+Donor、約2MB。安騎だけ約8MB）を、CPUだけで自己対局から学習します。** 安北・安南・背面・対面・安東西・ネコ・ネコネコ・横ネコ・横ネコネコ・点鏡・加南・安騎で、手書き評価に100ms/手で+245〜+502 Elo（安北は1秒/手で+244）勝ちました。学習記録は[docs/nnue-small-net-results.md](./docs/nnue-small-net-results.md)、採用したモデルとバージョン（v1.4 のような表記）の付け方は[docs/models.md](./docs/models.md)にあります。
   - 以前の方式: CUDAを用いて大きなNNUEモデル(HalfKAv2系、Fairy Stockfish互換)の学習を行うパイプライン。手書き評価にわずかに勝つところまででした（`docs/nnue-training-anhoku-v0.*`）。
   - 上記alphabeta思考の際にNNUEモデルによる評価を行うことができます。
 - [将棋ったー](https://shogitter.com)上でのAI対局
@@ -52,7 +52,7 @@ Supporting docs:
 ## What Works Now
 
 - Standard shogi legal move generation.
-- Piece-influence variant support for Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Tenjiku, Anki, and the Neko family (Neko, Nekoneko, Yokoneko, Yokonekoneko).
+- Piece-influence variant support for Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Kanan, Anki, and the Neko family (Neko, Nekoneko, Yokoneko, Yokonekoneko).
 - Perft, legal move generation, DFPN, and NNUE benchmark harnesses.
 - DFPN mate search in the core engine.
 - Browser-facing WASM search APIs.
@@ -154,7 +154,7 @@ See [haitaka_wasm/README.md](haitaka_wasm/README.md).
 - `yokoneko`: horizontal run of friendly pieces; partners swap movement.
 - `yokonekoneko`: horizontal run of any-color pieces; partners swap movement.
 - `tenkyo`: point-symmetric piece around 5,5 donates movement, regardless of color.
-- `tenjiku`: friendly piece behind the mover donates movement; native movement remains.
+- `tenjiku`: 加南将棋 (Kanan Shogi, ID 56; formerly called Tenjiku here). Friendly piece behind the mover donates movement; native movement remains.
 - `anki`: friendly pieces on chess-knight squares donate movement.
 - `oute`: giving check wins immediately.
 - `sanmaime`: reaching three total pieces in hand wins immediately.
@@ -223,13 +223,13 @@ Use the same feature flag consistently across crates when working on a variant.
 - Standard shogi NNUE uses the same network layout as Fairy-Stockfish `HalfKAv2^`.
 - Donor-rule variants use an extra real donor block instead of overloading `^`:
   - standard / handicap: `HalfKAv2^`
-  - Annan / Anhoku / Taimen / Haimen / Neko / Nekoneko / Yokoneko / Yokonekoneko / Tenkyo / Tenjiku: `HalfKAv2^+DonorSingleEff`
+  - Annan / Anhoku / Taimen / Haimen / Neko / Nekoneko / Yokoneko / Yokonekoneko / Tenkyo / Kanan: `HalfKAv2^+DonorSingleEff`
   - Antouzai: `HalfKAv2^+DonorPairSlots`
   - Anki: `HalfKAv2^+DonorKnight8Slots`
   - experimental Anhoku Feature V2: `HalfKAv2^+DonorReceiverPairV2` (V1 remains the default until the controlled Phase 11-B experiment)
 - `haitaka_wasm` can load external `.nnue` files and search with that evaluator.
   - You can find an example NNUE file for standard Shogi at [Fairy Stockfish's official site](https://fairy-stockfish.github.io/nnue/)
-- `haitaka_learn` now supports standard, handicap, Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Tenjiku, Anki, and the Neko family (Neko, Nekoneko, Yokoneko, Yokonekoneko) NNUE data generation / train / export / verify flows.
+- `haitaka_learn` now supports standard, handicap, Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Kanan, Anki, and the Neko family (Neko, Nekoneko, Yokoneko, Yokonekoneko) NNUE data generation / train / export / verify flows.
 - Variant runs must use the matching feature build:
   - `--features annan`
   - `--features anhoku`
@@ -243,7 +243,7 @@ Use the same feature flag consistently across crates when working on a variant.
   - `--features tenkyo`
   - `--features tenjiku`
   - `--features anki`
-- `haitaka_learn` now emits a concrete `rule_id` for built-in standard, handicap, Annan, Anhoku (`55`), Antouzai (`95`), Taimen (`72`), Haimen (`74`), Neko (`130`), Nekoneko (`131`), Yokoneko (`132`), Yokonekoneko (`133`), Tenkyo (`151`), Tenjiku (`56`), and Anki (`94`) runs.
+- `haitaka_learn` now emits a concrete `rule_id` for built-in standard, handicap, Annan, Anhoku (`55`), Antouzai (`95`), Taimen (`72`), Haimen (`74`), Neko (`130`), Nekoneko (`131`), Yokoneko (`132`), Yokonekoneko (`133`), Tenkyo (`151`), Kanan (`56`), and Anki (`94`) runs.
 - `rules.rule_id` remains as an override when you need to match an external registry or when a custom handicap opening has no preset-based default.
 
 For training details, see:
