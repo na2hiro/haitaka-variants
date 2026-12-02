@@ -63,6 +63,7 @@ PLAIN_RULES = {
     "gorogoro-plus": (97, 5, 6), "minishogi-kingin": (110, 5, 5),
     "oute": (34, 9, 9), "sanmaime": (35, 9, 9), "inochinotokin": (152, 9, 9),
     "shihonkangen": (53, 9, 9), "ningenshogi": (144, 9, 9), "tennouzan": (172, 9, 9),
+    "tenjiku-mate": (176, 9, 9),
 }
 SMALL_BOARD_BLOCK_HASH = 0x534D4231
 M32 = 0xFFFFFFFF

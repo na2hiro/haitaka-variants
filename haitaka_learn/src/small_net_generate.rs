@@ -254,6 +254,7 @@ fn build_rule() -> String {
         ("yokonekoneko", cfg!(feature = "yokonekoneko")),
         ("tenkyo", cfg!(feature = "tenkyo")),
         ("tenjiku", cfg!(feature = "tenjiku")),
+        ("tenjiku-mate", cfg!(feature = "tenjiku-mate")),
         ("anki", cfg!(feature = "anki")),
         ("oute", cfg!(feature = "oute")),
         ("sanmaime", cfg!(feature = "sanmaime")),

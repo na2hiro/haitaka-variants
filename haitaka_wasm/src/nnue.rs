@@ -57,13 +57,14 @@ const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
     haitaka::SelectedRule::RULE_ID
 } else {
     let mut id = 0u32;
-    let rules: [(bool, u32); 6] = [
+    let rules: [(bool, u32); 7] = [
         (cfg!(feature = "oute"), 34),
         (cfg!(feature = "sanmaime"), 35),
         (cfg!(feature = "inochinotokin"), 152),
         (cfg!(feature = "shihonkangen"), 53),
         (cfg!(feature = "ningenshogi"), 144),
         (cfg!(feature = "tennouzan"), 172),
+        (cfg!(feature = "tenjiku-mate"), 176),
     ];
     let mut i = 0;
     while i < rules.len() {
