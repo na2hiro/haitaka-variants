@@ -34,3 +34,6 @@ shihonkangen kf10-vs-sfnn games 512 A score 0.9922 W-L-D 508 4 0 pairedElo 798.3
 shihonkangen kf10-vs-sfnnw games 512 A score 0.9844 W-L-D 504 8 0 pairedElo 719.7 [599.1, 840.3] fallbacks A/B 0 0 nps A/B 387382/161861 depth A/B 255 64
 shihonkangen kf10-vs-kf9 games 512 A score 0.5859 W-L-D 300 212 0 pairedElo 60.3 [29.9, 90.7] fallbacks A/B 0 0 nps A/B 292664/297362 depth A/B 255 255
 shihonkangen kf11-vs-kf10 games 512 A score 0.5312 W-L-D 272 240 0 pairedElo 21.7 [-7.4, 50.9] fallbacks A/B 0 0 nps A/B 343100/333723 depth A/B 255 255
+shihonkangen kf11-vs-hc games 512 A score 0.9941 W-L-D 509 3 0 pairedElo 798.3 [601.3, 995.2] fallbacks A/B 0 0 nps A/B 423460/456179 depth A/B 255 255
+shihonkangen kf11-vs-sfnn games 512 A score 0.9902 W-L-D 507 5 0 pairedElo 798.3 [645.7, 950.8] fallbacks A/B 0 0 nps A/B 440902/174011 depth A/B 255 64
+shihonkangen kf11-vs-sfnnw games 512 A score 0.9980 W-L-D 511 1 0 pairedElo 798.3 [457.1, 1139.4] fallbacks A/B 0 0 nps A/B 434522/177682 depth A/B 255 64
