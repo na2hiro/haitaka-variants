@@ -9,3 +9,15 @@ inochinotokin kf4-vs-hc games 512 A score 0.9375 W-L-D 480 32 0 pairedElo 470.4 
 inochinotokin kf4-vs-kf3 games 512 A score 0.5977 W-L-D 306 206 0 pairedElo 68.7 [37.6, 99.9] fallbacks A/B 0 0 nps A/B 461011/459640 depth A/B 255 255
 inochinotokin kf4-vs-sfnn games 512 A score 0.9316 W-L-D 477 35 0 pairedElo 453.8 [394.4, 513.2] fallbacks A/B 0 0 nps A/B 519564/209544 depth A/B 63 63
 inochinotokin kf4-vs-sfnnw games 512 A score 0.9023 W-L-D 462 50 0 pairedElo 386.3 [338.3, 434.2] fallbacks A/B 0 0 nps A/B 520768/219820 depth A/B 63 64
+inochinotokin kf5-vs-kf4 games 512 A score 0.5977 W-L-D 306 206 0 pairedElo 68.7 [39.1, 98.4] fallbacks A/B 0 0 nps A/B 391378/392880 depth A/B 88 78
+inochinotokin kf5-vs-hc games 512 A score 0.9277 W-L-D 475 37 0 pairedElo 443.4 [387.5, 499.3] fallbacks A/B 0 0 nps A/B 458053/556047 depth A/B 117 122
+inochinotokin kf5-vs-sfnn games 512 A score 0.9434 W-L-D 483 29 0 pairedElo 488.6 [425.4, 551.9] fallbacks A/B 0 0 nps A/B 453710/184604 depth A/B 255 64
+inochinotokin kf5-vs-sfnnw games 512 A score 0.9355 W-L-D 479 33 0 pairedElo 464.7 [405.5, 524.0] fallbacks A/B 0 0 nps A/B 439882/186072 depth A/B 255 64
+inochinotokin kf6-vs-kf5 games 512 A score 0.6016 W-L-D 308 204 0 pairedElo 71.6 [43.8, 99.3] fallbacks A/B 0 0 nps A/B 480617/478849 depth A/B 68 60
+inochinotokin kf6-vs-hc games 512 A score 0.9473 W-L-D 485 27 0 pairedElo 501.8 [436.2, 567.3] fallbacks A/B 0 0 nps A/B 512904/618591 depth A/B 129 133
+inochinotokin kf6-vs-sfnn games 512 A score 0.9551 W-L-D 489 23 0 pairedElo 531.0 [460.0, 602.1] fallbacks A/B 0 0 nps A/B 537176/218954 depth A/B 255 64
+inochinotokin kf6-vs-sfnnw games 512 A score 0.9570 W-L-D 490 22 0 pairedElo 539.1 [466.4, 611.8] fallbacks A/B 0 0 nps A/B 527565/224579 depth A/B 255 64
+inochinotokin kf7-vs-kf6 games 512 A score 0.5000 W-L-D 256 256 0 pairedElo 0.0 [-27.4, 27.4] fallbacks A/B 0 0 nps A/B 485039/485700 depth A/B 44 43
+inochinotokin kf7-vs-hc games 512 A score 0.9531 W-L-D 487 23 2 pairedElo 523.3 [454.5, 592.0] fallbacks A/B 0 0 nps A/B 519759/630540 depth A/B 54 53
+inochinotokin kf7-vs-sfnn games 512 A score 0.9688 W-L-D 496 16 0 pairedElo 596.5 [511.3, 681.8] fallbacks A/B 0 0 nps A/B 544593/221932 depth A/B 255 64
+inochinotokin kf7-vs-sfnnw games 512 A score 0.9492 W-L-D 486 26 0 pairedElo 508.7 [441.9, 575.5] fallbacks A/B 0 0 nps A/B 529704/225720 depth A/B 255 64

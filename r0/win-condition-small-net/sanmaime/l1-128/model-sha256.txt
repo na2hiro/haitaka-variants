@@ -1,0 +1,1 @@
+4854f0da89812ef3d2badbfe25cbe3d7bb0d60c08e7ffa6d8733f89d9f5187cb  models/kf5.nnue

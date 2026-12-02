@@ -10,3 +10,11 @@ oute kf4-vs-hc games 512 A score 0.8291 W-L-D 424 87 1 pairedElo 274.3 [237.8, 3
 oute kf4-vs-kf3 games 512 A score 0.5996 W-L-D 307 205 0 pairedElo 70.2 [44.0, 96.3] fallbacks A/B 0 0 nps A/B 566561/547891 depth A/B 7 6
 oute kf4-vs-sfnn games 512 A score 0.8574 W-L-D 439 73 0 pairedElo 311.7 [271.5, 351.8] fallbacks A/B 0 0 nps A/B 604520/228944 depth A/B 6 7
 oute kf4-vs-sfnnw games 512 A score 0.8164 W-L-D 418 94 0 pairedElo 259.2 [223.2, 295.2] fallbacks A/B 0 0 nps A/B 585560/230883 depth A/B 6 7
+oute kf5-vs-kf4 games 512 A score 0.5527 W-L-D 283 229 0 pairedElo 36.8 [10.9, 62.7] fallbacks A/B 0 0 nps A/B 584781/583107 depth A/B 6 6
+oute kf5-vs-hc games 512 A score 0.8359 W-L-D 428 84 0 pairedElo 282.9 [244.5, 321.3] fallbacks A/B 0 0 nps A/B 605172/700975 depth A/B 6 7
+oute kf5-vs-sfnn games 512 A score 0.8418 W-L-D 431 81 0 pairedElo 290.4 [251.8, 328.9] fallbacks A/B 0 0 nps A/B 599350/225675 depth A/B 6 7
+oute kf5-vs-sfnnw games 512 A score 0.8242 W-L-D 422 90 0 pairedElo 268.4 [233.3, 303.6] fallbacks A/B 0 0 nps A/B 599730/235578 depth A/B 6 7
+oute kf6-vs-kf5 games 512 A score 0.5361 W-L-D 274 237 1 pairedElo 25.2 [1.2, 49.1] fallbacks A/B 0 0 nps A/B 590690/584344 depth A/B 6 6
+oute kf6-vs-hc games 512 A score 0.8594 W-L-D 440 72 0 pairedElo 314.4 [274.8, 354.1] fallbacks A/B 0 0 nps A/B 625060/703690 depth A/B 6 7
+oute kf6-vs-sfnn games 512 A score 0.8701 W-L-D 445 66 1 pairedElo 330.4 [289.1, 371.7] fallbacks A/B 0 0 nps A/B 622450/234756 depth A/B 7 8
+oute kf6-vs-sfnnw games 512 A score 0.8340 W-L-D 427 85 0 pairedElo 280.4 [243.5, 317.3] fallbacks A/B 0 0 nps A/B 610534/239613 depth A/B 6 6
