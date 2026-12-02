@@ -1404,9 +1404,8 @@ impl Board {
         feature = "anki"
     )))]
     fn update_checkers_and_pins(&mut self, color: Color, piece: Piece, to: Square) {
-        if crate::hand_rules::allows_ignored_check() {
-            // A previous check need not have been evaded. Unmoved non-sliders
-            // and touching Kings must also be considered after every move.
+        if cfg!(feature = "tenjiku-mate") || crate::hand_rules::allows_ignored_check() {
+            // The attack map can change even for pieces that did not move.
             let (checkers, pinned) = self.calculate_checkers_and_pins(!color);
             self.checkers = checkers;
             self.pinned = pinned;
@@ -1529,8 +1528,11 @@ impl Board {
     /// assert_eq!(sfen_out, sfen2);
     /// ```
     pub fn null_move(&self) -> Option<Board> {
-        if crate::hand_rules::allows_ignored_check() {
-            if self.immediate_winner().is_some() {
+        let allows_ignored_check = crate::hand_rules::allows_ignored_check();
+        if cfg!(feature = "tenjiku-mate") || allows_ignored_check {
+            if (!allows_ignored_check && !self.checkers.is_empty())
+                || self.immediate_winner().is_some()
+            {
                 return None;
             }
             let mut board = self.clone();

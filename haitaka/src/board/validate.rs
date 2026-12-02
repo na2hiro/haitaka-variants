@@ -222,6 +222,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         soft_assert!(crate::hand_rules::allows_ignored_check() || self.checkers.len() < 3);
@@ -253,6 +254,38 @@ impl Board {
         feature = "anki"
     )))]
     pub(super) fn calculate_checkers_and_pins(&self, color: Color) -> (BitBoard, BitBoard) {
+        let (checkers, pinned) = self.calculate_native_checkers_and_pins(color);
+        #[cfg(feature = "tenjiku-mate")]
+        let mut checkers = checkers;
+        #[cfg(feature = "tenjiku-mate")]
+        if self.has(color, Piece::King) && self.has(!color, Piece::King) {
+            let enemy_king = self.king(!color);
+            if self
+                .tenjiku_king_moves(!color, enemy_king)
+                .has(self.king(color))
+            {
+                checkers |= enemy_king.bitboard();
+            }
+        }
+        (checkers, pinned)
+    }
+
+    /// The attack map before either King borrows movement.
+    #[cfg(not(any(
+        feature = "annan",
+        feature = "anhoku",
+        feature = "antouzai",
+        feature = "taimen",
+        feature = "haimen",
+        feature = "neko",
+        feature = "nekoneko",
+        feature = "yokoneko",
+        feature = "yokonekoneko",
+        feature = "tenkyo",
+        feature = "tenjiku",
+        feature = "anki"
+    )))]
+    fn calculate_native_checkers_and_pins(&self, color: Color) -> (BitBoard, BitBoard) {
         let mut checkers = BitBoard::EMPTY;
         let mut pinned = BitBoard::EMPTY;
 
@@ -295,6 +328,19 @@ impl Board {
         }
 
         (checkers, pinned)
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    pub(super) fn tenjiku_king_moves(&self, color: Color, king: Square) -> BitBoard {
+        let (native_checkers, _) = self.calculate_native_checkers_and_pins(color);
+        let mut moves = king_attacks(color, king);
+        // The other King adds no new movement and must not recursively lend
+        // the movements it borrowed from non-King checkers.
+        for checker in native_checkers - self.pieces(Piece::King) {
+            let piece = self.piece_on(checker).unwrap();
+            moves |= super::movegen::native_piece_moves(piece, color, king, self.occupied());
+        }
+        moves
     }
 
     /// Variant-aware checkers and pins calculation.

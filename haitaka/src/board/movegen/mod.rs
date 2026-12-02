@@ -53,6 +53,29 @@ mod commoner {
     }
 }
 
+#[cfg(not(feature = "donor-category"))]
+pub(super) fn native_piece_moves(
+    piece: Piece,
+    color: Color,
+    from: Square,
+    blockers: BitBoard,
+) -> BitBoard {
+    match piece {
+        Piece::Pawn => pawn_attacks(color, from),
+        Piece::Lance => get_lance_moves(color, from, blockers),
+        Piece::Knight => knight_attacks(color, from),
+        Piece::Silver => silver_attacks(color, from),
+        Piece::Gold | Piece::Tokin | Piece::PLance | Piece::PKnight | Piece::PSilver => {
+            gold_attacks(color, from)
+        }
+        Piece::Bishop => get_bishop_moves(color, from, blockers),
+        Piece::Rook => get_rook_moves(color, from, blockers),
+        Piece::PBishop => get_bishop_moves(color, from, blockers) | gold_attacks(color, from),
+        Piece::PRook => get_rook_moves(color, from, blockers) | silver_attacks(color, from),
+        Piece::King => king_attacks(color, from),
+    }
+}
+
 macro_rules! abort_if {
     ($($expr:expr),*) => {
         $(if $expr {
@@ -82,26 +105,11 @@ impl Board {
                 let mut targets = crate::variant_rules::effective_movements(self, color, from)
                     .pseudo_legals(color, from, self.occupied());
                 #[cfg(not(feature = "donor-category"))]
-                let mut targets = match piece {
-                    Piece::Pawn => pawn_attacks(color, from),
-                    Piece::Lance => get_lance_moves(color, from, self.occupied()),
-                    Piece::Knight => knight_attacks(color, from),
-                    Piece::Silver => silver_attacks(color, from),
-                    Piece::Gold
-                    | Piece::Tokin
-                    | Piece::PLance
-                    | Piece::PKnight
-                    | Piece::PSilver => gold_attacks(color, from),
-                    Piece::Bishop => get_bishop_moves(color, from, self.occupied()),
-                    Piece::Rook => get_rook_moves(color, from, self.occupied()),
-                    Piece::PBishop => {
-                        get_bishop_moves(color, from, self.occupied()) | gold_attacks(color, from)
-                    }
-                    Piece::PRook => {
-                        get_rook_moves(color, from, self.occupied()) | silver_attacks(color, from)
-                    }
-                    Piece::King => king_attacks(color, from),
-                };
+                let mut targets = native_piece_moves(piece, color, from, self.occupied());
+                #[cfg(feature = "tenjiku-mate")]
+                if piece == Piece::King {
+                    targets = self.tenjiku_king_moves(color, from);
+                }
                 targets -= from.bitboard();
                 if !cfg!(feature = "nakamaware") {
                     targets -= self.colors(color);
@@ -205,7 +213,7 @@ impl Board {
     /// Only piece placement affects attacks, so this applies just the square
     /// changes of `mv`; hands, pawn files, the move number, side to move and
     /// the cached checkers/pins are left as they were.
-    #[cfg(feature = "donor-category")]
+    #[cfg(any(feature = "donor-category", feature = "tenjiku-mate"))]
     fn variant_placement_after(&self, mv: Move) -> (Board, Square, Piece) {
         let color = self.side_to_move();
         let mut board = self.clone();
@@ -260,6 +268,24 @@ impl Board {
         };
         !board
             .candidate_checkers(!color, ignored_nifu_pawn)
+            .is_empty()
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    fn variant_move_resolves_check(&self, mv: Move) -> bool {
+        let (board, _, _) = self.variant_placement_after(mv);
+        board
+            .calculate_checkers_and_pins(self.side_to_move())
+            .0
+            .is_empty()
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    fn variant_move_gives_check(&self, mv: Move) -> bool {
+        let (board, _, _) = self.variant_placement_after(mv);
+        !board
+            .calculate_checkers_and_pins(!self.side_to_move())
+            .0
             .is_empty()
     }
 
@@ -518,6 +544,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     ))]
     fn variant_singleton_piece_moves(mv: Move, color: Color, piece: Piece) -> PieceMoves {
@@ -625,6 +652,7 @@ impl Board {
     /// decide legality. Moves that keep every enemy movement while we are not
     /// in check are decided by pins (`pins` caches them for one generation);
     /// all other moves are replayed and our king is re-examined.
+    /// In Tenjiku Shogi, giving check can grant the enemy King a new attack.
     #[cfg(any(
         feature = "neko",
         feature = "nekoneko",
@@ -632,20 +660,25 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     ))]
-    fn neko_emit_if_safe<F: FnMut(PieceMoves) -> bool>(
+    fn emit_king_safe_moves<F: FnMut(PieceMoves) -> bool>(
         &self,
         mvs: PieceMoves,
-        pins: &mut Option<BitBoard>,
+        #[cfg(feature = "donor-category")] pins: &mut Option<BitBoard>,
         listener: &mut F,
     ) -> bool {
+        #[cfg(feature = "donor-category")]
         let color = self.side_to_move();
+        #[cfg(feature = "donor-category")]
         let fast_path = self.checkers.is_empty() && self.has(color, Piece::King);
         for mv in mvs {
+            #[cfg(feature = "donor-category")]
             let clean = fast_path
                 && !matches!(mv, Move::BoardMove { from, .. } if from == self.king(color))
                 && self.keeps_enemy_movements(mv);
+            #[cfg(feature = "donor-category")]
             let legal = match (clean, mv) {
                 (true, Move::BoardMove { from, to, .. }) => {
                     // Pins are computed once per generation, on first use.
@@ -655,6 +688,8 @@ impl Board {
                 (true, Move::Drop { .. }) => true,
                 _ => self.variant_move_resolves_check(mv),
             };
+            #[cfg(feature = "tenjiku-mate")]
+            let legal = self.variant_move_resolves_check(mv);
             if legal {
                 let piece = match mv {
                     Move::BoardMove { from, .. } => self.piece_on(from).unwrap(),
@@ -958,6 +993,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     fn target_drops<const IN_CHECK: bool>(&self) -> BitBoard {
@@ -1288,6 +1324,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[inline]
@@ -1382,6 +1419,11 @@ impl Board {
         if !self.dropped_pawn_gives_check(to) {
             return false;
         }
+        if cfg!(feature = "tenjiku-mate")
+            && !pawn_attacks(self.side_to_move(), to).has(self.king(them))
+        {
+            return false;
+        }
         let mut board = self.clone();
         board.play_unchecked(Move::Drop {
             piece: Piece::Pawn,
@@ -1397,6 +1439,13 @@ impl Board {
         // settles the question without enumerating every evasion.
         #[cfg(feature = "donor-category")]
         if board.has_legal_capture_of(to) {
+            return false;
+        }
+
+        // An unsafe pawn drop cannot be an evasion. Avoid recursive mate
+        // tests on counterchecks that leave the dropping side in check.
+        if cfg!(feature = "tenjiku-mate") && !board.calculate_checkers_and_pins(!them).0.is_empty()
+        {
             return false;
         }
 
@@ -1538,12 +1587,17 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         let mut moves = king_attacks(color, our_king) & !our_pieces;
 
+        #[cfg(feature = "tenjiku-mate")]
+        let mut moves = self.tenjiku_king_moves(color, our_king) & !our_pieces;
+
         moves &= self.king_destination_mask(color);
 
+        #[cfg(not(feature = "tenjiku-mate"))]
         for to in moves {
             // removing unsafe squares should generally be more efficient than
             // adding safe squares since (until the endgame) most squares are safe
@@ -1907,6 +1961,7 @@ impl Board {
                 feature = "yokonekoneko",
                 feature = "tenkyo",
                 feature = "tenjiku",
+                feature = "tenjiku-mate",
                 feature = "anki"
             ))]
             {
@@ -1919,6 +1974,7 @@ impl Board {
                     feature = "yokonekoneko",
                     feature = "tenkyo",
                     feature = "tenjiku",
+                    feature = "tenjiku-mate",
                     feature = "anki"
                 ))]
                 let resolves_check = self.variant_move_resolves_check(mv);
@@ -1929,6 +1985,7 @@ impl Board {
                     feature = "yokonekoneko",
                     feature = "tenkyo",
                     feature = "tenjiku",
+                    feature = "tenjiku-mate",
                     feature = "anki"
                 )))]
                 let resolves_check = if self.checkers.is_empty() {
@@ -1963,6 +2020,7 @@ impl Board {
                 feature = "yokonekoneko",
                 feature = "tenkyo",
                 feature = "tenjiku",
+                feature = "tenjiku-mate",
                 feature = "anki"
             )))]
             {
@@ -1981,6 +2039,15 @@ impl Board {
     }
 
     /// Is this move a legal board move?
+    #[cfg(feature = "tenjiku-mate")]
+    pub fn is_legal_board_move(&self, mv: Move) -> bool {
+        let Move::BoardMove { from, .. } = mv else {
+            return false;
+        };
+        self.generate_board_moves_for(from.bitboard(), |moves| moves.has(mv))
+    }
+
+    /// Is this move a legal board move?
     #[cfg(not(any(
         feature = "annan",
         feature = "anhoku",
@@ -1993,6 +2060,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     pub fn is_legal_board_move(&self, mv: Move) -> bool {
@@ -2268,6 +2336,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     fn king_is_legal(&self, color: Color, from: Square, to: Square) -> bool {
@@ -2284,9 +2353,8 @@ impl Board {
     /// If you use the listener to update local state, then please remember that it may be
     /// called back several times by this function.
     ///
-    /// The listener will be called max 1 time for the King of the side that is to move,
-    /// max 2 times for every other piece on the board, and max 1 time for every piece type
-    /// in hand. So, it will never be called more than 38 x 2 times.
+    /// Standard shogi groups moves by piece and promotion status. Rules with
+    /// post-move safety filtering may instead call the listener once per move.
     ///
     /// If the side_to_move is in check, and has no legal-moves, the listener will not be
     /// called. Normally this means the side_to_move has been checkmated. There is no stalemate
@@ -2512,8 +2580,8 @@ impl Board {
         if self.is_rule_draw() {
             return false;
         }
-        // The neko variants generate a broad superset and verify each move's king
-        // safety on the post-move position (pins are disabled for these variants).
+        // Generate candidates without an evasion mask, then verify king
+        // safety on the post-move position.
         #[cfg(any(
             feature = "neko",
             feature = "nekoneko",
@@ -2521,12 +2589,20 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
+            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter =
-                |mvs: PieceMoves| self.neko_emit_if_safe(mvs, &mut pins, &mut listener);
+            let mut filter = |mvs: PieceMoves| {
+                self.emit_king_safe_moves(
+                    mvs,
+                    #[cfg(feature = "donor-category")]
+                    &mut pins,
+                    &mut listener,
+                )
+            };
             return self.add_all_legals::<_, false>(mask, &mut filter);
         }
 
@@ -2537,6 +2613,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -2579,9 +2656,9 @@ impl Board {
     /// # Examples
     ///
     // Enemy-donor variants (taimen/haimen) recheck each drop individually and may
-    // reject some, and the neko variants emit king-safety-filtered singleton drops
-    // rather than one bulk `Drops` covering every empty square, so this standard
-    // batching example is ignored for all of those builds.
+    // reject some. The replay-filtered variants can also emit one callback per
+    // drop instead of grouping all destinations, so the batching example is
+    // ignored for those builds.
     #[cfg_attr(
         not(any(
             feature = "variant-board",
@@ -2593,6 +2670,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )),
         doc = "```"
@@ -2608,6 +2686,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         ),
         doc = "```ignore"
@@ -2655,7 +2734,7 @@ impl Board {
         if !SelectedRule::CAPTURE_TO_HAND {
             return false;
         }
-        // The neko variants try every empty square and verify king safety per drop.
+        // These rules try every drop square and verify king safety after the drop.
         #[cfg(any(
             feature = "neko",
             feature = "nekoneko",
@@ -2663,13 +2742,21 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
             let targets = !self.occupied();
+            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter =
-                |mvs: PieceMoves| self.neko_emit_if_safe(mvs, &mut pins, &mut listener);
+            let mut filter = |mvs: PieceMoves| {
+                self.emit_king_safe_moves(
+                    mvs,
+                    #[cfg(feature = "donor-category")]
+                    &mut pins,
+                    &mut listener,
+                )
+            };
             self.add_all_drops::<_, false>(&mut filter, targets)
         }
 
@@ -2680,6 +2767,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -2739,7 +2827,7 @@ impl Board {
         {
             return false;
         }
-        // The neko variants try every empty square and verify king safety per drop.
+        // These rules try every drop square and verify king safety after the drop.
         #[cfg(any(
             feature = "neko",
             feature = "nekoneko",
@@ -2747,13 +2835,21 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
             let dst = !self.occupied();
+            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter =
-                |mvs: PieceMoves| self.neko_emit_if_safe(mvs, &mut pins, &mut listener);
+            let mut filter = |mvs: PieceMoves| {
+                self.emit_king_safe_moves(
+                    mvs,
+                    #[cfg(feature = "donor-category")]
+                    &mut pins,
+                    &mut listener,
+                )
+            };
             match piece {
                 Piece::Pawn => self.add_drops::<commoner::Pawn, _, false>(&mut filter, dst),
                 Piece::Lance => self.add_drops::<commoner::Lance, _, false>(&mut filter, dst),
@@ -2773,6 +2869,7 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
+            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -2853,6 +2950,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     pub fn generate_checks(&self, mut listener: impl FnMut(PieceMoves) -> bool) -> bool {
@@ -3044,6 +3142,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     fn filter_checks_by_promotion_status(
@@ -3136,6 +3235,7 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     ))]
     pub fn generate_checks(&self, mut listener: impl FnMut(PieceMoves) -> bool) -> bool {

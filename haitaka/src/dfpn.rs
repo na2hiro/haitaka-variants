@@ -761,6 +761,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     const BESTSEL_LIVE_SHAPE_13_SFEN: &str = "4+B2nl/7k1/6p1p/6bN1/9/9/9/9/9 b R2GLr2g4s2n2l16p 1";
     #[cfg(not(any(
         feature = "annan",
@@ -777,6 +778,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     const BESTSEL_LIGHTNING_7_SFEN: &str = "9/9/9/4+B4/7+B1/5k3/4p1ps1/4s4/9 b 4G2r2s4n4l16p 1";
     #[cfg(not(any(
         feature = "annan",
@@ -793,6 +795,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     const BESTSEL_CONGRATS_37_SFEN: &str =
         "9/9/3+p1+p3/2+p1+p1L2/4P3k/3+B5/1G7/B5S2/5RR2 b 2S3gs4n3l13p 1";
     #[cfg(not(any(
@@ -810,10 +813,17 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     const BESTSEL_SWAPPED_7_SFEN: &str = "9/9/9/7R1/7S1/5S1k1/6+psR/8L/9 b G2b3gs4n3l17p 1";
+    #[cfg(not(feature = "tenjiku-mate"))]
     const ONE_PLY_MATE_SFEN: &str = "8k/6G2/7B1/9/9/9/9/9/K8 b R 1";
-    #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(any(feature = "ningenshogi", feature = "tenjiku-mate")))]
     const ONE_PLY_MATE_WHITE_SFEN: &str = "k8/9/9/9/9/9/7b1/6g2/8K w r 1";
+    // Gold checks still mate when the defender can borrow Gold movement.
+    #[cfg(feature = "tenjiku-mate")]
+    const ONE_PLY_MATE_SFEN: &str = "8k/6G2/7K1/9/9/9/9/9/9 b G 1";
+    #[cfg(all(feature = "tenjiku-mate", not(feature = "ningenshogi")))]
+    const ONE_PLY_MATE_WHITE_SFEN: &str = "9/9/9/9/9/9/1k7/2g6/K8 w g 1";
     const NO_MATE_SFEN: &str = "4k4/9/9/9/9/9/9/9/4K4 b - 1";
     #[cfg(feature = "annan")]
     const ANNAN_PROBLEM_SFEN: &str = "7p1/8k/5+R3/6P2/7G1/9/9/9/9 b N 1";
@@ -964,6 +974,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn assert_solves_standard_regression(sfen: &str) {
         let board = parse_problem_board(sfen);
         let result = board.dfpn(&DfpnOptions {
@@ -990,6 +1001,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(any(feature = "shihonkangen", feature = "ningenshogi")))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn solves_existing_tsume_position() {
         let board = Board::tsume(TSUME_SFEN).unwrap();
         let result = board.dfpn(&DfpnOptions::default());
@@ -1014,6 +1026,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn solves_best_selection_live_shape_13_regression() {
         assert_solves_standard_regression(BESTSEL_LIVE_SHAPE_13_SFEN);
     }
@@ -1034,6 +1047,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn solves_best_selection_lightning_7_regression() {
         assert_solves_standard_regression(BESTSEL_LIGHTNING_7_SFEN);
     }
@@ -1054,6 +1068,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn solves_best_selection_congrats_37_regression() {
         assert_solves_standard_regression(BESTSEL_CONGRATS_37_SFEN);
     }
@@ -1074,6 +1089,7 @@ mod tests {
         feature = "anki"
     )))]
     #[cfg(not(feature = "ningenshogi"))]
+    #[cfg(not(feature = "tenjiku-mate"))]
     fn solves_best_selection_swapped_7_regression() {
         assert_solves_standard_regression(BESTSEL_SWAPPED_7_SFEN);
     }

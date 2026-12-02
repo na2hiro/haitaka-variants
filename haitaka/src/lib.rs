@@ -1,6 +1,6 @@
 //#![cfg_attr(not(any(feature = "std", test)), no_std)]
 #![cfg_attr(
-    not(any(feature = "variant-board", feature = "donor-category")),
+    not(any(feature = "variant-board", feature = "donor-category", feature = "tenjiku-mate")),
     doc = include_str!("../README.md")
 )]
 #![cfg_attr(
@@ -199,6 +199,8 @@ pub mod attacks;
 pub mod board;
 pub mod dfpn;
 pub mod history;
+#[doc(hidden)]
+pub mod search;
 #[cfg_attr(feature = "compact-board", path = "small_slider_moves.rs")]
 pub mod slider_moves;
 #[cfg(all(
@@ -246,6 +248,7 @@ pub mod extended;
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
+        feature = "tenjiku-mate",
         feature = "anki"
     )
 ))]
@@ -269,7 +272,35 @@ const _: () = assert!(
         + cfg!(feature = "kyoto") as u8
         + cfg!(feature = "kinkei-mai") as u8
         + cfg!(feature = "microshogi") as u8
-        + cfg!(feature = "kyoto-minishogi") as u8)
+        + cfg!(feature = "kyoto-minishogi") as u8
+        + cfg!(feature = "narazu") as u8
+        + cfg!(feature = "nifu-ari") as u8
+        + cfg!(feature = "sho-kyo-left") as u8
+        + cfg!(feature = "sho-kyo-right") as u8
+        + cfg!(feature = "nakodo") as u8
+        + cfg!(feature = "queen-king") as u8
+        + cfg!(feature = "torazu-gin") as u8
+        + cfg!(feature = "ai-torazu-gin") as u8
+        + cfg!(feature = "zarikani") as u8
+        + cfg!(feature = "zarikani-tonbo") as u8
+        + cfg!(feature = "semai") as u8
+        + cfg!(feature = "semmai") as u8
+        + cfg!(feature = "hiroi") as u8
+        + cfg!(feature = "dobutsu") as u8
+        + cfg!(feature = "toruichi") as u8
+        + cfg!(feature = "hisha") as u8
+        + cfg!(feature = "kaku") as u8
+        + cfg!(feature = "seireigi") as u8
+        + cfg!(feature = "kyo-left") as u8
+        + cfg!(feature = "kyo-right") as u8
+        + cfg!(feature = "totsugeki") as u8
+        + cfg!(feature = "ai-happokei") as u8
+        + cfg!(feature = "happokei") as u8
+        + cfg!(feature = "patrol") as u8
+        + cfg!(feature = "lortap") as u8
+        + cfg!(feature = "shishio") as u8
+        + cfg!(feature = "hono-shishi") as u8
+        + cfg!(feature = "nigyoku") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );
