@@ -1,0 +1,57 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat,feat/g3.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf3",
+  "l1": 256,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "anki",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 4096,
+  "max_steps": 4096,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 4096,
+ "bestValLoss": 0.0012135156904899181,
+ "nnueBytes": 8183918,
+ "trainRows": 2279355,
+ "valRows": 38050,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.0020560022598467816,
+   "valMae": 598.7860249671485
+  },
+  {
+   "epoch": 30,
+   "step": 4096,
+   "trainLoss": 0.0007657693901492735,
+   "valLoss": 0.0012135156904899181,
+   "valMae": 450.4138370565046,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 761.1929478645325
+  }
+ ]
+}
