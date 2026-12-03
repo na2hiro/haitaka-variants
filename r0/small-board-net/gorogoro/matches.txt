@@ -1,0 +1,14 @@
+gorogoro kf1-vs-hc games 512 A score 0.7637 W-L-D 380 110 22 pairedElo 203.8 [171.1, 236.4] fallbacks A/B 0 0 nps A/B 403326/323749 depth A/B 10 11
+gorogoro hc-vs-fsf games 512 A score 0.0371 W-L-D 19 493 0 pairedElo -565.6 [-643.8, -487.4] fallbacks A/B 0 0 nps A/B 287062/1958152 depth A/B 9 245
+gorogoro kf1-vs-fsf games 512 A score 0.0537 W-L-D 27 484 1 pairedElo -498.4 [-563.0, -433.8] fallbacks A/B 0 0 nps A/B 325937/1812999 depth A/B 10 245
+gorogoro kf2-vs-hc games 512 A score 0.8359 W-L-D 421 77 14 pairedElo 282.9 [246.9, 318.9] fallbacks A/B 0 0 nps A/B 353738/283071 depth A/B 11 11
+gorogoro kf2-vs-kf1 games 512 A score 0.6279 W-L-D 306 175 31 pairedElo 90.9 [64.3, 117.5] fallbacks A/B 0 0 nps A/B 320752/313937 depth A/B 255 255
+gorogoro kf3-vs-hc games 512 A score 0.8652 W-L-D 437 63 12 pairedElo 323.0 [282.5, 363.6] fallbacks A/B 0 0 nps A/B 433014/343971 depth A/B 10 10
+gorogoro kf3-vs-kf2 games 512 A score 0.6025 W-L-D 296 191 25 pairedElo 72.3 [45.9, 98.7] fallbacks A/B 0 0 nps A/B 391025/390653 depth A/B 10 9
+gorogoro kf4-vs-hc games 512 A score 0.8867 W-L-D 451 55 6 pairedElo 357.5 [311.8, 403.1] fallbacks A/B 0 0 nps A/B 418417/321272 depth A/B 13 11
+gorogoro kf4-vs-kf3 games 512 A score 0.5654 W-L-D 276 209 27 pairedElo 45.7 [21.4, 70.0] fallbacks A/B 0 0 nps A/B 392193/390438 depth A/B 11 11
+gorogoro kf4-vs-fsf games 512 A score 0.0850 W-L-D 42 467 3 pairedElo -412.9 [-463.9, -361.9] fallbacks A/B 0 0 nps A/B 402558/1910804 depth A/B 255 245
+gorogoro kf5-vs-hc games 512 A score 0.8887 W-L-D 452 54 6 pairedElo 360.9 [316.8, 404.9] fallbacks A/B 0 0 nps A/B 439448/335062 depth A/B 255 255
+gorogoro kf5-vs-kf4 games 512 A score 0.5713 W-L-D 281 208 23 pairedElo 49.9 [24.7, 75.0] fallbacks A/B 0 0 nps A/B 444199/445829 depth A/B 10 10
+gorogoro kf6-vs-hc games 512 A score 0.8857 W-L-D 451 56 5 pairedElo 355.8 [312.2, 399.4] fallbacks A/B 0 0 nps A/B 460174/349706 depth A/B 9 10
+gorogoro kf6-vs-kf5 games 512 A score 0.4922 W-L-D 240 248 24 pairedElo -5.4 [-29.8, 18.9] fallbacks A/B 0 0 nps A/B 448503/449171 depth A/B 12 13

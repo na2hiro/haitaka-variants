@@ -27,13 +27,30 @@ engine of its own rule.
 | Kanan (`tenjiku`) | v1.4 | `tenjiku-v1.4` | kf4 | KingFreeA+DonorSingleEff | 2,014,956 | `e80faf92282bb79694d3a1480e04c0945aecc6c5476b8674e35e6eb73b35a59a` | +446 |
 | Anki | v1.4 | `anki-v1.4` | kf4 | KingFreeA+DonorKnight8Slots | 8,183,913 | `846bc5d1c34ae2e5ca340eb53a83d5502bb5cdf2673fb9cda5f675a7c3d7d927` | +245 |
 
+### Small boards
+
+The ordinary-movement small rules use a plain KingFreeA net sized to their board
+(no donor block) with an L1=128 transformer, so their engines are built with the
+rule feature plus `nnue-l1-128`, for example
+`cargo build -p haitaka_cli --release --features minishogi,nnue-l1-128`.
+The training record is [nnue-small-board-results.md](nnue-small-board-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|
+| Minishogi | v1.4 | `minishogi-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,430 | `3fda937ca636e525492a237f7b35d286c44c3453c111298a40eda8eb2e943762` | +105 |
+| Judkins | v1.4 | `judkins-v1.4` | kf4 | KingFreeA (6x6), L1=128 | 343,788 | `f292b8201af8c55d1e32cc7076f8002dd06ca0f700d4f82123c28f02d6068e6c` | +108 |
+| Gorogoro | v1.5 | `gorogoro-v1.5` | kf5 | KingFreeA (5x6), L1=128 | 309,229 | `c0396bff1c839ca0e53959832fc8363eea1eecaca2371b98d9dfb3d08e9d0034` | +361 |
+| Gorogoro Plus | v1.4 | `gorogoro-plus-v1.4` | kf4 | KingFreeA (5x6), L1=128 | 309,234 | `002dea7b14c4af1a9b6bf88c6a1201eebd31882b58a6de1b3f770886482cba87` | +253 |
+| Minishogi Kingin | v1.4 | `minishogi-kingin-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,437 | `f61e9de35b9bae6b49f7132ba0eb9345de78a00b497b42a6de86a44ab5ea62d4` | +200 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
 Shogitter as "Haitaka NNUE v1.4" and carried in the model id (`annan-v1.4`).
 
-- **format**: the network's shape. `1` is KingFreeA+Donor with L1=256 and 8
-  layer stacks. It goes up only when the engine build must change (new input
+- **format**: the network's shape, counted per rule. `1` is KingFreeA+Donor
+  with L1=256 and 8 layer stacks for the donor rules, and KingFreeA with
+  L1=128 and 8 layer stacks for the small boards. It goes up only when the engine build must change (new input
   features or layer sizes), so nets with the same format load into the same
   engine build of their rule.
 - **generation**: the self-play generation the net was trained through (the
