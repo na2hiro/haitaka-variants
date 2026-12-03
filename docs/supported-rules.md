@@ -7,7 +7,7 @@
 - `anhoku`: 安北将棋. When a piece B is placed in front of a piece A and they're on the same side, A moves as if it's B.
 - `antouzai`: 安東西将棋. Friendly pieces immediately left and right of A donate movement to A. If both adjacent donors exist, A can move as the union of both donor movement types.
 - `anki`: 安騎将棋. Friendly pieces on chess-knight squares donate movement. If at least one donor exists, donor movement replaces native movement.
-- `tenjiku`: 天竺将棋. Same behind-friendly donor geometry as Annan, but the moving piece keeps its native movement in addition to the donor movement.
+- `tenjiku`: 加南将棋 (Kanan Shogi, ID 56). The legacy identifier is retained for builds and training data. Same behind-friendly donor geometry as Annan, but the moving piece keeps its native movement in addition to the donor movement.
 - `taimen`: 対面将棋. When an enemy piece B is placed in front of a piece A, A moves as if it's B (and, symmetrically, B moves as if it's A). The donor is the opponent's piece directly ahead; the mutual swap follows automatically because each piece looks at the enemy facing it.
 - `haimen`: 背面将棋. When an enemy piece B is placed behind a piece A, A moves as if it's B (and, symmetrically, B moves as if it's A). The donor is the opponent's piece directly behind.
 - `neko`: ネコ将棋. Within each file, look at a maximal vertical run of contiguous **friendly** pieces. The 1st piece from the top swaps abilities with the 1st from the bottom, the 2nd with the 2nd, and so on. The middle piece of an odd-length run keeps its native movement.
@@ -96,9 +96,26 @@ The `neko` family is also a "donor" family — a piece adopts only its partner's
 
 `tenkyo`, `tenjiku`, and `anki` also use correctness-first replay filtering for legal move generation because a move can change donor relationships outside ordinary pin and interposition masks.
 
-`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows.
+`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi` and `tenjiku-mate`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows.
 
 Minishogi and historical shogi use handcrafted evaluation; dedicated NNUE training is a later step.
+
+## Tenjiku Shogi
+
+`tenjiku-mate` implements [Shogitter rule 176](https://github.com/na2hiro/shogitter/pull/958)
+on the standard 9×9 starting position. While in check, the king adds the
+movement of every checking piece, including its promoted movement, using the
+king's own orientation. The king keeps its identity and loses the added
+movement after the check is resolved. King safety and checkmate use the full
+post-move attack map.
+
+```sh
+cargo run -p haitaka_cli --features tenjiku-mate -- usi
+cargo xtask package --ruleset tenjiku-mate
+```
+
+The CLI and WASM use the standard USI/SFEN formats. They can search with the
+handcrafted evaluator. `haitaka_learn` does not yet offer a dedicated training profile for ID 176.
 
 ## Historical shogi
 
@@ -108,7 +125,7 @@ The `shoshogi` (43) and `chushogi` (48) modes support multiple royal pieces and 
 
 The `torishogi` (16), `washogi` (50), `heian-dai` (15) and `daishogi` (49) modes use JSON v3 with rule-local piece IDs. Tori includes reserves and drops; Heian Dai and Dai preserve ambiguous promotion origins. All use handcrafted evaluation. See [adopted rules, API and verification](classical-stage4.md).
 
-The `tenjiku-dai` mode supports Tenjiku Daishogi (59), with ordered freezing/burning effects, up to three hops per turn and JSON v4. It is separate from the 9x9 `tenjiku` mode (56). See [adopted rules and verification](tenjiku-dai.md).
+The `tenjiku-dai` mode supports Tenjiku Daishogi (59), with ordered freezing/burning effects, up to three hops per turn and JSON v4. Its rule ID and protocol are separate from Kanan Shogi (`tenjiku`, ID 56) and Tenjiku Shogi (`tenjiku-mate`, ID 176). See [adopted rules and verification](tenjiku-dai.md).
 
 The `dai-dai` mode supports Dai Dai Shogi (60) on a 17x17 board, with mandatory capture promotions, atomic hook rays, three-hop komainu turns and JSON v4. See [adopted rules and verification](dai-dai.md).
 
@@ -129,3 +146,7 @@ Seven additional composable rules are supported: `nakamaware`, `fushiyo`,
 `share`, `zoshoku`, `babanuki`, `tensuu`, and `suika`. See
 [Composable hand rules](hand-rules.md) for precise behavior, configuration,
 composition constraints, NNUE compatibility, and verification commands.
+
+## Additional ordinary-movement rules
+
+Fifteen additional rules cover promotion/file constraints, custom pieces, capture restrictions, rectangular boards, Dobutsu try wins and compulsory capture. See [Ordinary shogi rules](ordinary-shogi-rules.md) for features, precise core-compatible behavior and verification.

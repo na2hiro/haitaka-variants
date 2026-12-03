@@ -459,7 +459,7 @@ fn canonical_package_profile(ruleset: &str, features: Option<&str>) -> Result<St
         .map(str::trim)
         .filter(|feature| !feature.is_empty())
         .collect();
-    let donor_features = [
+    let movement_features = [
         "annan",
         "anhoku",
         "antouzai",
@@ -471,16 +471,17 @@ fn canonical_package_profile(ruleset: &str, features: Option<&str>) -> Result<St
         "yokonekoneko",
         "tenkyo",
         "tenjiku",
+        "tenjiku-mate",
         "anki",
     ];
-    let donors: Vec<&str> = donor_features
+    let movements: Vec<&str> = movement_features
         .into_iter()
         .filter(|feature| feature_names.contains(feature))
         .collect();
-    if donors.len() > 1 {
+    if movements.len() > 1 {
         return Err(format!(
-            "multiple donor features selected: {}",
-            donors.join(",")
+            "multiple movement features selected: {}",
+            movements.join(",")
         ));
     }
     if ["fushiyo", "share", "zoshoku", "babanuki", "suika"]
@@ -493,9 +494,9 @@ fn canonical_package_profile(ruleset: &str, features: Option<&str>) -> Result<St
     }
     let mut profile = ruleset.split('+').next().unwrap_or("standard").to_string();
     if profile == "standard"
-        && let Some(donor) = donors.first()
+        && let Some(movement) = movements.first()
     {
-        profile = (*donor).to_string();
+        profile = (*movement).to_string();
     }
     for auxiliary in [
         "oute",
@@ -979,6 +980,7 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "yokonekoneko" => 133,
         "tenkyo" => 151,
         "tenjiku" => 56,
+        "tenjiku-mate" => 176,
         "anki" => 94,
         _ => 0,
     }
@@ -1031,6 +1033,7 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "yokonekoneko" => Some("yokonekoneko"),
         "tenkyo" => Some("tenkyo"),
         "tenjiku" => Some("tenjiku"),
+        "tenjiku-mate" => Some("tenjiku-mate"),
         "anki" => Some("anki"),
         _ => None,
     }
@@ -1401,6 +1404,12 @@ mod tests {
         assert_eq!(inferred_package_feature("custom"), None);
         assert_eq!(inferred_package_feature("annan"), Some("annan"));
         assert_eq!(inferred_package_feature("tenkyo"), Some("tenkyo"));
+        assert_eq!(
+            inferred_package_feature("tenjiku-mate"),
+            Some("tenjiku-mate")
+        );
+        assert_eq!(default_rule_id("tenjiku-mate"), 176);
+        assert_eq!(default_rule_id("tenjiku"), 56);
         assert_eq!(inferred_package_feature("anki"), Some("anki"));
     }
 
