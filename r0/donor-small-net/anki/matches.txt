@@ -1,0 +1,7 @@
+anki kf1-vs-hc games 512 A score 0.7539 W-L-D 386 126 0 pairedElo 194.5 [163.2, 225.8] fallbacks A/B 2 30 nps A/B 55423/8173 depth A/B 255 255
+anki kf2-vs-hc games 512 A score 0.7617 W-L-D 390 122 0 pairedElo 201.9 [170.3, 233.4] fallbacks A/B 0 20 nps A/B 51150/8705 depth A/B 255 5
+anki kf2-vs-kf1 games 512 A score 0.5684 W-L-D 291 221 0 pairedElo 47.8 [22.9, 72.7] fallbacks A/B 5 0 nps A/B 41568/49785 depth A/B 6 6
+anki kf3-vs-hc games 512 A score 0.8086 W-L-D 414 98 0 pairedElo 250.3 [215.2, 285.4] fallbacks A/B 0 21 nps A/B 53083/8919 depth A/B 5 7
+anki kf3-vs-kf2 games 512 A score 0.5381 W-L-D 275 236 1 pairedElo 26.5 [1.8, 51.2] fallbacks A/B 2 3 nps A/B 43063/41138 depth A/B 255 255
+anki kf4-vs-hc games 512 A score 0.8037 W-L-D 411 100 1 pairedElo 244.9 [210.9, 278.9] fallbacks A/B 0 29 nps A/B 58857/8756 depth A/B 5 5
+anki kf4-vs-kf3 games 512 A score 0.5371 W-L-D 275 237 0 pairedElo 25.8 [1.0, 50.6] fallbacks A/B 5 4 nps A/B 48990/43606 depth A/B 6 6

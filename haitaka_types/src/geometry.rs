@@ -242,6 +242,7 @@ configured_shogi!(
     "yokonekoneko", 133, StandardShogi::STARTPOS;
     "tenkyo", 151, StandardShogi::STARTPOS;
     "tenjiku", 56, StandardShogi::STARTPOS;
+    "tenjiku-mate", 176, StandardShogi::STARTPOS;
     "anki", 94, StandardShogi::STARTPOS;
 );
 impl RuleSpec for ConfiguredShogi {

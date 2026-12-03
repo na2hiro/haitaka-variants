@@ -160,6 +160,26 @@ pub use geometry::{
 ))]
 compile_error!("board rule and movement-donor rule features are mutually exclusive");
 
+#[cfg(all(
+    feature = "tenjiku-mate",
+    any(
+        feature = "variant-board",
+        feature = "annan",
+        feature = "anhoku",
+        feature = "antouzai",
+        feature = "taimen",
+        feature = "haimen",
+        feature = "neko",
+        feature = "nekoneko",
+        feature = "yokoneko",
+        feature = "yokonekoneko",
+        feature = "tenkyo",
+        feature = "tenjiku",
+        feature = "anki"
+    )
+))]
+compile_error!("tenjiku-mate cannot be combined with another base ruleset");
+
 pub mod packed_coordinates;
 
 const _: () = {
