@@ -162,7 +162,7 @@ impl Placement for PlacedPiece {
     }
 }
 pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
-    type Geometry: BoardGeometry + Clone + core::fmt::Debug + PartialEq + Eq;
+    type Geometry: BoardGeometry + Clone + core::fmt::Debug + PartialEq + Eq + 'static;
     type State: PositionState;
     type Hands: Reserve;
     type Placement: Placement;
@@ -200,6 +200,10 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     const INVENTORY: &'static [usize];
     const PROMOTION_RANKS: usize;
     fn initial() -> Vec<Self::Placement>;
+    /// Precomputed movement tables; `None` walks squares one by one.
+    fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
+        None
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Shoshogi;
@@ -297,7 +301,35 @@ pub struct Position<R: CaptureRoyalRule> {
     hands: R::Hands,
     occupied: [<R::Geometry as BoardGeometry>::Bits; 2],
     royal_counts: [u16; 2],
+    /// XOR of `cell_key` over the board and `hand_key` over the reserves,
+    /// kept by `set_cell` and `set_hand`. Search keys only; never serialized.
+    key: u64,
+    /// With movement tables: each piece's squares, `kinds[piece * 2 + color]`.
+    /// Empty otherwise.
+    kinds: Vec<<R::Geometry as BoardGeometry>::Bits>,
     rule: PhantomData<R>,
+}
+/// SplitMix64 finalizer: a fixed pseudo-random value per input.
+#[inline]
+fn mix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e3779b97f4a7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+    x ^ (x >> 31)
+}
+#[inline]
+fn cell_key(square: usize, cell: Option<Cell>) -> u64 {
+    cell.map_or(0, |c| {
+        mix64((1 << 62) | ((square as u64) << 24) | (u64::from(c.piece.0) << 1) | u64::from(c.color))
+    })
+}
+#[inline]
+fn hand_key(color: u8, piece: PieceId, count: u16) -> u64 {
+    if count == 0 {
+        0
+    } else {
+        mix64((2 << 62) | (u64::from(color) << 40) | (u64::from(piece.0) << 20) | u64::from(count))
+    }
 }
 /// `clone_from` reuses the board allocation, e.g. for search history.
 impl<R: CaptureRoyalRule> Clone for Position<R> {
@@ -309,6 +341,8 @@ impl<R: CaptureRoyalRule> Clone for Position<R> {
             hands: self.hands.clone(),
             occupied: self.occupied,
             royal_counts: self.royal_counts,
+            key: self.key,
+            kinds: self.kinds.clone(),
             rule: PhantomData,
         }
     }
@@ -319,6 +353,8 @@ impl<R: CaptureRoyalRule> Clone for Position<R> {
         self.hands.clone_from(&source.hands);
         self.occupied = source.occupied;
         self.royal_counts = source.royal_counts;
+        self.key = source.key;
+        self.kinds.clone_from(&source.kinds);
     }
 }
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -381,6 +417,12 @@ impl<R: CaptureRoyalRule> Position<R> {
             hands: R::Hands::default(),
             occupied: [<R::Geometry as BoardGeometry>::Bits::EMPTY; 2],
             royal_counts: [0; 2],
+            key: 0,
+            kinds: if R::atoms().is_some() {
+                vec![<R::Geometry as BoardGeometry>::Bits::EMPTY; R::PIECES.len() * 2]
+            } else {
+                Vec::new()
+            },
             rule: PhantomData,
         };
         let mut count = vec![vec![0; R::INVENTORY.len()]; 2];
@@ -423,7 +465,7 @@ impl<R: CaptureRoyalRule> Position<R> {
                     })
                     .map(|(i, _)| PieceId(i as u16))
                     .ok_or_else(|| format!("unknown or non-droppable hand piece: {species}"))?;
-                pos.hands.set(color, id, amount);
+                pos.set_hand(color, id, amount);
                 count[color as usize][R::PIECES[id.0 as usize].base] += usize::from(amount);
             }
         }
@@ -575,7 +617,44 @@ impl<R: CaptureRoyalRule> Position<R> {
         out
     }
     /// Append the same destinations as `geometric_targets`, reusing `out`.
+    /// With movement tables each square appears once, in index order.
     fn geometric_targets_into(
+        &self,
+        from: usize,
+        cell: Cell,
+        include_friendly: bool,
+        out: &mut Vec<usize>,
+    ) {
+        let Some(atoms) = R::atoms() else {
+            return self.geometric_targets_walk(from, cell, include_friendly, out);
+        };
+        let start = out.len();
+        let mut set = atoms.attacks(
+            cell.piece,
+            cell.color,
+            from,
+            self.occupied[0].union(self.occupied[1]),
+        );
+        if !include_friendly {
+            set = set.intersection(self.occupied[cell.color as usize].complement());
+        }
+        while let Some(to) = set.first() {
+            set = set.without(to);
+            out.push(to);
+        }
+        #[cfg(test)]
+        {
+            let mut walk = Vec::new();
+            self.geometric_targets_walk(from, cell, include_friendly, &mut walk);
+            walk.sort_unstable();
+            walk.dedup();
+            assert_eq!(&out[start..], &walk[..]);
+        }
+        #[cfg(not(test))]
+        let _ = start;
+    }
+    /// The square-by-square walk over `steps` and `rays`.
+    fn geometric_targets_walk(
         &self,
         from: usize,
         cell: Cell,
@@ -690,6 +769,18 @@ impl<R: CaptureRoyalRule> Position<R> {
         out.sort();
         out
     }
+    fn set_hand(&mut self, color: u8, piece: PieceId, count: u16) {
+        self.key ^= hand_key(color, piece, self.hands.count(color, piece)) ^ hand_key(color, piece, count);
+        self.hands.set(color, piece, count);
+    }
+    /// A 64-bit key of everything `hash` covers, for search tables only.
+    fn search_key(&self) -> u64 {
+        let mut state = 0xcbf29ce484222325u64;
+        self.state.hash_bytes(&mut |b: u8| {
+            state = (state ^ u64::from(b)).wrapping_mul(0x100000001b3);
+        });
+        self.key ^ mix64(u64::from(self.side) | (state << 1))
+    }
     fn set_cell(&mut self, square: usize, cell: Option<Cell>) {
         if R::CACHE_ROYALS && self.cells[square] == cell {
             return;
@@ -699,13 +790,20 @@ impl<R: CaptureRoyalRule> Position<R> {
                 self.royal_counts[old.color as usize] -= 1;
             }
             self.occupied[old.color as usize].remove(square);
+            if !self.kinds.is_empty() {
+                self.kinds[old.piece.0 as usize * 2 + old.color as usize].remove(square);
+            }
         }
+        self.key ^= cell_key(square, self.cells[square]) ^ cell_key(square, cell);
         self.cells[square] = cell;
         if let Some(new) = cell {
             if R::CACHE_ROYALS && Self::def(new).royal {
                 self.royal_counts[new.color as usize] += 1;
             }
             self.occupied[new.color as usize].insert(square);
+            if !self.kinds.is_empty() {
+                self.kinds[new.piece.0 as usize * 2 + new.color as usize].insert(square);
+            }
         }
     }
     fn play_unchecked(&self, mv: JsonMove) -> Self
@@ -933,6 +1031,7 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
     Ok(serde_json::json!({"nodes":nodes,"elapsedMs":elapsed,"nps":(nodes as f64*1000./elapsed.max(0.001)) as u64}).to_string())
 }
 
+pub mod atoms;
 pub mod path;
 mod search;
 pub use search::{SearchResult, SearchStats};

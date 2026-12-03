@@ -83,12 +83,23 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
 
     fn continuation(id: PieceId, delta: (isize, isize)) -> Option<&'static [(isize, isize)]>;
 }
+/// `CaptureRoyalRule::atoms` for a concrete geometry, built once per rule.
+macro_rules! atom_tables {
+    ($w:literal, $h:literal) => {
+        fn atoms() -> Option<&'static crate::extended::atoms::Atoms<Self::Geometry>> {
+            static ATOMS: std::sync::OnceLock<crate::extended::atoms::Atoms<Rect<$w, $h>>> =
+                std::sync::OnceLock::new();
+            Some(ATOMS.get_or_init(crate::extended::atoms::Atoms::build::<Self>))
+        }
+    };
+}
 macro_rules! classical_rule {
     ($name:ident,$size:literal,$state:ty,$hands:ty,$id:literal,$label:literal,$dan:literal,$forced:literal,$check:literal,$stale:literal,$kings:literal,$lion:literal,$uchi:expr,$pieces:ident,$meta:ident,$inventory:ident,$initial:ident,$follow:ident) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub struct $name;
         impl CaptureRoyalRule for $name {
             type Geometry = Rect<$size, $size>;
+            atom_tables!($size, $size);
             type State = $state;
             type Hands = $hands;
             type Placement = ClassicalPiece;
@@ -422,7 +433,7 @@ impl<R: ClassicalRule> Position<R> {
         if R::Hands::ENABLED {
             if let Some(victim) = victim {
                 let id = R::captured_reserve(victim.piece, victim.color).expect("reserve capture mapping");
-                self.hands.set(
+                self.set_hand(
                     mover.color,
                     id,
                     self.hands
@@ -464,7 +475,7 @@ impl<R: ClassicalRule> Position<R> {
             }
             ClassicalMove::Drop { piece, to, .. } => {
                 let side = next.side;
-                next.hands.set(
+                next.set_hand(
                     side,
                     R::drop_hand(piece.id),
                     next.hands.count(side, R::drop_hand(piece.id)) - 1,
@@ -481,6 +492,20 @@ impl<R: ClassicalRule> Position<R> {
         next.side ^= 1;
     }
     fn classical_file_allowed(&self, to: usize) -> bool {
+        if let Some(atoms) = R::atoms() {
+            let c = self.cells[to].unwrap();
+            let limit = atoms.file_limit[c.piece.0 as usize];
+            let allowed = limit == 0 || {
+                let (file, _) = R::Geometry::coordinates(to).unwrap();
+                atoms.file_count(&self.kinds, c.piece, c.color, file) <= limit
+            };
+            #[cfg(test)]
+            assert_eq!(allowed, self.classical_file_allowed_walk(to));
+            return allowed;
+        }
+        self.classical_file_allowed_walk(to)
+    }
+    fn classical_file_allowed_walk(&self, to: usize) -> bool {
         let c = self.cells[to].unwrap();
         let limit = R::file_limit(c.piece);
         if limit == 0 {
@@ -501,6 +526,17 @@ impl<R: ClassicalRule> Position<R> {
         if from == to || self.cells[to].is_some_and(|v| v.color == c.color) {
             return false;
         }
+        if let Some(atoms) = R::atoms() {
+            let hit = atoms
+                .attacks(c.piece, c.color, from, self.occupied[0].union(self.occupied[1]))
+                .contains(to);
+            #[cfg(test)]
+            assert_eq!(hit, self.classical_attacks_square_walk(from, c, to));
+            return hit;
+        }
+        self.classical_attacks_square_walk(from, c, to)
+    }
+    fn classical_attacks_square_walk(&self, from: usize, c: Cell, to: usize) -> bool {
         let sign = if c.color == 0 { 1 } else { -1 };
         let def = Self::def(c);
         let (fx, fy) = R::Geometry::coordinates(from).unwrap();
@@ -560,6 +596,38 @@ impl<R: ClassicalRule> Position<R> {
     /// With `SUPPORT` false, capture-support conditions are ignored: then a
     /// royal can be attacked only where this reports an attack.
     fn classical_attacked_by<const SUPPORT: bool>(&self, color: u8) -> bool {
+        let Some(atoms) = R::atoms() else {
+            return self.classical_attacked_by_walk::<SUPPORT>(color);
+        };
+        let occupied = self.occupied[0].union(self.occupied[1]);
+        let mut attacked = false;
+        'royals: for (id, def) in R::PIECES.iter().enumerate() {
+            if !def.royal {
+                continue;
+            }
+            let mut royals = self.kinds[id * 2 + color as usize];
+            while let Some(to) = royals.first() {
+                royals = royals.without(to);
+                let mut attackers = atoms.attackers(&self.kinds, color, to, occupied);
+                while let Some(from) = attackers.first() {
+                    attackers = attackers.without(from);
+                    let c = self.cells[from].unwrap();
+                    if if SUPPORT {
+                        self.capture_allowed_at(from, to)
+                    } else {
+                        R::capture_allowed(c.piece, PieceId(id as u16), color)
+                    } {
+                        attacked = true;
+                        break 'royals;
+                    }
+                }
+            }
+        }
+        #[cfg(test)]
+        assert_eq!(attacked, self.classical_attacked_by_walk::<SUPPORT>(color));
+        attacked
+    }
+    fn classical_attacked_by_walk<const SUPPORT: bool>(&self, color: u8) -> bool {
         let mut royals = self.occupied[color as usize];
         while let Some(to) = royals.first() {
             royals = royals.without(to);
@@ -659,6 +727,30 @@ impl<R: ClassicalRule> Position<R> {
     /// `color`'s non-royal pieces that are the only piece on an enemy ray
     /// before one of `color`'s royals. Only these can uncover an attack.
     fn classical_pin_candidates(&self, color: u8) -> <R::Geometry as BoardGeometry>::Bits {
+        let Some(atoms) = R::atoms() else {
+            return self.classical_pin_candidates_walk(color);
+        };
+        let own = self.occupied[color as usize];
+        let mut royals = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        let mut rest = own;
+        while let Some(at) = rest.first() {
+            rest = rest.without(at);
+            if Self::def(self.cells[at].unwrap()).royal {
+                royals.insert(at);
+            }
+        }
+        let pins = atoms.pin_candidates(
+            self.occupied[(color ^ 1) as usize],
+            own,
+            royals,
+            |at| self.cells[at].unwrap().piece,
+            color ^ 1,
+        );
+        #[cfg(test)]
+        assert_eq!(pins, self.classical_pin_candidates_walk(color));
+        pins
+    }
+    fn classical_pin_candidates_walk(&self, color: u8) -> <R::Geometry as BoardGeometry>::Bits {
         let mut pins = <R::Geometry as BoardGeometry>::Bits::EMPTY;
         let mut enemies = self.occupied[(color ^ 1) as usize];
         while let Some(from) = enemies.first() {
@@ -864,9 +956,31 @@ impl<R: ClassicalRule> Position<R> {
         if !R::ALLOW_DEAD_BOARD_PIECES && self.relative_rank(to, self.side) < def.dead_ranks {
             return Some(false);
         }
+        if let Some(atoms) = R::atoms() {
+            let limit = atoms.file_limit[piece.0 as usize];
+            let legal = limit == 0 || {
+                let (file, _) = R::Geometry::coordinates(to).unwrap();
+                let mut count = atoms.file_count(&self.kinds, piece, self.side, file);
+                // The mover leaves its square; it counts only if it was on this file.
+                if let Some(from) = from
+                    && R::Geometry::coordinates(from).unwrap().0 == file
+                    && Self::def(self.cells[from].unwrap()).id == def.id
+                {
+                    count -= 1;
+                }
+                count < limit
+            };
+            #[cfg(test)]
+            assert_eq!(legal, self.classical_simple_file_walk(from, to, piece));
+            return Some(legal);
+        }
+        Some(self.classical_simple_file_walk(from, to, piece))
+    }
+    fn classical_simple_file_walk(&self, from: Option<usize>, to: usize, piece: PieceId) -> bool {
+        let def = &R::PIECES[piece.0 as usize];
         let limit = R::file_limit(piece);
         if limit == 0 {
-            return Some(true);
+            return true;
         }
         let (file, _) = R::Geometry::coordinates(to).unwrap();
         let start = file * R::Geometry::HEIGHT;
@@ -880,7 +994,7 @@ impl<R: ClassicalRule> Position<R> {
                     })
             })
             .count();
-        Some(count < limit)
+        count < limit
     }
     /// Test oracle: the original copied-position validation with core attacks.
     #[cfg(test)]
@@ -1309,6 +1423,13 @@ pub struct ClassicalGame<R: ClassicalRule> {
     pending: Option<Prefix>,
     pending_ply: usize,
     spare: Spare<Position<R>>,
+    /// `contexts[i]` folds the search keys of `history[..=i]`.
+    contexts: Vec<u64>,
+}
+const CONTEXT_SEED: u64 = 0x6a09e667f3bcc909;
+#[inline]
+fn fold_context(h: u64, key: u64) -> u64 {
+    h.rotate_left(7) ^ key.wrapping_mul(0x9e3779b97f4a7c15)
 }
 /// Popped positions whose allocations later pushes reuse; never cloned.
 struct Spare<T>(Vec<T>);
@@ -1373,11 +1494,12 @@ impl<R: ClassicalRule> ClassicalGame<R> {
     }
     pub fn root(position: Position<R>) -> Self {
         Self {
-            history: vec![position],
             played: vec![],
             pending: None,
             pending_ply: 0,
+            contexts: vec![fold_context(CONTEXT_SEED, position.search_key())],
             spare: Spare(Vec::new()),
+            history: vec![position],
         }
     }
     pub fn current(&self) -> &Position<R> {
@@ -1453,7 +1575,8 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             .history
             .iter()
             .enumerate()
-            .filter(|(_, q)| *q == p)
+            // The last entry is `p` itself; skip comparing it with itself.
+            .filter(|&(i, q)| q.key == p.key && (i + 1 == self.history.len() || q == p))
             .map(|(i, _)| i);
         let first = matches.next().unwrap();
         if matches.count() < 3 {
@@ -1515,12 +1638,19 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             }
             None => self.current().classical_apply(mv),
         };
+        if self.contexts.len() == self.history.len() {
+            let last = *self.contexts.last().unwrap();
+            self.contexts.push(fold_context(last, next.search_key()));
+        }
         self.history.push(next);
         self.played.push(mv);
     }
     fn pop(&mut self) {
         if let Some(p) = self.history.pop() {
             self.spare.0.push(p);
+        }
+        if self.contexts.len() > self.history.len() {
+            self.contexts.truncate(self.history.len());
         }
         self.played.pop();
     }
@@ -1533,10 +1663,24 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         h
     }
+    /// The search table key: the whole history, so repetition outcomes
+    /// never leak between paths, plus any pending multi-step prefix.
     fn context_key(&self) -> u64 {
-        self.history.iter().fold(0x6a09e667f3bcc909u64, |h, p| {
-            h.rotate_left(7) ^ p.hash().wrapping_mul(0x9e3779b97f4a7c15)
-        }) ^ self.position_hash().rotate_left(13)
+        let context = if self.contexts.len() == self.history.len() {
+            *self.contexts.last().unwrap()
+        } else {
+            // `history` is public; recompute if it was changed directly.
+            self.history
+                .iter()
+                .fold(CONTEXT_SEED, |h, p| fold_context(h, p.search_key()))
+        };
+        let mut current = self.current().search_key();
+        if let Some(p) = self.pending() {
+            for n in p.from.into_iter().chain(p.via) {
+                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
+            }
+        }
+        context ^ current.rotate_left(13)
     }
     pub fn perft(&mut self, depth: u8) -> u64 {
         if depth == 0 {
@@ -1581,6 +1725,12 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let ClassicalMove::Move { from, path, .. } = mv else {
             return 0;
         };
+        if let [to] = path[..]
+            && to != from
+        {
+            return self.current().cells[Position::<R>::index(to).unwrap()]
+                .map_or(0, |c| Position::<R>::def(c).value);
+        }
         let from = Position::<R>::index(from).unwrap();
         let mut taken = vec![];
         let mut value = 0;

@@ -127,6 +127,8 @@ struct Search<'a, M> {
     limit: u64,
     nodes: u64,
     stopped: bool,
+    /// Polls since the clock was last read; see `expired`.
+    polls: u32,
     cancel: Option<&'a AtomicBool>,
     stats: SearchStats,
     tt: HashMap<u64, Entry<M>>,
@@ -136,9 +138,17 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         g.evaluate()
     }
 
+    /// Move generation polls this for every candidate, so the clock is read
+    /// only every `CLOCK_POLLS` polls. Node limits and cancellation stay exact.
     fn expired(&mut self) -> bool {
+        const CLOCK_POLLS: u32 = 64;
+        self.polls += 1;
+        let clock = self.polls >= CLOCK_POLLS;
+        if clock {
+            self.polls = 0;
+        }
         if self.nodes >= self.limit
-            || self.start.elapsed().as_millis() >= u128::from(self.timeout_ms)
+            || (clock && self.start.elapsed().as_millis() >= u128::from(self.timeout_ms))
             || self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
             self.stopped = true;
@@ -365,6 +375,7 @@ pub(super) fn search_position<G: SearchGame>(
         },
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel,
         stats: SearchStats::default(),
         tt: HashMap::new(),
@@ -417,6 +428,7 @@ fn chu_node_budget_restores_completed_turn_history() {
         limit: 2,
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel: None,
         stats: SearchStats::default(),
         tt: HashMap::new(),
@@ -468,6 +480,7 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         limit: 100_000,
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel: None,
         stats: SearchStats::default(),
         tt: HashMap::new(),
