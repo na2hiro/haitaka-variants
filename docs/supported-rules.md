@@ -96,7 +96,7 @@ The `neko` family is also a "donor" family — a piece adopts only its partner's
 
 `tenkyo`, `tenjiku`, and `anki` also use correctness-first replay filtering for legal move generation because a move can change donor relationships outside ordinary pin and interposition masks.
 
-`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi` and `tenjiku-mate`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows.
+`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi` and `tenjiku-mate`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows. The small-net commands (`small-net-generate`, `small-net-export-features`) and `scripts/small_net_train.py` do cover `tenjiku-mate`, with a plain KingFreeA net (no donor block).
 
 Minishogi and historical shogi use handcrafted evaluation; dedicated NNUE training is a later step.
 

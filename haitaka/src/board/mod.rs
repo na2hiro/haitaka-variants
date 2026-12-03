@@ -1404,8 +1404,8 @@ impl Board {
         feature = "anki"
     )))]
     fn update_checkers_and_pins(&mut self, color: Color, piece: Piece, to: Square) {
-        if cfg!(feature = "tenjiku-mate") || crate::hand_rules::allows_ignored_check() {
-            // The attack map can change even for pieces that did not move.
+        if crate::hand_rules::allows_ignored_check() {
+            // An illegal check may persist in capture-King profiles.
             let (checkers, pinned) = self.calculate_checkers_and_pins(!color);
             self.checkers = checkers;
             self.pinned = pinned;
@@ -1415,6 +1415,8 @@ impl Board {
         self.pinned = BitBoard::EMPTY;
         self.checkers = BitBoard::EMPTY;
 
+        // In Tenjiku Shogi the mover's King must be safe after a legal
+        // move, so it has no borrowed movement to include in these checks.
         // update for non-sliders
         let them = !color;
         debug_assert!(self.has(them, Piece::King));

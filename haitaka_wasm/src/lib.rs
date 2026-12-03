@@ -3269,6 +3269,28 @@ pub fn search_board_impl_with_eval_mode_and_node_budget_and_training_trace_in_wo
     )
 }
 
+/// Fixed-node SFNN search, for self-play generation.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn search_board_impl_sfnn_with_node_budget_in_workspace(
+    board: &Board,
+    max_nodes: u64,
+    max_depth: u8,
+    model: Arc<SfnnModel>,
+    mode: SearchEvalMode,
+    workspace: &mut SearchWorkspace,
+) -> Result<NodeBudgetSearchSummary, String> {
+    search_board_with_node_budget_in_workspace(
+        board,
+        max_nodes,
+        max_depth,
+        EvaluationStrategy::Sfnn { model, mode },
+        workspace,
+        false,
+    )
+    .map(|(summary, _)| summary)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn search_impl_sfnn(
@@ -4571,7 +4593,16 @@ fn opponent_mobility(board: &Board) -> usize {
 fn count_legal_moves(board: &Board) -> usize {
     let mut count = 0;
     board.generate_moves(|moves| {
-        count += moves.len();
+        // Tenjiku Shogi previously emitted singleton legal moves. Continue
+        // counting the promotion choices separately when moves are grouped.
+        #[cfg(feature = "tenjiku-mate")]
+        {
+            count += moves.into_iter().len();
+        }
+        #[cfg(not(feature = "tenjiku-mate"))]
+        {
+            count += moves.len();
+        }
         false
     });
     count
@@ -4882,6 +4913,21 @@ mod tests {
         let mut progress = RootProgress::default();
         search_best_move(board, depth, &mut ctx, None, &mut progress).unwrap();
         progress.best_score
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    #[test]
+    fn tenjiku_mobility_counts_promotion_choices() {
+        let board = Board::from_sfen("8k/9/5R3/9/9/9/9/9/1K7 b - 1").unwrap();
+        let mut moves = Vec::new();
+        let mut destinations = 0;
+        board.generate_moves(|group| {
+            destinations += group.len();
+            moves.extend(group);
+            false
+        });
+        assert!(moves.len() > destinations);
+        assert_eq!(count_legal_moves(&board), moves.len());
     }
 
     #[test]

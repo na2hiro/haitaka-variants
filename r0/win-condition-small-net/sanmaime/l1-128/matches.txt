@@ -1,0 +1,5 @@
+sanmaime-l128 kf5-vs-hc games 512 A score 0.5586 W-L-D 286 226 0 pairedElo 40.9 [11.7, 70.1] fallbacks A/B 0 0 nps A/B 728209/713573 depth A/B 255 255
+sanmaime-l128 kf5-vs-sfnn games 512 A score 0.7422 W-L-D 380 132 0 pairedElo 183.7 [151.0, 216.3] fallbacks A/B 0 0 nps A/B 782751/247792 depth A/B 255 64
+sanmaime-l128 kf5-vs-sfnnw games 512 A score 0.7383 W-L-D 378 134 0 pairedElo 180.2 [149.0, 211.4] fallbacks A/B 0 0 nps A/B 792971/261892 depth A/B 255 64
+sanmaime-l128 kf5-vs-hc-x1.0 games 512 A score 0.5527 W-L-D 283 229 0 pairedElo 36.8 [7.5, 66.1] fallbacks A/B 0 0 nps A/B 703047/700926 depth A/B 255 64
+sanmaime-l128 kf5-vs-sfnn-x2.08 games 512 A score 0.7520 W-L-D 385 127 0 pairedElo 192.7 [160.3, 225.0] fallbacks A/B 0 0 nps A/B 742055/246172 depth A/B 255 64

@@ -260,10 +260,7 @@ impl Board {
         #[cfg(feature = "tenjiku-mate")]
         if self.has(color, Piece::King) && self.has(!color, Piece::King) {
             let enemy_king = self.king(!color);
-            if self
-                .tenjiku_king_moves(!color, enemy_king)
-                .has(self.king(color))
-            {
+            if self.tenjiku_king_attacks(!color, enemy_king, self.king(color)) {
                 checkers |= enemy_king.bitboard();
             }
         }
@@ -285,7 +282,7 @@ impl Board {
         feature = "tenjiku",
         feature = "anki"
     )))]
-    fn calculate_native_checkers_and_pins(&self, color: Color) -> (BitBoard, BitBoard) {
+    pub(super) fn calculate_native_checkers_and_pins(&self, color: Color) -> (BitBoard, BitBoard) {
         let mut checkers = BitBoard::EMPTY;
         let mut pinned = BitBoard::EMPTY;
 
@@ -330,13 +327,55 @@ impl Board {
         (checkers, pinned)
     }
 
+    /// Return the blockers between two kings if a borrowed movement could reach
+    /// the target king. Knight checks do not depend on blockers.
+    #[cfg(feature = "tenjiku-mate")]
+    pub(super) fn tenjiku_borrow_blockers(
+        color: Color,
+        king: Square,
+        target: Square,
+        occupied: BitBoard,
+    ) -> Option<BitBoard> {
+        if knight_attacks(color, king).has(target) {
+            return Some(BitBoard::EMPTY);
+        }
+        if (rook_pseudo_attacks(king) | bishop_pseudo_attacks(king)).has(target) {
+            return Some(get_between_rays(king, target) & occupied);
+        }
+        None
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    pub(super) fn tenjiku_king_attacks(&self, color: Color, king: Square, target: Square) -> bool {
+        if king_attacks(color, king).has(target) {
+            return true;
+        }
+        if !Self::tenjiku_borrow_blockers(color, king, target, self.occupied())
+            .is_some_and(BitBoard::is_empty)
+        {
+            return false;
+        }
+
+        let (native_checkers, _) = self.calculate_native_checkers_and_pins(color);
+        (native_checkers - self.pieces(Piece::King))
+            .into_iter()
+            .any(|checker| {
+                super::movegen::native_piece_moves(
+                    self.piece_on(checker).unwrap(),
+                    color,
+                    king,
+                    self.occupied(),
+                )
+                .has(target)
+            })
+    }
+
     #[cfg(feature = "tenjiku-mate")]
     pub(super) fn tenjiku_king_moves(&self, color: Color, king: Square) -> BitBoard {
-        let (native_checkers, _) = self.calculate_native_checkers_and_pins(color);
+        debug_assert_eq!(color, self.side_to_move());
         let mut moves = king_attacks(color, king);
-        // The other King adds no new movement and must not recursively lend
-        // the movements it borrowed from non-King checkers.
-        for checker in native_checkers - self.pieces(Piece::King) {
+        // An opposing King contributes no movement beyond the native King steps.
+        for checker in self.checkers - self.pieces(Piece::King) {
             let piece = self.piece_on(checker).unwrap();
             moves |= super::movegen::native_piece_moves(piece, color, king, self.occupied());
         }

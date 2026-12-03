@@ -43,6 +43,37 @@ The training record is [nnue-small-board-results.md](nnue-small-board-results.md
 | Gorogoro Plus | v1.4 | `gorogoro-plus-v1.4` | kf4 | KingFreeA (5x6), L1=128 | 309,234 | `002dea7b14c4af1a9b6bf88c6a1201eebd31882b58a6de1b3f770886482cba87` | +253 |
 | Minishogi Kingin | v1.4 | `minishogi-kingin-v1.4` | kf4 | KingFreeA (5x5), L1=128 | 280,437 | `f61e9de35b9bae6b49f7132ba0eb9345de78a00b497b42a6de86a44ab5ea62d4` | +200 |
 
+### 9x9 win-condition rules
+
+These rules move like standard shogi and only end differently, so they use a plain
+9x9 KingFreeA net (1,944 rows, no donor block) with an L1=256 transformer. Their
+engines are built with the rule feature plus `nnue-l1-256` (`nnue-l1-128` for
+Sanmaime), for example
+`cargo build -p haitaka_cli --release --features oute,nnue-l1-256`. They are adopted
+only where they also beat SFNN (TuyouraOu11 micro), Shogitter's default there. The
+training record is [nnue-win-condition-results.md](nnue-win-condition-results.md); the
+Elo values are native ones and the browser margin can be smaller. Elo saturates at +798
+(99% score), so Shihon Kangen's results are given as win-loss counts.
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|---:|
+| Oute | v1.6 | `oute-v1.6` | kf6 | KingFreeA (9x9), L1=256 | 1,133,673 | `c83932db6ad7dfc99031b58fe3cf5279b985d6376c0d3ab60e8b988274018b49` | +314 | +330 |
+| Inochi no Tokin | v1.6 | `inochinotokin-v1.6` | kf6 | KingFreeA (9x9), L1=256 | 1,133,682 | `216d4090e55516fd940fc3bb54f00f055515418ccbda2fe601cb7df88fc0bf71` | +502 | +531 |
+| Shihon Kangen | v1.10 | `shihonkangen-v1.10` | kf10 | KingFreeA (9x9), L1=256 | 1,133,682 | `07ea525367dcfdbe1e4c7076bb8575c42ec5e104cebce5c4d96d99ae2c20f2e0` | 511-1 (cap) | 508-4 (cap) |
+| Sanmaime | v1.5 | `sanmaime-v1.5` | kf5 (L1=128 retrain) | KingFreeA (9x9), L1=128 | 602,989 | `4854f0da89812ef3d2badbfe25cbe3d7bb0d60c08e7ffa6d8733f89d9f5187cb` | +41 | +184 |
+
+### Tenjiku Shogi (selectable, not the default)
+
+Tenjiku Shogi (`tenjiku-mate`, rule 176) uses the same plain 9x9 KingFreeA net with
+L1=256 (`--features tenjiku-mate,nnue-l1-256`). Its net beats the handcrafted
+evaluation but loses clearly to SFNN micro, so Shogitter keeps SFNN as the default and
+offers this net as a choice. The training record is
+[nnue-tenjiku-mate-results.md](nnue-tenjiku-mate-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|---:|
+| Tenjiku Shogi | v1.4 | `tenjiku-mate-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,681 | `90b5850312cb4f8d3f2f6b7f572c380f2b6b908047e4015b190eadf51fa82f6e` | +232 | −420 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
@@ -50,7 +81,8 @@ Shogitter as "Haitaka NNUE v1.4" and carried in the model id (`annan-v1.4`).
 
 - **format**: the network's shape, counted per rule. `1` is KingFreeA+Donor
   with L1=256 and 8 layer stacks for the donor rules, and KingFreeA with
-  L1=128 and 8 layer stacks for the small boards. It goes up only when the engine build must change (new input
+  L1=128 and 8 layer stacks for the small boards, and KingFreeA with L1=256 and
+  8 layer stacks for the 9x9 win-condition rules (L1=128 for Sanmaime). It goes up only when the engine build must change (new input
   features or layer sizes), so nets with the same format load into the same
   engine build of their rule.
 - **generation**: the self-play generation the net was trained through (the
