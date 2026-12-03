@@ -130,3 +130,54 @@ fn pawn_drop_mate_is_illegal_and_interpositions_remain_legal() {
     assert_legal(&board, "G*5e", true);
     assert_legal(&board, "G*4e", false);
 }
+
+#[test]
+fn moving_the_king_can_discover_a_borrowed_countercheck() {
+    let board = Board::from_sfen("4k4/9/2K3r2/1B7/9/9/9/9/9 b - 1").unwrap();
+    assert_legal(&board, "7c3c", false);
+    assert_legal(&board, "7c7d", true);
+}
+
+#[test]
+fn a_checking_drop_can_block_its_own_borrowed_countercheck() {
+    let board = Board::from_sfen("4k4/9/9/9/9/9/9/9/4K4 b RN 1").unwrap();
+    assert_legal(&board, "R*3a", false);
+    assert_legal(&board, "R*5c", true);
+
+    let board = Board::from_sfen("4k4/9/5K3/9/9/9/9/9/9 b N 1").unwrap();
+    assert_legal(&board, "N*6c", false);
+    assert_legal(&board, "N*6d", true);
+}
+
+#[test]
+fn generated_checks_match_replayed_positions() {
+    use std::collections::HashSet;
+
+    for sfen in [
+        "lnsgkgsnl/1r5b1/p1pppp1pp/6p2/1p7/2P6/PP1PPPPPP/1B5R1/LNSGKGSNL b - 7",
+        "4k4/9/4G4/4R4/9/7K1/9/9/9 b BN 1",
+        "4k4/9/2K3r2/1B7/9/9/9/9/9 b - 1",
+        "4k4/6R2/9/9/9/9/9/9/4K4 b R 1",
+    ] {
+        let board = Board::from_sfen(sfen).unwrap();
+        let expected: HashSet<_> = legal_moves(&board)
+            .into_iter()
+            .filter(|&mv| {
+                let mut child = board.clone();
+                child.play_unchecked(mv);
+                let reloaded = Board::from_sfen(&child.to_string()).unwrap();
+                assert_eq!(child.checkers(), reloaded.checkers(), "{sfen} {mv}");
+                assert_eq!(child.pinned(), reloaded.pinned(), "{sfen} {mv}");
+                !reloaded.checkers().is_empty()
+            })
+            .collect();
+        let mut generated = HashSet::new();
+        board.generate_checks(|moves| {
+            for mv in moves {
+                assert!(generated.insert(mv), "duplicate check {sfen} {mv}");
+            }
+            false
+        });
+        assert_eq!(generated, expected, "{sfen}");
+    }
+}

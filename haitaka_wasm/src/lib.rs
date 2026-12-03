@@ -4593,7 +4593,16 @@ fn opponent_mobility(board: &Board) -> usize {
 fn count_legal_moves(board: &Board) -> usize {
     let mut count = 0;
     board.generate_moves(|moves| {
-        count += moves.len();
+        // Tenjiku Shogi previously emitted singleton legal moves. Continue
+        // counting the promotion choices separately when moves are grouped.
+        #[cfg(feature = "tenjiku-mate")]
+        {
+            count += moves.into_iter().len();
+        }
+        #[cfg(not(feature = "tenjiku-mate"))]
+        {
+            count += moves.len();
+        }
         false
     });
     count
@@ -4904,6 +4913,21 @@ mod tests {
         let mut progress = RootProgress::default();
         search_best_move(board, depth, &mut ctx, None, &mut progress).unwrap();
         progress.best_score
+    }
+
+    #[cfg(feature = "tenjiku-mate")]
+    #[test]
+    fn tenjiku_mobility_counts_promotion_choices() {
+        let board = Board::from_sfen("8k/9/5R3/9/9/9/9/9/1K7 b - 1").unwrap();
+        let mut moves = Vec::new();
+        let mut destinations = 0;
+        board.generate_moves(|group| {
+            destinations += group.len();
+            moves.extend(group);
+            false
+        });
+        assert!(moves.len() > destinations);
+        assert_eq!(count_legal_moves(&board), moves.len());
     }
 
     #[test]
