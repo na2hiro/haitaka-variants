@@ -27,6 +27,9 @@ jobs:
           - name: build (Anhoku)
             packages: "--workspace"
             features: "--features anhoku"
+          - name: build (Tenjiku Shogi)
+            packages: "-p haitaka -p haitaka_cli -p haitaka_wasm -p xtask"
+            features: "--features tenjiku-mate"
           - name: build (Anhoku NNUE 256)
             packages: "-p haitaka_wasm"
             features: "--features anhoku,nnue-l1-256"

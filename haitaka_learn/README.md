@@ -234,8 +234,9 @@ Key fields:
 
 - `[rules]`
   - `ruleset = "standard" | "handicap" | "annan" | "anhoku" | "antouzai" | "taimen" | "haimen" | "tenkyo" | "tenjiku" | "anki"`
+  - `tenjiku` is the legacy identifier for Kanan Shogi (加南将棋, ID 56).
   - `handicap = "two-piece" | "four-piece" | "six-piece"` when `ruleset = "handicap"`
-  - `rule_id` defaults to the built-in registry for standard, handicap presets, Annan, Anhoku (`55`), Antouzai (`95`), Taimen (`72`), Haimen (`74`), Tenkyo (`151`), Tenjiku (`56`), and Anki (`94`)
+  - `rule_id` defaults to the built-in registry for standard, handicap presets, Annan, Anhoku (`55`), Antouzai (`95`), Taimen (`72`), Haimen (`74`), Tenkyo (`151`), Kanan (`56`), and Anki (`94`)
   - set `rule_id` explicitly when using a custom handicap `opening_sfen` without a named preset, or when matching an external registry
   - `opening_sfen` can override the default opening for any ruleset
 - `[paths]`
@@ -308,7 +309,7 @@ Key fields:
 - `[training]`
   - `features` defaults to the recommended family for the selected ruleset
   - standard / handicap keep `HalfKAv2^`
-  - Annan / Anhoku / Taimen / Haimen / Tenkyo / Tenjiku use `HalfKAv2^+DonorSingleEff`
+  - Annan / Anhoku / Taimen / Haimen / Tenkyo / Kanan use `HalfKAv2^+DonorSingleEff`
   - Antouzai uses `HalfKAv2^+DonorPairSlots`
   - Anki uses `HalfKAv2^+DonorKnight8Slots`
   - trainer args like batch size and epoch count
@@ -604,7 +605,7 @@ cargo run -p haitaka_learn --release -- pipeline --config haitaka_learn.toml
 
 ## Variant Workflows
 
-Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Tenjiku, and Anki share the same `HalfKAv2^` base block, but donor-rule runs add ruleset-specific donor geometry and must be built with the matching Haitaka feature enabled. Taimen and Haimen donate movement from an enemy piece (in front / behind) rather than a friendly one.
+Annan, Anhoku, Antouzai, Taimen, Haimen, Tenkyo, Kanan, and Anki share the same `HalfKAv2^` base block, but donor-rule runs add ruleset-specific donor geometry and must be built with the matching Haitaka feature enabled. Taimen and Haimen donate movement from an enemy piece (in front / behind) rather than a friendly one.
 
 ### 1. Switch config
 
@@ -628,7 +629,7 @@ cargo generate haitaka_learn.toml
 ```
 
 `cargo generate` reads the ruleset from the config, so the same command works
-for Annan, Anhoku, Antouzai, Taimen, Haimen, the Neko family, Tenkyo, Tenjiku,
+for Annan, Anhoku, Antouzai, Taimen, Haimen, the Neko family, Tenkyo, Kanan,
 and Anki while still using the matching feature and a release build.
 
 ### 3. Train / export / verify the variant run
