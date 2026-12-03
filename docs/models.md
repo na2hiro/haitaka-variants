@@ -62,6 +62,18 @@ Elo values are native ones and the browser margin can be smaller. Elo saturates 
 | Shihon Kangen | v1.10 | `shihonkangen-v1.10` | kf10 | KingFreeA (9x9), L1=256 | 1,133,682 | `07ea525367dcfdbe1e4c7076bb8575c42ec5e104cebce5c4d96d99ae2c20f2e0` | 511-1 (cap) | 508-4 (cap) |
 | Sanmaime | v1.5 | `sanmaime-v1.5` | kf5 (L1=128 retrain) | KingFreeA (9x9), L1=128 | 602,989 | `4854f0da89812ef3d2badbfe25cbe3d7bb0d60c08e7ffa6d8733f89d9f5187cb` | +41 | +184 |
 
+### Tenjiku Shogi (selectable, not the default)
+
+Tenjiku Shogi (`tenjiku-mate`, rule 176) uses the same plain 9x9 KingFreeA net with
+L1=256 (`--features tenjiku-mate,nnue-l1-256`). Its net beats the handcrafted
+evaluation but loses clearly to SFNN micro, so Shogitter keeps SFNN as the default and
+offers this net as a choice. The training record is
+[nnue-tenjiku-mate-results.md](nnue-tenjiku-mate-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (100 ms/move) |
+|---|---|---|---|---|---:|---|---:|---:|
+| Tenjiku Shogi | v1.4 | `tenjiku-mate-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,681 | `90b5850312cb4f8d3f2f6b7f572c380f2b6b908047e4015b190eadf51fa82f6e` | +232 | −420 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
