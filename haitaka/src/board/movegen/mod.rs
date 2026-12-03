@@ -1,6 +1,8 @@
 use super::*;
 
 mod piece_moves;
+#[cfg(feature = "tenjiku-mate")]
+mod tenjiku_mate;
 pub use piece_moves::*;
 
 #[cfg(test)]
@@ -268,24 +270,6 @@ impl Board {
         };
         !board
             .candidate_checkers(!color, ignored_nifu_pawn)
-            .is_empty()
-    }
-
-    #[cfg(feature = "tenjiku-mate")]
-    fn variant_move_resolves_check(&self, mv: Move) -> bool {
-        let (board, _, _) = self.variant_placement_after(mv);
-        board
-            .calculate_checkers_and_pins(self.side_to_move())
-            .0
-            .is_empty()
-    }
-
-    #[cfg(feature = "tenjiku-mate")]
-    fn variant_move_gives_check(&self, mv: Move) -> bool {
-        let (board, _, _) = self.variant_placement_after(mv);
-        !board
-            .calculate_checkers_and_pins(!self.side_to_move())
-            .0
             .is_empty()
     }
 
@@ -652,7 +636,6 @@ impl Board {
     /// decide legality. Moves that keep every enemy movement while we are not
     /// in check are decided by pins (`pins` caches them for one generation);
     /// all other moves are replayed and our king is re-examined.
-    /// In Tenjiku Shogi, giving check can grant the enemy King a new attack.
     #[cfg(any(
         feature = "neko",
         feature = "nekoneko",
@@ -660,25 +643,20 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
-        feature = "tenjiku-mate",
         feature = "anki"
     ))]
     fn emit_king_safe_moves<F: FnMut(PieceMoves) -> bool>(
         &self,
         mvs: PieceMoves,
-        #[cfg(feature = "donor-category")] pins: &mut Option<BitBoard>,
+        pins: &mut Option<BitBoard>,
         listener: &mut F,
     ) -> bool {
-        #[cfg(feature = "donor-category")]
         let color = self.side_to_move();
-        #[cfg(feature = "donor-category")]
         let fast_path = self.checkers.is_empty() && self.has(color, Piece::King);
         for mv in mvs {
-            #[cfg(feature = "donor-category")]
             let clean = fast_path
                 && !matches!(mv, Move::BoardMove { from, .. } if from == self.king(color))
                 && self.keeps_enemy_movements(mv);
-            #[cfg(feature = "donor-category")]
             let legal = match (clean, mv) {
                 (true, Move::BoardMove { from, to, .. }) => {
                     // Pins are computed once per generation, on first use.
@@ -688,8 +666,6 @@ impl Board {
                 (true, Move::Drop { .. }) => true,
                 _ => self.variant_move_resolves_check(mv),
             };
-            #[cfg(feature = "tenjiku-mate")]
-            let legal = self.variant_move_resolves_check(mv);
             if legal {
                 let piece = match mv {
                     Move::BoardMove { from, .. } => self.piece_on(from).unwrap(),
@@ -993,7 +969,6 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
-        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     fn target_drops<const IN_CHECK: bool>(&self) -> BitBoard {
@@ -1324,7 +1299,6 @@ impl Board {
         feature = "yokonekoneko",
         feature = "tenkyo",
         feature = "tenjiku",
-        feature = "tenjiku-mate",
         feature = "anki"
     )))]
     #[inline]
@@ -1597,7 +1571,10 @@ impl Board {
 
         moves &= self.king_destination_mask(color);
 
-        #[cfg(not(feature = "tenjiku-mate"))]
+        #[cfg(feature = "tenjiku-mate")]
+        let can_discover_check =
+            !moves.is_empty() && self.tenjiku_king_can_discover_check(color, our_king);
+
         for to in moves {
             // removing unsafe squares should generally be more efficient than
             // adding safe squares since (until the endgame) most squares are safe
@@ -1631,6 +1608,10 @@ impl Board {
                 feature = "anki"
             ))]
             let safe = self.variant_king_safe_on(to);
+
+            #[cfg(feature = "tenjiku-mate")]
+            let safe = safe
+                && (!can_discover_check || self.tenjiku_king_destination_safe(color, our_king, to));
 
             if !safe {
                 moves ^= to.bitboard();
@@ -1859,9 +1840,7 @@ impl Board {
         let color = self.side_to_move();
         let piece = P::PIECE;
 
-        debug_assert!(!target_squares.is_empty());
-
-        if self.has_in_hand(color, piece) {
+        if !target_squares.is_empty() && self.has_in_hand(color, piece) {
             // limit targets to squares where piece may be dropped
             let mut to: BitBoard = target_squares & drop_zone(color, piece);
 
@@ -1961,7 +1940,6 @@ impl Board {
                 feature = "yokonekoneko",
                 feature = "tenkyo",
                 feature = "tenjiku",
-                feature = "tenjiku-mate",
                 feature = "anki"
             ))]
             {
@@ -1974,7 +1952,6 @@ impl Board {
                     feature = "yokonekoneko",
                     feature = "tenkyo",
                     feature = "tenjiku",
-                    feature = "tenjiku-mate",
                     feature = "anki"
                 ))]
                 let resolves_check = self.variant_move_resolves_check(mv);
@@ -1985,7 +1962,6 @@ impl Board {
                     feature = "yokonekoneko",
                     feature = "tenkyo",
                     feature = "tenjiku",
-                    feature = "tenjiku-mate",
                     feature = "anki"
                 )))]
                 let resolves_check = if self.checkers.is_empty() {
@@ -2020,7 +1996,6 @@ impl Board {
                 feature = "yokonekoneko",
                 feature = "tenkyo",
                 feature = "tenjiku",
-                feature = "tenjiku-mate",
                 feature = "anki"
             )))]
             {
@@ -2030,6 +2005,14 @@ impl Board {
                     _ => false,
                 };
                 if !resolves_check {
+                    return false;
+                }
+                #[cfg(feature = "tenjiku-mate")]
+                if self.tenjiku_countercheck_sources() == BitBoard::FULL
+                    && self
+                        .tenjiku_safe_drop_targets(color, piece, to.bitboard())
+                        .is_empty()
+                {
                     return false;
                 }
                 return piece != Piece::Pawn || !self.is_illegal_mate_by_pawn_drop(to);
@@ -2580,6 +2563,11 @@ impl Board {
         if self.is_rule_draw() {
             return false;
         }
+        #[cfg(feature = "tenjiku-mate")]
+        let countercheck_sources = self.tenjiku_countercheck_sources();
+        #[cfg(feature = "tenjiku-mate")]
+        let mut listener =
+            |moves| self.tenjiku_emit_safe(moves, countercheck_sources, &mut listener);
         // Generate candidates without an evasion mask, then verify king
         // safety on the post-move position.
         #[cfg(any(
@@ -2589,20 +2577,12 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
-            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter = |mvs: PieceMoves| {
-                self.emit_king_safe_moves(
-                    mvs,
-                    #[cfg(feature = "donor-category")]
-                    &mut pins,
-                    &mut listener,
-                )
-            };
+            let mut filter =
+                |mvs: PieceMoves| self.emit_king_safe_moves(mvs, &mut pins, &mut listener);
             return self.add_all_legals::<_, false>(mask, &mut filter);
         }
 
@@ -2613,7 +2593,6 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -2734,6 +2713,11 @@ impl Board {
         if !SelectedRule::CAPTURE_TO_HAND {
             return false;
         }
+        #[cfg(feature = "tenjiku-mate")]
+        let countercheck_sources = self.tenjiku_countercheck_sources();
+        #[cfg(feature = "tenjiku-mate")]
+        let mut listener =
+            |moves| self.tenjiku_emit_safe(moves, countercheck_sources, &mut listener);
         // These rules try every drop square and verify king safety after the drop.
         #[cfg(any(
             feature = "neko",
@@ -2742,21 +2726,13 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
             let targets = !self.occupied();
-            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter = |mvs: PieceMoves| {
-                self.emit_king_safe_moves(
-                    mvs,
-                    #[cfg(feature = "donor-category")]
-                    &mut pins,
-                    &mut listener,
-                )
-            };
+            let mut filter =
+                |mvs: PieceMoves| self.emit_king_safe_moves(mvs, &mut pins, &mut listener);
             self.add_all_drops::<_, false>(&mut filter, targets)
         }
 
@@ -2767,7 +2743,6 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -2827,6 +2802,11 @@ impl Board {
         {
             return false;
         }
+        #[cfg(feature = "tenjiku-mate")]
+        let countercheck_sources = self.tenjiku_countercheck_sources();
+        #[cfg(feature = "tenjiku-mate")]
+        let mut listener =
+            |moves| self.tenjiku_emit_safe(moves, countercheck_sources, &mut listener);
         // These rules try every drop square and verify king safety after the drop.
         #[cfg(any(
             feature = "neko",
@@ -2835,21 +2815,13 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         ))]
         {
             let dst = !self.occupied();
-            #[cfg(feature = "donor-category")]
             let mut pins = None;
-            let mut filter = |mvs: PieceMoves| {
-                self.emit_king_safe_moves(
-                    mvs,
-                    #[cfg(feature = "donor-category")]
-                    &mut pins,
-                    &mut listener,
-                )
-            };
+            let mut filter =
+                |mvs: PieceMoves| self.emit_king_safe_moves(mvs, &mut pins, &mut listener);
             match piece {
                 Piece::Pawn => self.add_drops::<commoner::Pawn, _, false>(&mut filter, dst),
                 Piece::Lance => self.add_drops::<commoner::Lance, _, false>(&mut filter, dst),
@@ -2869,7 +2841,6 @@ impl Board {
             feature = "yokonekoneko",
             feature = "tenkyo",
             feature = "tenjiku",
-            feature = "tenjiku-mate",
             feature = "anki"
         )))]
         {
@@ -3285,6 +3256,10 @@ impl Board {
             return false;
         }
 
+        #[cfg(feature = "tenjiku-mate")]
+        return self.generate_tenjiku_checks(their_color, &mut listener);
+
+        #[cfg(feature = "donor-category")]
         self.generate_moves(|mvs| {
             match mvs {
                 PieceMoves::BoardMoves {
