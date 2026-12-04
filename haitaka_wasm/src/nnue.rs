@@ -1517,7 +1517,8 @@ impl FeatureTransformer {
         family: FeatureFamily,
         mv: Move,
     ) {
-        if matches!(family, FeatureFamily::HalfKAv2) {
+        // These families have no donor block (`for_each_donor_feature` adds nothing).
+        if matches!(family, FeatureFamily::HalfKAv2 | FeatureFamily::KingFreeA) {
             return;
         }
 
