@@ -76,6 +76,15 @@ impl AffineKernel {
             return;
         }
 
+        #[cfg(target_arch = "aarch64")]
+        if self.0 == AffineBackend::Neon
+            && std::arch::is_aarch64_feature_detected!("dotprod")
+            // Checked just above; `Neon` itself follows runtime detection.
+            && unsafe { forward_neon_dotprod_clipped(input, weights, biases, padded_input_dimensions, output) }
+        {
+            return;
+        }
+
         for (row, (bias, out)) in biases.iter().zip(output).enumerate() {
             let offset = row * padded_input_dimensions;
             let row_weights = &weights[offset..offset + input.len()];
@@ -209,6 +218,51 @@ unsafe fn forward_avx2_clipped(
             _mm_storeu_si128(lanes.as_mut_ptr().cast::<__m128i>(), reduced);
             for k in 0..4 {
                 output[group + k] = biases[group + k].wrapping_add(lanes[k]);
+            }
+        }
+    }
+    true
+}
+
+/// `forward_into` for activations in 0..=127, four rows at a time with the
+/// signed dot-product instruction: values below 128 read the same as i8, and
+/// `sdot` accumulates in i32, so the result is exact. Returns false, writing
+/// nothing, when the input has a value above 127 or the shape does not fit.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon,dotprod")]
+unsafe fn forward_neon_dotprod_clipped(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    output: &mut [i32],
+) -> bool {
+    use std::arch::aarch64::*;
+
+    let len = input.len();
+    if len == 0 || len % 16 != 0 || output.len() % 4 != 0 {
+        return false;
+    }
+    unsafe {
+        let mut high = vdupq_n_u8(0);
+        for offset in (0..len).step_by(16) {
+            high = vmaxq_u8(high, vld1q_u8(input.as_ptr().add(offset)));
+        }
+        if vmaxvq_u8(high) > 127 {
+            return false;
+        }
+        let values = input.as_ptr().cast::<i8>();
+        for group in (0..output.len()).step_by(4) {
+            let rows = [0, 1, 2, 3].map(|k| weights.as_ptr().add((group + k) * padded_input_dimensions));
+            let mut sums = [vdupq_n_s32(0); 4];
+            for offset in (0..len).step_by(16) {
+                let x = vld1q_s8(values.add(offset));
+                for k in 0..4 {
+                    sums[k] = vdotq_s32(sums[k], x, vld1q_s8(rows[k].add(offset)));
+                }
+            }
+            for k in 0..4 {
+                output[group + k] = biases[group + k].wrapping_add(vaddvq_s32(sums[k]));
             }
         }
     }
