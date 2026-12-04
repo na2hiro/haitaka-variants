@@ -1122,13 +1122,13 @@ ordinary_rule!(
 );
 #[cfg(feature = "torazu-gin")]
 const TORAZUGIN_PIECES: &[PieceDef] = &[
-    piece!("aa", &[(0, -1)], &[], Some(PieceId(8)), 0, false, 1, 100),
-    piece!("ab", &[], &[(0, -1)], Some(PieceId(9)), 1, false, 1, 300),
+    piece!("aa", &[(0, -1)], &[], Some(PieceId(9)), 0, false, 1, 100),
+    piece!("ab", &[], &[(0, -1)], Some(PieceId(10)), 1, false, 1, 300),
     piece!(
         "ac",
         &[(1, -2), (-1, -2)],
         &[],
-        Some(PieceId(10)),
+        Some(PieceId(11)),
         2,
         false,
         2,
@@ -1138,7 +1138,7 @@ const TORAZUGIN_PIECES: &[PieceDef] = &[
         "ad",
         &[(1, -1), (0, -1), (-1, -1), (1, 1), (-1, 1)],
         &[],
-        Some(PieceId(11)),
+        Some(PieceId(12)),
         3,
         false,
         0,
@@ -1158,7 +1158,7 @@ const TORAZUGIN_PIECES: &[PieceDef] = &[
         "af",
         &[],
         &[(1, -1), (-1, -1), (1, 1), (-1, 1)],
-        Some(PieceId(12)),
+        Some(PieceId(13)),
         5,
         false,
         0,
@@ -1168,7 +1168,7 @@ const TORAZUGIN_PIECES: &[PieceDef] = &[
         "ag",
         &[],
         &[(0, -1), (1, 0), (-1, 0), (0, 1)],
-        Some(PieceId(13)),
+        Some(PieceId(14)),
         6,
         false,
         0,
@@ -1192,6 +1192,16 @@ const TORAZUGIN_PIECES: &[PieceDef] = &[
         true,
         0,
         2500
+    ),
+    piece!(
+        "1i",
+        &[(1, -1), (0, -1), (-1, -1), (1, 1), (-1, 1)],
+        &[],
+        Some(PieceId(15)),
+        8,
+        false,
+        0,
+        450
     ),
     piece!(
         "ai",
@@ -1253,6 +1263,16 @@ const TORAZUGIN_PIECES: &[PieceDef] = &[
         0,
         750
     ),
+    piece!(
+        "1j",
+        &[(1, -1), (0, -1), (-1, -1), (1, 0), (-1, 0), (0, 1)],
+        &[],
+        None,
+        8,
+        false,
+        0,
+        470
+    ),
 ];
 #[cfg(feature = "torazu-gin")]
 const TORAZUGIN_INITIAL: &[([u16; 2], &str, u8)] = &[
@@ -1264,7 +1284,7 @@ const TORAZUGIN_INITIAL: &[([u16; 2], &str, u8)] = &[
     ([2, 7], "aa", 0),
     ([2, 8], "ag", 0),
     ([2, 9], "ac", 0),
-    ([3, 1], "ad", 1),
+    ([3, 1], "1i", 1),
     ([3, 3], "aa", 1),
     ([3, 7], "aa", 0),
     ([3, 9], "ad", 0),
@@ -1278,7 +1298,7 @@ const TORAZUGIN_INITIAL: &[([u16; 2], &str, u8)] = &[
     ([6, 3], "aa", 1),
     ([6, 7], "aa", 0),
     ([6, 9], "ae", 0),
-    ([7, 1], "ad", 1),
+    ([7, 1], "1i", 1),
     ([7, 3], "aa", 1),
     ([7, 7], "aa", 0),
     ([7, 9], "ad", 0),
@@ -1300,8 +1320,8 @@ ordinary_rule!(
     9,
     TORAZUGIN_PIECES,
     TORAZUGIN_INITIAL,
-    &[18, 2, 4, 4, 2, 1, 1, 2],
-    Hands<14>,
+    &[18, 2, 4, 2, 2, 1, 1, 2, 2],
+    Hands<16>,
     3
 );
 #[cfg(feature = "ai-torazu-gin")]

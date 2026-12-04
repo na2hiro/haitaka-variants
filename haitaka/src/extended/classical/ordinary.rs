@@ -47,11 +47,11 @@ macro_rules! ordinary_rule {
                     Self::ID != 138 && matches!(Self::PIECES[id.0 as usize].id, "aa" | "cq"),
                 )
             }
-            fn capture_allowed(mover: PieceId, victim: PieceId, color: u8) -> bool {
+            fn capture_allowed(mover: PieceId, victim: PieceId, victim_color: u8) -> bool {
                 let from = Self::PIECES[mover.0 as usize].id;
                 let to = Self::PIECES[victim.0 as usize].id;
                 match Self::ID {
-                    30 => !(color == 1 && to == "ad"),
+                    30 => victim_color != 1 || to != "1i",
                     31 => to != "ad",
                     153 | 165 => from != "1e",
                     _ => true,
