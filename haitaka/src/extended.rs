@@ -200,6 +200,10 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     const INVENTORY: &'static [usize];
     const PROMOTION_RANKS: usize;
     fn initial() -> Vec<Self::Placement>;
+    /// Keep `Position`'s incremental key and evaluation terms. Rules with
+    /// their own hashing (the large rules) turn this off; `evaluate` then
+    /// sums every square instead.
+    const INCREMENTAL_STATE: bool = true;
     /// With `atoms`, also keep per-piece bitboards (`Position::kinds`). They
     /// pay off where royal attacks are tested at every node.
     const TRACK_KINDS: bool = false;
@@ -789,6 +793,10 @@ impl<R: CaptureRoyalRule> Position<R> {
         out
     }
     fn set_hand(&mut self, color: u8, piece: PieceId, count: u16) {
+        if !R::INCREMENTAL_STATE {
+            self.hands.set(color, piece, count);
+            return;
+        }
         self.key ^= hand_key(color, piece, self.hands.count(color, piece)) ^ hand_key(color, piece, count);
         self.material[color as usize] += (i32::from(count)
             - i32::from(self.hands.count(color, piece)))
@@ -797,6 +805,7 @@ impl<R: CaptureRoyalRule> Position<R> {
     }
     /// A 64-bit key of everything `hash` covers, for search tables only.
     fn search_key(&self) -> u64 {
+        debug_assert!(R::INCREMENTAL_STATE);
         let mut state = 0xcbf29ce484222325u64;
         self.state.hash_bytes(&mut |b: u8| {
             state = (state ^ u64::from(b)).wrapping_mul(0x100000001b3);
@@ -826,7 +835,7 @@ impl<R: CaptureRoyalRule> Position<R> {
                 self.kinds[old.piece.0 as usize * 2 + old.color as usize].remove(square);
             }
         }
-        if KEY {
+        if KEY && R::INCREMENTAL_STATE {
             let old = self.cells[square];
             if let Some(old) = old {
                 self.material[old.color as usize] -= self.cell_score(square, old);
@@ -877,13 +886,16 @@ impl<R: CaptureRoyalRule> Position<R> {
         }
     }
     fn evaluate(&self) -> i32 {
+        if !R::INCREMENTAL_STATE {
+            return self.evaluate_full();
+        }
         let side = self.side as usize;
         let score = (self.material[side] - self.material[side ^ 1]).clamp(-MATE + 1000, MATE - 1000);
         #[cfg(test)]
         assert_eq!(score, self.evaluate_full());
         score
     }
-    #[cfg(test)]
+    /// The evaluation summed over every square and reserve.
     fn evaluate_full(&self) -> i32 {
         let sum: i32 = self
             .cells
