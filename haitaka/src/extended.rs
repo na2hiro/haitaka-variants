@@ -401,6 +401,7 @@ impl<R: CaptureRoyalRule> Position<R> {
     }
     /// `index` for coordinates already known to be on the board.
     #[inline]
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
     fn idx(at: [u16; 2]) -> usize {
         debug_assert!(Self::index(at).is_ok());
         (at[0] as usize - 1) * R::Geometry::HEIGHT + at[1] as usize - 1
@@ -807,6 +808,7 @@ impl<R: CaptureRoyalRule> Position<R> {
     }
     /// `set_cell` that leaves `key` stale, for a scratch copy that is later
     /// restored square by square with this same function, or discarded.
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
     fn set_cell_scratch(&mut self, square: usize, cell: Option<Cell>) {
         self.put_cell::<false>(square, cell);
     }
