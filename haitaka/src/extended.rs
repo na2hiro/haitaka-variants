@@ -200,6 +200,9 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     const INVENTORY: &'static [usize];
     const PROMOTION_RANKS: usize;
     fn initial() -> Vec<Self::Placement>;
+    /// With `atoms`, also keep per-piece bitboards (`Position::kinds`). They
+    /// pay off where royal attacks are tested at every node.
+    const TRACK_KINDS: bool = false;
     /// Precomputed movement tables; `None` walks squares one by one.
     fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
         None
@@ -304,8 +307,8 @@ pub struct Position<R: CaptureRoyalRule> {
     /// XOR of `cell_key` over the board and `hand_key` over the reserves,
     /// kept by `set_cell` and `set_hand`. Search keys only; never serialized.
     key: u64,
-    /// With movement tables: each piece's squares, `kinds[piece * 2 + color]`.
-    /// Empty otherwise.
+    /// With movement tables and `TRACK_KINDS`: each piece's squares,
+    /// `kinds[piece * 2 + color]`. Empty otherwise.
     kinds: Vec<<R::Geometry as BoardGeometry>::Bits>,
     rule: PhantomData<R>,
 }
@@ -388,6 +391,12 @@ impl<R: CaptureRoyalRule> Position<R> {
         )
         .ok_or_else(|| "coordinate outside board".into())
     }
+    /// `index` for coordinates already known to be on the board.
+    #[inline]
+    fn idx(at: [u16; 2]) -> usize {
+        debug_assert!(Self::index(at).is_ok());
+        (at[0] as usize - 1) * R::Geometry::HEIGHT + at[1] as usize - 1
+    }
     fn at(i: usize) -> [u16; 2] {
         let (x, y) = R::Geometry::coordinates(i).unwrap();
         [x as u16 + 1, y as u16 + 1]
@@ -418,7 +427,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             occupied: [<R::Geometry as BoardGeometry>::Bits::EMPTY; 2],
             royal_counts: [0; 2],
             key: 0,
-            kinds: if R::atoms().is_some() {
+            kinds: if R::TRACK_KINDS && R::atoms().is_some() {
                 vec![<R::Geometry as BoardGeometry>::Bits::EMPTY; R::PIECES.len() * 2]
             } else {
                 Vec::new()
@@ -782,6 +791,15 @@ impl<R: CaptureRoyalRule> Position<R> {
         self.key ^ mix64(u64::from(self.side) | (state << 1))
     }
     fn set_cell(&mut self, square: usize, cell: Option<Cell>) {
+        self.put_cell::<true>(square, cell);
+    }
+    /// `set_cell` that leaves `key` stale, for a scratch copy that is later
+    /// restored square by square with this same function, or discarded.
+    fn set_cell_scratch(&mut self, square: usize, cell: Option<Cell>) {
+        self.put_cell::<false>(square, cell);
+    }
+    #[inline]
+    fn put_cell<const KEY: bool>(&mut self, square: usize, cell: Option<Cell>) {
         if R::CACHE_ROYALS && self.cells[square] == cell {
             return;
         }
@@ -794,7 +812,13 @@ impl<R: CaptureRoyalRule> Position<R> {
                 self.kinds[old.piece.0 as usize * 2 + old.color as usize].remove(square);
             }
         }
-        self.key ^= cell_key(square, self.cells[square]) ^ cell_key(square, cell);
+        if KEY {
+            let old = self.cells[square];
+            self.key ^= match R::atoms() {
+                Some(atoms) => atoms.cell_key(square, old) ^ atoms.cell_key(square, cell),
+                None => cell_key(square, old) ^ cell_key(square, cell),
+            };
+        }
         self.cells[square] = cell;
         if let Some(new) = cell {
             if R::CACHE_ROYALS && Self::def(new).royal {

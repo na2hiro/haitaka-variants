@@ -6,7 +6,7 @@
 //! gets one table of full rays; a blocked or limited ray is cut with the full
 //! ray of the cutting square. The result is the same set the square-by-square
 //! walk produced, so callers can switch freely.
-use super::{CaptureRoyalRule, PieceId};
+use super::{CaptureRoyalRule, Cell, PieceId};
 use haitaka_types::fixed_bitboard::SquareSet;
 use haitaka_types::geometry::BoardGeometry;
 
@@ -37,6 +37,8 @@ pub struct Atoms<G: BoardGeometry> {
     same_id: Vec<Vec<u16>>,
     /// Squares of each file.
     files: Vec<G::Bits>,
+    /// `super::cell_key` of every piece, color and square, in `steps` order.
+    cell_keys: Vec<u64>,
 }
 
 impl<G: BoardGeometry> Atoms<G> {
@@ -110,7 +112,23 @@ impl<G: BoardGeometry> Atoms<G> {
                 set
             })
             .collect();
+        let mut cell_keys = vec![0; pieces * 2 * squares];
+        for piece in 0..pieces {
+            for color in 0..2u8 {
+                let slot = piece * 2 + color as usize;
+                for square in 0..squares {
+                    cell_keys[slot * squares + square] = super::cell_key(
+                        square,
+                        Some(Cell {
+                            piece: PieceId(piece as u16),
+                            color,
+                        }),
+                    );
+                }
+            }
+        }
         Self {
+            cell_keys,
             steps,
             rays,
             vectors,
@@ -120,6 +138,14 @@ impl<G: BoardGeometry> Atoms<G> {
             same_id,
             files,
         }
+    }
+
+    /// `super::cell_key`, looked up.
+    #[inline]
+    pub(super) fn cell_key(&self, square: usize, cell: Option<Cell>) -> u64 {
+        cell.map_or(0, |c| {
+            self.cell_keys[Self::slot(c.piece, c.color) * G::SQUARES + square]
+        })
     }
 
     #[inline]
