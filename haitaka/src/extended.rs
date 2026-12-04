@@ -219,6 +219,10 @@ impl CaptureRoyalRule for Shoshogi {
     const PIECES: &'static [PieceDef] = SHO_PIECES;
     const INVENTORY: &'static [usize] = &[9, 2, 2, 2, 1, 1, 2, 1, 1];
     const PROMOTION_RANKS: usize = 3;
+    fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
+        static ATOMS: std::sync::OnceLock<atoms::Atoms<Rect<9, 9>>> = std::sync::OnceLock::new();
+        Some(ATOMS.get_or_init(atoms::Atoms::build::<Self>))
+    }
     fn initial() -> Vec<PlacedPiece> {
         let mut out = vec![];
         for color in 0..2 {
@@ -992,7 +996,10 @@ impl<R: CaptureRoyalRule<State = RuleState, Placement = PlacedPiece>> Game<R> {
             .history
             .iter()
             .enumerate()
-            .filter(|(_, p)| *p == current)
+            // Compare boards only on key matches; the last entry is `current`.
+            .filter(|&(i, p)| {
+                p.key == current.key && (i + 1 == self.history.len() || p == current)
+            })
             .map(|(i, _)| i)
             .collect();
         if matches.len() < 4 {
@@ -1030,9 +1037,11 @@ impl<R: CaptureRoyalRule<State = RuleState, Placement = PlacedPiece>> Game<R> {
         let next = self.current().play_unchecked(mv);
         self.history.push(next);
     }
+    /// The search table key: every position of the history, so repetition
+    /// outcomes never leak between paths. Uses the incremental position keys.
     fn context_key(&self) -> u64 {
         self.history.iter().fold(0x6a09e667f3bcc909, |h, p| {
-            h.rotate_left(7) ^ p.hash().wrapping_mul(0x9e3779b97f4a7c15)
+            h.rotate_left(7) ^ p.search_key().wrapping_mul(0x9e3779b97f4a7c15)
         })
     }
     pub fn perft(&mut self, depth: u8) -> u64 {
