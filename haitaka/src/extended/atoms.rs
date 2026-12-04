@@ -37,6 +37,10 @@ pub struct Atoms<G: BoardGeometry> {
     same_id: Vec<Vec<u16>>,
     /// Squares of each file.
     files: Vec<G::Bits>,
+    /// Index of each direction's reverse.
+    opposite: Vec<u16>,
+    /// Whether a piece of each color has a ray in each direction.
+    used: Vec<[bool; 2]>,
     /// `super::cell_key` of every piece, color and square, in `steps` order.
     cell_keys: Vec<u64>,
 }
@@ -112,6 +116,17 @@ impl<G: BoardGeometry> Atoms<G> {
                 set
             })
             .collect();
+        // Every ray occurs for both colors, reversed, so reverses exist.
+        let opposite = vectors
+            .iter()
+            .map(|&(dx, dy)| vectors.iter().position(|&v| v == (-dx, -dy)).unwrap() as u16)
+            .collect();
+        let mut used = vec![[false; 2]; vectors.len()];
+        for (slot, list) in rays.iter().enumerate() {
+            for ray in list {
+                used[ray.direction as usize][slot % 2] = true;
+            }
+        }
         let mut cell_keys = vec![0; pieces * 2 * squares];
         for piece in 0..pieces {
             for color in 0..2u8 {
@@ -128,6 +143,8 @@ impl<G: BoardGeometry> Atoms<G> {
             }
         }
         Self {
+            opposite,
+            used,
             cell_keys,
             steps,
             rays,
@@ -230,33 +247,50 @@ impl<G: BoardGeometry> Atoms<G> {
         piece_at: impl Fn(usize) -> PieceId,
         enemy_color: u8,
     ) -> G::Bits {
+        // Look outward from each royal against every enemy ray direction:
+        // an own non-royal, then an enemy slider with that ray in reach.
         let occupied = enemies.union(own);
+        let squares = G::SQUARES;
         let mut pins = G::Bits::EMPTY;
-        let mut sources = enemies;
-        while let Some(from) = sources.first() {
-            sources = sources.without(from);
-            let slot = Self::slot(piece_at(from), enemy_color);
-            for &ray in &self.rays[slot] {
-                let reach = self.slide(ray, from, occupied);
-                let d = ray.direction as usize;
-                let nearest = if self.ascending[d] {
-                    reach.intersection(occupied).first()
-                } else {
-                    reach.intersection(occupied).last()
+        let mut kings = royals;
+        while let Some(king) = kings.first() {
+            kings = kings.without(king);
+            for d in 0..self.vectors.len() {
+                if !self.used[d][enemy_color as usize] {
+                    continue;
+                }
+                let back = self.opposite[d] as usize;
+                let toward = |from: usize| {
+                    let set = self.full[back * squares + from].intersection(occupied);
+                    if self.ascending[back] {
+                        set.first()
+                    } else {
+                        set.last()
+                    }
                 };
-                let Some(first) = nearest else { continue };
+                let Some(first) = toward(king) else { continue };
                 if !own.contains(first) || royals.contains(first) {
                     continue;
                 }
-                // Lift `first` off: is the next piece on the ray an own royal?
-                let rest = occupied.without(first);
-                let beyond = self.slide(ray, from, rest).intersection(rest);
-                let next = if self.ascending[d] {
-                    beyond.first()
-                } else {
-                    beyond.last()
+                let Some(attacker) = toward(first) else {
+                    continue;
                 };
-                if next.is_some_and(|at| royals.contains(at) && own.contains(at)) {
+                if !enemies.contains(attacker) {
+                    continue;
+                }
+                let (dx, dy) = self.vectors[d];
+                let (ax, ay) = G::coordinates(attacker).unwrap();
+                let (kx, ky) = G::coordinates(king).unwrap();
+                let distance = if dx != 0 {
+                    (kx as isize - ax as isize) / dx
+                } else {
+                    (ky as isize - ay as isize) / dy
+                } as usize;
+                let slot = Self::slot(piece_at(attacker), enemy_color);
+                if self.rays[slot].iter().any(|ray| {
+                    ray.direction as usize == d
+                        && (ray.limit == 0 || distance <= ray.limit as usize)
+                }) {
                     pins.insert(first);
                 }
             }

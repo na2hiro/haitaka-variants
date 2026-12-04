@@ -86,8 +86,9 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
 /// `CaptureRoyalRule::atoms` for a concrete geometry, built once per rule.
 macro_rules! atom_tables {
     ($w:literal, $h:literal) => {
-        const TRACK_KINDS: bool =
-            <Self as ClassicalRule>::CHECK || <Self as ClassicalRule>::CHECKMATE;
+        const TRACK_KINDS: bool = <Self as ClassicalRule>::CHECK
+            || <Self as ClassicalRule>::CHECKMATE
+            || <Self as ClassicalRule>::STALEMATE;
         fn atoms() -> Option<&'static crate::extended::atoms::Atoms<Self::Geometry>> {
             static ATOMS: std::sync::OnceLock<crate::extended::atoms::Atoms<Rect<$w, $h>>> =
                 std::sync::OnceLock::new();
@@ -102,6 +103,7 @@ macro_rules! classical_rule {
         impl CaptureRoyalRule for $name {
             type Geometry = Rect<$size, $size>;
             atom_tables!($size, $size);
+            const CACHE_ROYALS: bool = true;
             type State = $state;
             type Hands = $hands;
             type Placement = ClassicalPiece;
@@ -1202,7 +1204,7 @@ impl<R: ClassicalRule> Position<R> {
         // Test the escape before legality: validating a pawn drop can itself
         // search escapes, so validating every move first grows exponentially.
         let escapes = |mv| !self.classical_apply(mv).classical_attacked(self.side);
-        Some(!self.classical_moves_where(1, Some(&escapes), stop)?.is_empty())
+        Some(!self.classical_moves_where::<false>(1, Some(&escapes), stop)?.is_empty())
     }
     // Toruichi deliberately uses core's pseudo-capture test: a pinned non-royal
     // still creates an obligation. In check there is no capture obligation.
@@ -1270,10 +1272,13 @@ impl<R: ClassicalRule> Position<R> {
         limit: usize,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
-        self.classical_moves_where(limit, None, stop)
+        self.classical_moves_where::<false>(limit, None, stop)
     }
     /// Legal moves that also satisfy `keep`, which is tested first.
-    fn classical_moves_where(
+    /// With `TACTICAL`, `keep` must reject every move that neither captures
+    /// material nor promotes; such candidates are then not even built, and
+    /// drops are skipped.
+    fn classical_moves_where<const TACTICAL: bool>(
         &self,
         limit: usize,
         keep: Option<&dyn Fn(ClassicalMove<R>) -> bool>,
@@ -1311,6 +1316,10 @@ impl<R: ClassicalRule> Position<R> {
             let (a, b) = R::Geometry::coordinates(from).unwrap();
             targets.clear();
             self.geometric_targets_into(from, c, false, &mut targets);
+            if TACTICAL && !R::LION && Self::def(c).promotion.is_none() {
+                // Only captures can pass `keep` for a piece that never promotes.
+                targets.retain(|&to| self.cells[to].is_some());
+            }
             // `stop` is polled once per piece; node counts cannot change mid-generation.
             for &to in &targets {
                 if (must_capture && self.cells[to].is_none())
@@ -1332,7 +1341,9 @@ impl<R: ClassicalRule> Position<R> {
                     self.relative_rank(to, c.color),
                     self.cells[to].is_some(),
                 );
+                let quiet = TACTICAL && self.cells[to].is_none_or(|v| Self::def(v).value == 0);
                 if !must
+                    && !quiet
                     && self.classical_append(
                         &mut out,
                         ClassicalMove::board(Self::at(from), Path::one(Self::at(to)), false),
@@ -1413,7 +1424,7 @@ impl<R: ClassicalRule> Position<R> {
                 }
             }
         }
-        if R::Hands::ENABLED && !must_capture {
+        if R::Hands::ENABLED && !must_capture && !TACTICAL {
             for id in 0..R::PIECES.len() {
                 let id = PieceId(id as u16);
                 if !R::droppable(id) || self.hands.count(self.side, R::drop_hand(id)) == 0 {
@@ -1762,8 +1773,16 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         }
         // Filter before validating, so quiet moves are never checked for legality.
         let keep = |m: ClassicalMove<R>| self.capture_value(m) != 0 || m.promotes();
-        self.current()
-            .classical_moves_where(usize::MAX, Some(&keep), stop)
+        let moves = self
+            .current()
+            .classical_moves_where::<true>(usize::MAX, Some(&keep), stop)?;
+        #[cfg(test)]
+        {
+            let mut all = self.paths(usize::MAX, &mut || false).unwrap();
+            all.retain(|&m| keep(m));
+            assert_eq!(moves, all);
+        }
+        Some(moves)
     }
     fn capture_value(&self, mv: Self::Move) -> i32 {
         let ClassicalMove::Move { from, path, .. } = mv else {
