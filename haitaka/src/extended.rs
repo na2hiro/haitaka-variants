@@ -307,6 +307,8 @@ pub struct Position<R: CaptureRoyalRule> {
     /// XOR of `cell_key` over the board and `hand_key` over the reserves,
     /// kept by `set_cell` and `set_hand`. Search keys only; never serialized.
     key: u64,
+    /// Each color's `evaluate` terms (board and reserve), kept with `key`.
+    material: [i32; 2],
     /// With movement tables and `TRACK_KINDS`: each piece's squares,
     /// `kinds[piece * 2 + color]`. Empty otherwise.
     kinds: Vec<<R::Geometry as BoardGeometry>::Bits>,
@@ -345,6 +347,7 @@ impl<R: CaptureRoyalRule> Clone for Position<R> {
             occupied: self.occupied,
             royal_counts: self.royal_counts,
             key: self.key,
+            material: self.material,
             kinds: self.kinds.clone(),
             rule: PhantomData,
         }
@@ -357,6 +360,7 @@ impl<R: CaptureRoyalRule> Clone for Position<R> {
         self.occupied = source.occupied;
         self.royal_counts = source.royal_counts;
         self.key = source.key;
+        self.material = source.material;
         self.kinds.clone_from(&source.kinds);
     }
 }
@@ -427,6 +431,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             occupied: [<R::Geometry as BoardGeometry>::Bits::EMPTY; 2],
             royal_counts: [0; 2],
             key: 0,
+            material: [0; 2],
             kinds: if R::TRACK_KINDS && R::atoms().is_some() {
                 vec![<R::Geometry as BoardGeometry>::Bits::EMPTY; R::PIECES.len() * 2]
             } else {
@@ -780,6 +785,9 @@ impl<R: CaptureRoyalRule> Position<R> {
     }
     fn set_hand(&mut self, color: u8, piece: PieceId, count: u16) {
         self.key ^= hand_key(color, piece, self.hands.count(color, piece)) ^ hand_key(color, piece, count);
+        self.material[color as usize] += (i32::from(count)
+            - i32::from(self.hands.count(color, piece)))
+            * R::PIECES[piece.0 as usize].value;
         self.hands.set(color, piece, count);
     }
     /// A 64-bit key of everything `hash` covers, for search tables only.
@@ -814,6 +822,12 @@ impl<R: CaptureRoyalRule> Position<R> {
         }
         if KEY {
             let old = self.cells[square];
+            if let Some(old) = old {
+                self.material[old.color as usize] -= self.cell_score(square, old);
+            }
+            if let Some(new) = cell {
+                self.material[new.color as usize] += self.cell_score(square, new);
+            }
             self.key ^= match R::atoms() {
                 Some(atoms) => atoms.cell_key(square, old) ^ atoms.cell_key(square, cell),
                 None => cell_key(square, old) ^ cell_key(square, cell),
@@ -846,7 +860,25 @@ impl<R: CaptureRoyalRule> Position<R> {
         next.side ^= 1;
         next
     }
+    /// A board piece's `evaluate` term: value plus 2 per rank advanced.
+    #[inline]
+    fn cell_score(&self, square: usize, c: Cell) -> i32 {
+        let d = Self::def(c);
+        if d.royal {
+            d.value
+        } else {
+            d.value + (R::Geometry::HEIGHT - 1 - self.relative_rank(square, c.color)) as i32 * 2
+        }
+    }
     fn evaluate(&self) -> i32 {
+        let side = self.side as usize;
+        let score = (self.material[side] - self.material[side ^ 1]).clamp(-MATE + 1000, MATE - 1000);
+        #[cfg(test)]
+        assert_eq!(score, self.evaluate_full());
+        score
+    }
+    #[cfg(test)]
+    fn evaluate_full(&self) -> i32 {
         let sum: i32 = self
             .cells
             .iter()

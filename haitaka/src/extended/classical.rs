@@ -868,9 +868,7 @@ impl<R: ClassicalRule> Position<R> {
         scratch: &mut Scratch<R>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<bool> {
-        if stop() {
-            return None;
-        }
+        // Callers poll `stop` per piece; candidates are cheap to validate.
         // For check-free rules, legal generation has already validated every
         // hop/capture. Own file counts change only at the mover's start/end.
         // Keep the copied validation path for check and pawn-drop-mate rules.
@@ -1313,10 +1311,8 @@ impl<R: ClassicalRule> Position<R> {
             let (a, b) = R::Geometry::coordinates(from).unwrap();
             targets.clear();
             self.geometric_targets_into(from, c, false, &mut targets);
+            // `stop` is polled once per piece; node counts cannot change mid-generation.
             for &to in &targets {
-                if stop() {
-                    return None;
-                }
                 if (must_capture && self.cells[to].is_none())
                     || !self.classical_capture_allowed(self, from, to, None)
                 {
@@ -1424,13 +1420,13 @@ impl<R: ClassicalRule> Position<R> {
                     continue;
                 }
                 let def = &R::PIECES[id.0 as usize];
-                for to in 0..R::Geometry::SQUARES {
-                    if stop() {
-                        return None;
-                    }
-                    if self.cells[to].is_some()
-                        || self.relative_rank(to, self.side) < def.dead_ranks
-                    {
+                if stop() {
+                    return None;
+                }
+                let mut empty = self.occupied[0].union(self.occupied[1]).complement();
+                while let Some(to) = empty.first() {
+                    empty = empty.without(to);
+                    if self.relative_rank(to, self.side) < def.dead_ranks {
                         continue;
                     }
                     if self.classical_append(
@@ -1757,6 +1753,17 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn key(&self) -> u64 {
         self.context_key()
+    }
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        if self.pending().is_some() {
+            let mut moves = self.paths(usize::MAX, stop)?;
+            moves.retain(|&m| self.capture_value(m) != 0 || m.promotes());
+            return Some(moves);
+        }
+        // Filter before validating, so quiet moves are never checked for legality.
+        let keep = |m: ClassicalMove<R>| self.capture_value(m) != 0 || m.promotes();
+        self.current()
+            .classical_moves_where(usize::MAX, Some(&keep), stop)
     }
     fn capture_value(&self, mv: Self::Move) -> i32 {
         let ClassicalMove::Move { from, path, .. } = mv else {

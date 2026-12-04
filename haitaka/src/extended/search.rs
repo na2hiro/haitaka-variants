@@ -9,6 +9,33 @@ use instant::Instant;
 use serde::Serialize;
 use std::collections::HashMap;
 
+/// `moves` stably sorted by descending priority: the hash move, then
+/// captures by value, then promotions. Most moves score zero, so only the
+/// scored ones are sorted and the rest keep their generated order.
+fn by_priority<G: SearchGame>(g: &G, moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
+    let mut scored = Vec::new();
+    let mut zero = Vec::with_capacity(moves.len());
+    for m in moves {
+        let priority = if Some(m) == best { 100000 } else { 0 }
+            + g.capture_value(m) * 10
+            + if G::promotion(m) { 500 } else { 0 };
+        if priority == 0 {
+            zero.push(m);
+        } else {
+            scored.push((priority, m));
+        }
+    }
+    if scored.is_empty() {
+        return zero;
+    }
+    scored.sort_by_key(|&(priority, _)| core::cmp::Reverse(priority));
+    let negative = scored.partition_point(|&(priority, _)| priority > 0);
+    let mut out = Vec::with_capacity(scored.len() + zero.len());
+    out.extend(scored[..negative].iter().map(|&(_, m)| m));
+    out.extend(zero);
+    out.extend(scored[negative..].iter().map(|&(_, m)| m));
+    out
+}
 pub(super) trait SearchGame {
     type Move: Copy + Eq + Serialize;
     const SCHEMA: u8;
@@ -22,6 +49,13 @@ pub(super) trait SearchGame {
     fn key(&self) -> u64;
     fn capture_value(&self, mv: Self::Move) -> i32;
     fn promotion(mv: Self::Move) -> bool;
+    /// The legal captures and promotions, in `moves` order: quiescence
+    /// candidates. Overriding this can skip validating quiet moves.
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        let mut moves = self.moves(usize::MAX, stop)?;
+        moves.retain(|&m| self.capture_value(m) != 0 || Self::promotion(m));
+        Some(moves)
+    }
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
         false
     }
@@ -156,13 +190,8 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         self.stopped
     }
     fn ordered<G: SearchGame<Move = M>>(&mut self, g: &G, best: Option<M>) -> Option<Vec<M>> {
-        let mut moves = g.moves(usize::MAX, &mut || self.expired())?;
-        moves.sort_by_cached_key(|&m| {
-            -(if Some(m) == best { 100000 } else { 0 }
-                + g.capture_value(m) * 10
-                + if G::promotion(m) { 500 } else { 0 })
-        });
-        Some(moves)
+        let moves = g.moves(usize::MAX, &mut || self.expired())?;
+        Some(by_priority(g, moves, best))
     }
     fn terminal<G: SearchGame<Move = M>>(&mut self, g: &G, ply: i32) -> Option<i32> {
         let outcome = g.outcome(&mut || self.expired())?;
@@ -203,10 +232,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if left == 0 {
             return window.alpha();
         }
-        let Some(moves) = self.ordered(g, None) else {
+        let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
             return 0;
         };
-        for mv in moves {
+        for mv in by_priority(g, moves, None) {
             if g.capture_value(mv) == 0 && !G::promotion(mv) {
                 continue;
             }
