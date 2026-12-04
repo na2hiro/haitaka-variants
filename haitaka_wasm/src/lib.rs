@@ -4481,13 +4481,18 @@ fn evaluate_or_mate(
     if let Some(terminal) = search_terminal_score(board, ply, ctx) {
         return terminal;
     }
-    let our_mobility = count_legal_moves(board) as i32;
+    // Only the handcrafted evaluation needs the count; the others only need
+    // to know whether a legal move exists.
+    let our_mobility = match &ctx.evaluation {
+        EvaluationStrategy::Handcrafted => count_legal_moves(board),
+        _ => usize::from(has_legal_move(board)),
+    };
     if our_mobility == 0 {
         return no_legal_moves_terminal_score(board, ply);
     }
 
     match &ctx.evaluation {
-        EvaluationStrategy::Handcrafted => handcrafted_static_eval(board),
+        EvaluationStrategy::Handcrafted => handcrafted_static_eval_with_mobility(board, our_mobility),
         EvaluationStrategy::Nnue {
             model,
             mode: SearchEvalMode::FullRefresh,
@@ -4590,6 +4595,14 @@ fn opponent_mobility(board: &Board) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether the side to move has a legal move; stops at the first one.
+fn has_legal_move(board: &Board) -> bool {
+    let found = board.generate_moves(|moves| !moves.is_empty());
+    #[cfg(test)]
+    assert_eq!(found, count_legal_moves(board) > 0);
+    found
+}
+
 fn count_legal_moves(board: &Board) -> usize {
     let mut count = 0;
     board.generate_moves(|moves| {
@@ -4614,11 +4627,15 @@ fn count_legal_moves(board: &Board) -> usize {
 /// to handle missing kings, mate-distance scores, and no-move terminals before
 /// calling this ordinary-position evaluator.
 pub fn handcrafted_static_eval(board: &Board) -> i32 {
+    handcrafted_static_eval_with_mobility(board, count_legal_moves(board))
+}
+
+/// `handcrafted_static_eval` with the side to move's legal move count known.
+fn handcrafted_static_eval_with_mobility(board: &Board, our_mobility: usize) -> i32 {
     let us = board.side_to_move();
     let them = !us;
     (material_score(board, us) - material_score(board, them)
-        + i64::from(MOBILITY_WEIGHT)
-            * (count_legal_moves(board) as i64 - opponent_mobility(board) as i64))
+        + i64::from(MOBILITY_WEIGHT) * (our_mobility as i64 - opponent_mobility(board) as i64))
         .clamp(-28_000, 28_000) as i32
 }
 

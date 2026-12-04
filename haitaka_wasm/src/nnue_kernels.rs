@@ -68,6 +68,23 @@ impl AffineKernel {
         debug_assert!(input.len() <= padded_input_dimensions);
         debug_assert!(weights.len() >= output.len() * padded_input_dimensions);
 
+        #[cfg(target_arch = "x86_64")]
+        if self.0 == AffineBackend::Avx2
+            // `Avx2` is only returned after runtime feature detection.
+            && unsafe { forward_avx2_clipped(input, weights, biases, padded_input_dimensions, output) }
+        {
+            return;
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        if self.0 == AffineBackend::Neon
+            && std::arch::is_aarch64_feature_detected!("dotprod")
+            // Checked just above; `Neon` itself follows runtime detection.
+            && unsafe { forward_neon_dotprod_clipped(input, weights, biases, padded_input_dimensions, output) }
+        {
+            return;
+        }
+
         for (row, (bias, out)) in biases.iter().zip(output).enumerate() {
             let offset = row * padded_input_dimensions;
             let row_weights = &weights[offset..offset + input.len()];
@@ -143,6 +160,113 @@ unsafe fn dot_avx2(input: &[u8], weights: &[i8]) -> i32 {
         }
         sum
     }
+}
+
+/// `forward_into` for activations in 0..=127, four rows at a time with
+/// `maddubs`: a pair of u8 <= 127 times i8 products is within i16, so the
+/// result is exact. Returns false, writing nothing, when the input has a
+/// value above 127 or the shape does not fit; callers then take `dot`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn forward_avx2_clipped(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    output: &mut [i32],
+) -> bool {
+    use std::arch::x86_64::*;
+
+    let len = input.len();
+    if len == 0 || len % 32 != 0 || output.len() % 4 != 0 {
+        return false;
+    }
+    unsafe {
+        let mut high = _mm256_setzero_si256();
+        for offset in (0..len).step_by(32) {
+            high = _mm256_or_si256(
+                high,
+                _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>()),
+            );
+        }
+        if _mm256_movemask_epi8(high) != 0 {
+            return false;
+        }
+        let ones = _mm256_set1_epi16(1);
+        for group in (0..output.len()).step_by(4) {
+            let mut sums = [_mm256_setzero_si256(); 4];
+            for offset in (0..len).step_by(32) {
+                let values = _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>());
+                for (k, sum) in sums.iter_mut().enumerate() {
+                    let row = weights
+                        .as_ptr()
+                        .add((group + k) * padded_input_dimensions + offset);
+                    let products =
+                        _mm256_maddubs_epi16(values, _mm256_loadu_si256(row.cast::<__m256i>()));
+                    *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(products, ones));
+                }
+            }
+            // Reduce the four 8-lane sums to one lane each.
+            let pair01 = _mm256_hadd_epi32(sums[0], sums[1]);
+            let pair23 = _mm256_hadd_epi32(sums[2], sums[3]);
+            let quad = _mm256_hadd_epi32(pair01, pair23);
+            let reduced = _mm_add_epi32(
+                _mm256_castsi256_si128(quad),
+                _mm256_extracti128_si256(quad, 1),
+            );
+            let mut lanes = [0i32; 4];
+            _mm_storeu_si128(lanes.as_mut_ptr().cast::<__m128i>(), reduced);
+            for k in 0..4 {
+                output[group + k] = biases[group + k].wrapping_add(lanes[k]);
+            }
+        }
+    }
+    true
+}
+
+/// `forward_into` for activations in 0..=127, four rows at a time with the
+/// signed dot-product instruction: values below 128 read the same as i8, and
+/// `sdot` accumulates in i32, so the result is exact. Returns false, writing
+/// nothing, when the input has a value above 127 or the shape does not fit.
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "neon,dotprod")]
+unsafe fn forward_neon_dotprod_clipped(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    output: &mut [i32],
+) -> bool {
+    use std::arch::aarch64::*;
+
+    let len = input.len();
+    if len == 0 || len % 16 != 0 || output.len() % 4 != 0 {
+        return false;
+    }
+    unsafe {
+        let mut high = vdupq_n_u8(0);
+        for offset in (0..len).step_by(16) {
+            high = vmaxq_u8(high, vld1q_u8(input.as_ptr().add(offset)));
+        }
+        if vmaxvq_u8(high) > 127 {
+            return false;
+        }
+        let values = input.as_ptr().cast::<i8>();
+        for group in (0..output.len()).step_by(4) {
+            let rows = [0, 1, 2, 3].map(|k| weights.as_ptr().add((group + k) * padded_input_dimensions));
+            let mut sums = [vdupq_n_s32(0); 4];
+            for offset in (0..len).step_by(16) {
+                let x = vld1q_s8(values.add(offset));
+                for k in 0..4 {
+                    sums[k] = vdotq_s32(sums[k], x, vld1q_s8(rows[k].add(offset)));
+                }
+            }
+            for k in 0..4 {
+                output[group + k] = biases[group + k].wrapping_add(vaddvq_s32(sums[k]));
+            }
+        }
+    }
+    true
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -273,6 +397,44 @@ mod tests {
             );
             kernel.forward_into(&input, &weights, &biases, padded_inputs, &mut optimized);
             assert_eq!(optimized, scalar, "{} kernel", kernel.name());
+        }
+    }
+
+    /// The four-row clipped path, its extremes, and its fallbacks (values above
+    /// 127, lengths and row counts it does not take) all match scalar.
+    #[test]
+    fn clipped_affine_extremes_and_fallbacks_match_scalar() {
+        let Some(kernel) = available_optimized_kernel() else {
+            return;
+        };
+        let mut rng = StdRng::seed_from_u64(0x0c11_9ed0);
+        let shapes = [(512, 512, 16), (32, 32, 32), (64, 96, 8), (512, 512, 15), (48, 64, 4)];
+        for &(inputs, padded_inputs, outputs) in &shapes {
+            for max in [127u8, 255] {
+                for trial in 0..8 {
+                    let input: Vec<u8> = match trial {
+                        0 => vec![max; inputs],
+                        _ => (0..inputs).map(|_| rng.random_range(0..=max)).collect(),
+                    };
+                    let weights: Vec<i8> = match trial {
+                        0 => vec![-128; padded_inputs * outputs],
+                        1 => vec![127; padded_inputs * outputs],
+                        _ => (0..padded_inputs * outputs).map(|_| rng.random()).collect(),
+                    };
+                    let biases: Vec<i32> = (0..outputs).map(|_| rng.random()).collect();
+                    let mut scalar = vec![0; outputs];
+                    let mut optimized = vec![0; outputs];
+                    AffineKernel::scalar().forward_into(
+                        &input,
+                        &weights,
+                        &biases,
+                        padded_inputs,
+                        &mut scalar,
+                    );
+                    kernel.forward_into(&input, &weights, &biases, padded_inputs, &mut optimized);
+                    assert_eq!(optimized, scalar, "{} {inputs}x{outputs} max {max}", kernel.name());
+                }
+            }
         }
     }
 }
