@@ -1466,12 +1466,39 @@ impl FeatureTransformer {
     }
 
     fn apply_delta(&self, accumulator: &mut PerspectiveAccumulator, delta: &FeatureDelta) {
-        for &index in delta.removed() {
-            self.remove_feature_from_arrays(&mut accumulator.sums, &mut accumulator.psqt, index);
+        // One pass over the accumulator, a register-sized chunk at a time,
+        // instead of one pass per feature. i16 wrapping arithmetic is the
+        // same in any order, so the sums equal removing then adding.
+        const CHUNK: usize = 32;
+        const _: () = assert!(TRANSFORMED_FEATURE_DIMENSIONS % CHUNK == 0);
+        let (removed, added) = (delta.removed(), delta.added());
+        for start in (0..TRANSFORMED_FEATURE_DIMENSIONS).step_by(CHUNK) {
+            let mut chunk: [i16; CHUNK] = accumulator.sums[start..start + CHUNK].try_into().unwrap();
+            for &index in removed {
+                let row = &self.weights[index * TRANSFORMED_FEATURE_DIMENSIONS + start..][..CHUNK];
+                for (value, &weight) in chunk.iter_mut().zip(row) {
+                    *value = value.wrapping_sub(weight);
+                }
+            }
+            for &index in added {
+                let row = &self.weights[index * TRANSFORMED_FEATURE_DIMENSIONS + start..][..CHUNK];
+                for (value, &weight) in chunk.iter_mut().zip(row) {
+                    *value = value.wrapping_add(weight);
+                }
+            }
+            accumulator.sums[start..start + CHUNK].copy_from_slice(&chunk);
         }
-
-        for &index in delta.added() {
-            self.add_feature_to_arrays(&mut accumulator.sums, &mut accumulator.psqt, index);
+        for &index in removed {
+            let row = &self.psqt_weights[index * PSQT_BUCKETS..][..PSQT_BUCKETS];
+            for (dst, &weight) in accumulator.psqt.iter_mut().zip(row) {
+                *dst -= weight;
+            }
+        }
+        for &index in added {
+            let row = &self.psqt_weights[index * PSQT_BUCKETS..][..PSQT_BUCKETS];
+            for (dst, &weight) in accumulator.psqt.iter_mut().zip(row) {
+                *dst += weight;
+            }
         }
     }
 
