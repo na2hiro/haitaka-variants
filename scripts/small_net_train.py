@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """CPU trainer for the Anhoku KingFreeA+DonorSingleEff small net (plan phase 1/2).
 
-Inputs are feature rows written by `haitaka_learn small-net-export-features`.
+Inputs are feature rows written by `haitaka_learn small-net-export-features` or
+`haitaka_cli json nnue-generate`.
 The float model mirrors haitaka_wasm's integer inference exactly up to
 quantization; `export` writes the production .nnue format and `intref`
 evaluates an exported file with a bit-exact integer reference so it can be
@@ -91,7 +92,8 @@ KING_ZONE9_A_HASH = 0x4B5A3941
 
 def row_dtype(family):
     king_free_width = MULTI_DONOR_RULES[RULE][2] if RULE in MULTI_DONOR_RULES else 96
-    width, dtype = {"king-free": (king_free_width, "<u2"), "king-zone9": (128, "<u2")}.get(family, (128, "<u4"))
+    width, dtype = {"king-free": (king_free_width, "<u2"), "king-zone9": (128, "<u2"),
+                    "classical": (MAX_FEATURES, "<u2")}.get(family, (128, "<u4"))
     return np.dtype([
         ("score", "<i2"), ("ply", "<u2"), ("stm", "u1"), ("bucket", "u1"),
         ("nb", "u1"), ("nw", "u1"), ("result", "i1"), ("pad", "u1", 3),
@@ -100,13 +102,31 @@ def row_dtype(family):
 
 
 FAMILY = "king-free"
+CLASSICAL_LAYOUT = None
+
+
+def configure_classical_layout(args, parser):
+    global CLASSICAL_LAYOUT
+    if args.family != "classical":
+        if args.json_layout:
+            parser.error("--json-layout requires --family classical")
+        return
+    if not args.json_layout or args.l1 != 256:
+        parser.error("--family classical requires --json-layout and --l1 256")
+    CLASSICAL_LAYOUT = json.loads(Path(args.json_layout).read_text())
+    if not 1 <= len(CLASSICAL_LAYOUT["material"]) <= 65536:
+        parser.error("invalid classical feature table size")
 
 
 def train_rows():
+    if FAMILY == "classical":
+        return serialized_rows()
     return {"king-free": king_free_rows(), "king-zone9": KZ_TRAIN_ROWS}.get(FAMILY, HALFKA_TRAIN_ROWS)
 
 
 def serialized_rows():
+    if FAMILY == "classical":
+        return len(CLASSICAL_LAYOUT["material"])
     return {"king-free": king_free_rows(), "king-zone9": KZ_ROWS}.get(FAMILY, HALFKA_ROWS)
 
 
@@ -131,8 +151,11 @@ def output_layer_hash(l1):
 
 
 def hashes(l1):
-    head = {"king-free": KING_FREE_A_HASH, "king-zone9": KING_ZONE9_A_HASH}.get(FAMILY, HALFKAV2_HASH)
-    fs = composite(head, donor_block_hash())
+    if FAMILY == "classical":
+        fs = CLASSICAL_LAYOUT["featureHash"]
+    else:
+        head = {"king-free": KING_FREE_A_HASH, "king-zone9": KING_ZONE9_A_HASH}.get(FAMILY, HALFKAV2_HASH)
+        fs = composite(head, donor_block_hash())
     ft = fs ^ (2 * l1)
     out = output_layer_hash(l1)
     return ft ^ out, ft, out
@@ -196,7 +219,10 @@ class SmallNet(nn.Module):
             w[:, :l1].uniform_(-0.05, 0.05, generator=g)
             mat = torch.from_numpy(material_psqt()[:PIECE_INDICES])
             w[:, l1:] = 0.0
-            if FAMILY == "king-free":
+            if FAMILY == "classical":
+                values = torch.tensor(CLASSICAL_LAYOUT["material"]) / NNUE2SCORE
+                w[:, l1:] = values.unsqueeze(1)
+            elif FAMILY == "king-free":
                 w[:PIECE_INDICES, l1:] = mat.unsqueeze(1).expand(-1, PSQT_BUCKETS)
             elif FAMILY == "king-zone9":
                 # factorizer: real zone rows start as zero residuals over shared rows
@@ -319,7 +345,7 @@ def evaluate(model, data, k, batch=32768):
 # ---- export -----------------------------------------------------------------
 def coalesced_ft(model):
     w = model.ft.weight.detach()
-    if FAMILY == "king-free":
+    if FAMILY in ("king-free", "classical"):
         return w
     if FAMILY == "king-zone9":
         real = w[:KZ_ROWS].clone()
@@ -576,7 +602,7 @@ def main():
     t.add_argument("--loss", choices=["sigmoid", "huber", "wdl"], default="sigmoid")
     t.add_argument("--wdl-lambda", type=float, default=1.0, help="score weight in the wdl target (1 = score only)")
     t.add_argument("--result-ignore", default="", help="comma-separated path substrings whose game results are not trusted")
-    t.add_argument("--family", choices=["king-free", "halfka", "king-zone9"], default="king-free")
+    t.add_argument("--family", choices=["king-free", "halfka", "king-zone9", "classical"], default="king-free")
     t.add_argument("--rule", choices=sorted(RULE_BLOCK_MIXERS) + sorted(MULTI_DONOR_RULES), default="anhoku", help="donor rule (selects the donor block geometry and hash)")
     t.add_argument("--init", choices=["small", "nnue"], default="small")
     t.add_argument("--init-checkpoint", help="start from this .pt checkpoint (fine-tuning)")
@@ -599,7 +625,7 @@ def main():
     e.add_argument("--checkpoint", required=True)
     e.add_argument("--output", required=True)
     e.add_argument("--l1", type=int, default=256)
-    e.add_argument("--family", choices=["king-free", "halfka", "king-zone9"], default="king-free")
+    e.add_argument("--family", choices=["king-free", "halfka", "king-zone9", "classical"], default="king-free")
     e.add_argument("--rule", choices=sorted(RULE_BLOCK_MIXERS) + sorted(MULTI_DONOR_RULES), default="anhoku", help="donor rule (selects the donor block geometry and hash)")
     e.add_argument("--description")
     e.set_defaults(fn=cmd_export)
@@ -607,14 +633,17 @@ def main():
     r.add_argument("--nnue", required=True)
     r.add_argument("--feat", required=True)
     r.add_argument("--l1", type=int, default=256)
-    r.add_argument("--family", choices=["king-free", "halfka", "king-zone9"], default="king-free")
+    r.add_argument("--family", choices=["king-free", "halfka", "king-zone9", "classical"], default="king-free")
     r.add_argument("--rule", choices=sorted(RULE_BLOCK_MIXERS) + sorted(MULTI_DONOR_RULES), default="anhoku", help="donor rule (selects the donor block geometry and hash)")
     r.add_argument("--limit", type=int, default=4096)
     r.add_argument("--rust")
     r.add_argument("--checkpoint")
     r.add_argument("--output")
     r.set_defaults(fn=cmd_intref)
+    for command in (t, e, r):
+        command.add_argument("--json-layout", help="feature layout from haitaka_cli json nnue-layout")
     args = ap.parse_args()
+    configure_classical_layout(args, ap)
     args.fn(args)
 
 

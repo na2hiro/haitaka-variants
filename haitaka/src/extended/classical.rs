@@ -3,6 +3,8 @@ use super::path::{LionState, Path, Prefix};
 use super::search::SearchGame;
 use super::*;
 use serde::{Deserializer, Serializer};
+#[cfg(feature = "queen-king")]
+pub mod nnue;
 
 pub const PROTOCOL: &str = "haitaka-json-v3";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -3912,7 +3912,8 @@ fn package(args: PackageArgs) -> Result<()> {
             active_rule_profile()
         );
     }
-    if (cfg!(feature = "extended-json") || !SelectedRule::ALLOW_STANDARD_MODELS)
+    if !cfg!(feature = "queen-king")
+        && (cfg!(feature = "extended-json") || !SelectedRule::ALLOW_STANDARD_MODELS)
         && args.nnue.is_some()
     {
         bail!("{} does not support 9x9 NNUE models", default_ruleset());
@@ -3952,6 +3953,14 @@ fn package_in_staging(args: PackageArgs, staging: &Path) -> Result<()> {
     )?;
 
     let nnue = if let Some(path) = args.nnue.as_ref() {
+        #[cfg(feature = "queen-king")]
+        {
+            let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+            haitaka_wasm::ClassicalNnue::from_bytes(&bytes)
+                .map_err(|err| anyhow!("failed to load NNUE {}: {err}", path.display()))?;
+            fs::write(staging.join(NNUE_ARTIFACT_PATH), bytes)?;
+        }
+        #[cfg(not(feature = "queen-king"))]
         fs::copy(path, staging.join(NNUE_ARTIFACT_PATH))
             .with_context(|| format!("copy {}", path.display()))?;
         Some(NnueArtifact {

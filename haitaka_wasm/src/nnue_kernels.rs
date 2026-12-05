@@ -11,8 +11,12 @@ enum AffineBackend {
     Scalar,
     #[cfg(target_arch = "x86_64")]
     Avx2,
+    #[cfg(target_arch = "x86_64")]
+    Avx2Clipped,
     #[cfg(target_arch = "aarch64")]
     Neon,
+    #[cfg(target_arch = "aarch64")]
+    NeonDotProd,
     #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
     WasmSimd128,
 }
@@ -44,13 +48,30 @@ impl AffineKernel {
         }
     }
 
+    /// The caller supplies activations already clipped to 0..=127.
+    pub(crate) fn detected_for_clipped_input() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if std::arch::is_x86_feature_detected!("avx2") {
+            return Self(AffineBackend::Avx2Clipped);
+        }
+        #[cfg(target_arch = "aarch64")]
+        if std::arch::is_aarch64_feature_detected!("dotprod") {
+            return Self(AffineBackend::NeonDotProd);
+        }
+        Self::detected()
+    }
+
     pub const fn name(self) -> &'static str {
         match self.0 {
             AffineBackend::Scalar => "scalar",
             #[cfg(target_arch = "x86_64")]
             AffineBackend::Avx2 => "avx2",
+            #[cfg(target_arch = "x86_64")]
+            AffineBackend::Avx2Clipped => "avx2-clipped",
             #[cfg(target_arch = "aarch64")]
             AffineBackend::Neon => "neon",
+            #[cfg(target_arch = "aarch64")]
+            AffineBackend::NeonDotProd => "neon-dotprod",
             #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             AffineBackend::WasmSimd128 => "wasm-simd128",
         }
@@ -81,7 +102,7 @@ impl AffineKernel {
     }
 
     pub fn dot(self, input: &[u8], weights: &[i8]) -> i32 {
-        debug_assert_eq!(input.len(), weights.len());
+        assert_eq!(input.len(), weights.len());
         match self.0 {
             AffineBackend::Scalar => dot_scalar(input, weights),
             #[cfg(target_arch = "x86_64")]
@@ -90,10 +111,22 @@ impl AffineKernel {
                 // that force it also guard with the same detection macro.
                 unsafe { dot_avx2(input, weights) }
             }
+            #[cfg(target_arch = "x86_64")]
+            AffineBackend::Avx2Clipped => {
+                debug_assert!(input.iter().all(|&value| value <= 127));
+                // The constructor checks AVX2 support.
+                unsafe { dot_avx2_clipped(input, weights) }
+            }
             #[cfg(target_arch = "aarch64")]
             AffineBackend::Neon => {
                 // AArch64 feature detection above establishes this precondition.
                 unsafe { dot_neon(input, weights) }
+            }
+            #[cfg(target_arch = "aarch64")]
+            AffineBackend::NeonDotProd => {
+                debug_assert!(input.iter().all(|&value| value <= 127));
+                // The constructor checks DotProd support.
+                unsafe { dot_neon_clipped(input, weights) }
             }
             #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
             AffineBackend::WasmSimd128 => {
@@ -142,6 +175,67 @@ unsafe fn dot_avx2(input: &[u8], weights: &[i8]) -> i32 {
             sum = sum.wrapping_add(i32::from(input[index]) * i32::from(weights[index]));
         }
         sum
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn dot_avx2_clipped(input: &[u8], weights: &[i8]) -> i32 {
+    use std::arch::x86_64::*;
+
+    // Two products sum to [-32512, 32258], so maddubs cannot saturate.
+    unsafe {
+        if input.len() == 16 {
+            let values = _mm_loadu_si128(input.as_ptr().cast());
+            let row_weights = _mm_loadu_si128(weights.as_ptr().cast());
+            let pairs = _mm_maddubs_epi16(values, row_weights);
+            let sums = _mm_madd_epi16(pairs, _mm_set1_epi16(1));
+            let mut lanes = [0i32; 4];
+            _mm_storeu_si128(lanes.as_mut_ptr().cast(), sums);
+            return lanes.into_iter().sum();
+        }
+        let mut offset = 0;
+        let mut sums = _mm256_setzero_si256();
+        let ones = _mm256_set1_epi16(1);
+        while offset + 32 <= input.len() {
+            let values = _mm256_loadu_si256(input.as_ptr().add(offset).cast());
+            let row_weights = _mm256_loadu_si256(weights.as_ptr().add(offset).cast());
+            let pairs = _mm256_maddubs_epi16(values, row_weights);
+            sums = _mm256_add_epi32(sums, _mm256_madd_epi16(pairs, ones));
+            offset += 32;
+        }
+        let mut lanes = [0i32; 8];
+        _mm256_storeu_si256(lanes.as_mut_ptr().cast(), sums);
+        lanes.into_iter().fold(
+            dot_scalar(&input[offset..], &weights[offset..]),
+            i32::wrapping_add,
+        )
+    }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "dotprod")]
+unsafe fn dot_neon_clipped(input: &[u8], weights: &[i8]) -> i32 {
+    use std::arch::aarch64::*;
+
+    // Activations fit in i8, so SDOT can treat both operands as signed.
+    unsafe {
+        let mut offset = 0;
+        let mut sums = vdupq_n_s32(0);
+        while offset + 16 <= input.len() {
+            let values = vld1q_s8(input.as_ptr().add(offset).cast());
+            let row_weights = vld1q_s8(weights.as_ptr().add(offset));
+            // Older stable compilers support DotProd detection but gate vdotq_s32.
+            core::arch::asm!(
+                "sdot {sums:v}.4s, {values:v}.16b, {weights:v}.16b",
+                sums = inout(vreg) sums,
+                values = in(vreg) values,
+                weights = in(vreg) row_weights,
+                options(pure, nomem, nostack),
+            );
+            offset += 16;
+        }
+        vaddvq_s32(sums).wrapping_add(dot_scalar(&input[offset..], &weights[offset..]))
     }
 }
 
@@ -250,10 +344,26 @@ mod tests {
     }
 
     #[test]
+    fn clipped_kernel_matches_scalar_including_pair_limits_and_tails() {
+        let kernel = AffineKernel::detected_for_clipped_input();
+        let mut rng = StdRng::seed_from_u64(0x7b17);
+        for len in [0, 1, 15, 16, 17, 31, 32, 33, 511, 512, 513, 1024] {
+            for weight_limit in [i8::MIN, i8::MAX] {
+                let input = vec![127; len];
+                let weights = vec![weight_limit; len];
+                assert_eq!(kernel.dot(&input, &weights), dot_scalar(&input, &weights));
+            }
+            for _ in 0..64 {
+                let input: Vec<u8> = (0..len).map(|_| rng.random_range(0..=127)).collect();
+                let weights: Vec<i8> = (0..len).map(|_| rng.random()).collect();
+                assert_eq!(kernel.dot(&input, &weights), dot_scalar(&input, &weights));
+            }
+        }
+    }
+
+    #[test]
     fn affine_rows_and_padding_match_scalar() {
-        let Some(kernel) = available_optimized_kernel() else {
-            return;
-        };
+        let kernel = AffineKernel::detected_for_clipped_input();
         let mut rng = StdRng::seed_from_u64(0x00a6_614e);
 
         for &(inputs, padded_inputs, outputs) in &[(1_024, 1_024, 16), (16, 32, 32), (32, 32, 1)] {

@@ -1,5 +1,7 @@
 mod movepick;
 mod nnue;
+#[cfg(feature = "queen-king")]
+pub use nnue::classical::ClassicalNnue;
 #[doc(hidden)]
 pub mod nnue_kernels;
 /// SFNN model and incremental position state used by the search runtime.

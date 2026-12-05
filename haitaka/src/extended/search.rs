@@ -143,7 +143,7 @@ fn is_mate_score(score: i32) -> bool {
 }
 
 impl<M: Serialize> SearchResult<M> {
-    pub(super) fn to_json(&self) -> Result<String, String> {
+    pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string(self).map_err(|error| error.to_string())
     }
 }

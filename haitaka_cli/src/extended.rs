@@ -1,8 +1,11 @@
 use anyhow::{Result, anyhow};
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand};
 use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
-#[derive(Debug, Clone, ValueEnum)]
+#[cfg(feature = "queen-king")]
+mod nnue;
+
+#[derive(Debug, Subcommand)]
 enum Action {
     Startpos,
     Validate,
@@ -12,23 +15,31 @@ enum Action {
     Perft,
     Search,
     Oracle,
+    #[cfg(feature = "queen-king")]
+    NnueLayout,
+    #[cfg(feature = "queen-king")]
+    NnueGenerate(nnue::GenerateArgs),
+    #[cfg(feature = "queen-king")]
+    NnueMatch(nnue::MatchArgs),
+    #[cfg(feature = "queen-king")]
+    NnueEval,
 }
 #[derive(Debug, Parser)]
 pub struct JsonArgs {
-    #[arg(value_enum)]
+    #[command(subcommand)]
     action: Action,
-    #[arg(long, default_value_t = 3)]
+    #[arg(long, global = true, default_value_t = 3)]
     depth: u8,
-    #[arg(long, default_value_t = 1000)]
+    #[arg(long, global = true, default_value_t = 1000)]
     timeout_ms: u32,
     /// Zero means unlimited; applies across all iterations and quiescence.
-    #[arg(long, default_value_t = 0)]
+    #[arg(long, global = true, default_value_t = 0)]
     nodes: u32,
-    #[arg(long)]
+    #[arg(long, global = true)]
     r#move: Option<String>,
-    /// Minase MNUE evaluation file for Chu shogi search.
-    #[cfg(feature = "chushogi")]
-    #[arg(long)]
+    /// Rule-specific NNUE evaluation file.
+    #[cfg(any(feature = "chushogi", feature = "queen-king"))]
+    #[arg(long, global = true)]
     nnue: Option<std::path::PathBuf>,
 }
 pub fn run(args: JsonArgs) -> Result<()> {
@@ -37,6 +48,26 @@ pub fn run(args: JsonArgs) -> Result<()> {
         args.nnue.is_none() || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
+    #[cfg(feature = "queen-king")]
+    {
+        anyhow::ensure!(
+            args.nnue.is_none()
+                || matches!(
+                    args.action,
+                    Action::Search
+                        | Action::NnueGenerate(_)
+                        | Action::NnueMatch(_)
+                        | Action::NnueEval
+                ),
+            "--nnue requires a search, generation, match or evaluation"
+        );
+        match args.action {
+            Action::NnueLayout => return nnue::layout(),
+            Action::NnueGenerate(options) => return nnue::generate(options, args.nnue.as_deref()),
+            Action::NnueMatch(options) => return nnue::play_match(options, args.nnue.as_deref()),
+            _ => {}
+        }
+    }
     if matches!(args.action, Action::Startpos) {
         println!("{}", start_position_json());
         return Ok(());
@@ -72,6 +103,8 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 .ok_or_else(|| anyhow!("apply requires --move JSON"))?,
         ),
         Action::Perft => perft_json(&input, args.depth),
+        #[cfg(feature = "queen-king")]
+        Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
             if let Some(path) = args.nnue {
@@ -88,6 +121,14 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 )
                 .map(|result| println!("{result}"))
                 .map_err(|e| anyhow!(e));
+            }
+            #[cfg(feature = "queen-king")]
+            if let Some(path) = args.nnue.as_deref() {
+                nnue::load(path)?
+                    .search_json(&input, args.depth, args.timeout_ms, args.nodes)
+                    .map(|result| println!("{result}"))
+                    .map_err(|e| anyhow!(e))?;
+                return Ok(());
             }
             search_json(&input, args.depth, args.timeout_ms, args.nodes)
         }
