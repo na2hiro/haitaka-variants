@@ -183,14 +183,18 @@ class FeatureSet:
         self.score = torch.from_numpy(np.clip(rows["score"].astype(np.float32), -SCORE_CLIP, SCORE_CLIP))
         self.stm = torch.from_numpy(rows["stm"].astype(np.int64))
         self.bucket = torch.from_numpy(rows["bucket"].astype(np.int64))
-        # int32 keeps a 5M-row corpus within a few GB; EmbeddingBag accepts int32
-        self.black = torch.from_numpy(rows["black"].astype(np.int32))
-        self.white = torch.from_numpy(rows["white"].astype(np.int32))
+        # Features stay in their compact on-disk width and are widened per
+        # batch, so a 30M-row corpus fits in memory; EmbeddingBag takes int32.
+        self.black = np.ascontiguousarray(rows["black"])
+        self.white = np.ascontiguousarray(rows["white"])
         self.nb = torch.from_numpy(rows["nb"].astype(np.int64))
         self.nw = torch.from_numpy(rows["nw"].astype(np.int64))
 
     def batch(self, idx):
-        return (self.black[idx], self.nb[idx], self.white[idx], self.nw[idx],
+        rows = idx.numpy()
+        black = torch.from_numpy(self.black[rows].astype(np.int32))
+        white = torch.from_numpy(self.white[rows].astype(np.int32))
+        return (black, self.nb[idx], white, self.nw[idx],
                 self.stm[idx], self.bucket[idx], self.score[idx])
 
 
@@ -438,7 +442,7 @@ def integer_reference(path, data, l1, limit):
     for i in range(n):
         acc, ps = [], []
         for idx, cnt in ((data.black[i], data.nb[i]), (data.white[i], data.nw[i])):
-            rows = idx[: int(cnt)].numpy()
+            rows = np.asarray(idx[: int(cnt)]).astype(np.int64)
             rows = rows[rows < nrows]  # drop factorizer virtual rows
             a = ftb + ftw[rows].sum(0)
             assert np.all(np.abs(a) <= 32767)
