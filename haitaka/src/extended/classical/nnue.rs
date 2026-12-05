@@ -115,12 +115,14 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             .filter_map(move |(square, cell)| {
                 cell.map(|cell| Self::board_row(square, cell, perspective))
             });
-        let hands = (0..R::PIECES.len()).flat_map(move |piece| {
-            (0..2).flat_map(move |color| {
-                let count = position.hands.count(color, PieceId(piece as u16));
-                (0..count).map(move |slot| self.hand_row(piece, color ^ perspective, slot))
-            })
-        });
+        let hands = (0..R::PIECES.len())
+            .filter(|&piece| self.hand_offsets[piece] != self.hand_offsets[piece + 1])
+            .flat_map(move |piece| {
+                (0..2).flat_map(move |color| {
+                    let count = position.hands.count(color, PieceId(piece as u16));
+                    (0..count).map(move |slot| self.hand_row(piece, color ^ perspective, slot))
+                })
+            });
         board.chain(hands)
     }
 
@@ -177,6 +179,9 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         if R::Hands::ENABLED {
             let color = before.side;
             for piece in 0..R::PIECES.len() {
+                if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
+                    continue;
+                }
                 let id = PieceId(piece as u16);
                 let old = before.hands.count(color, id);
                 let new = after.hands.count(color, id);
@@ -331,12 +336,14 @@ impl<R: ClassicalRule> ClassicalGame<R> {
 mod tests {
     use super::*;
 
-    struct Sentinel(FeatureLayout<QueenKing>);
+    use compiled::Selected;
 
-    impl Network<QueenKing> for Sentinel {
+    struct Sentinel(FeatureLayout<Selected>);
+
+    impl Network<Selected> for Sentinel {
         type Accumulator = [i8; ROW_CAPACITY];
 
-        fn layout(&self) -> &FeatureLayout<QueenKing> {
+        fn layout(&self) -> &FeatureLayout<Selected> {
             &self.0
         }
         fn empty(&self) -> Self::Accumulator {
@@ -353,7 +360,9 @@ mod tests {
     }
 
     #[test]
-    fn queen_features_and_accumulators_follow_capture_promotion_and_drop() {
+    fn features_and_accumulators_follow_capture_and_drop() {
+        let royal_id = if cfg!(feature = "narazu") { "ah" } else { "yk" };
+        let promotes = cfg!(feature = "queen-king");
         let model = Sentinel(FeatureLayout::new().unwrap());
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let black: std::collections::BTreeSet<_> = model.0.rows(start.current(), 0).collect();
@@ -361,25 +370,25 @@ mod tests {
         assert_eq!(black.len(), 40);
         assert_eq!(black, white);
         assert_eq!(model.0.bucket(start.current()), 7);
-        let queen = start.current().cells[Position::<QueenKing>::idx([5, 9])].unwrap();
-        assert_eq!(Position::<QueenKing>::def(queen).id, "yk");
-        assert!(black.contains(&FeatureLayout::<QueenKing>::board_row(
-            Position::<QueenKing>::idx([5, 9]),
-            queen,
+        let royal = start.current().cells[Position::<Selected>::idx([5, 9])].unwrap();
+        assert_eq!(Position::<Selected>::def(royal).id, royal_id);
+        assert!(black.contains(&FeatureLayout::<Selected>::board_row(
+            Position::<Selected>::idx([5, 9]),
+            royal,
             0
         )));
 
         let position = serde_json::json!({
-            "schemaVersion":3,"ruleId":147,"position":{
+            "schemaVersion":3,"ruleId":Selected::ID,"position":{
                 "sideToMove":0,"pieces":[
-                    {"at":[1,9],"piece":"yk","color":0},
-                    {"at":[9,2],"piece":"yk","color":1},
+                    {"at":[1,9],"piece":royal_id,"color":0},
+                    {"at":[9,2],"piece":royal_id,"color":1},
                     {"at":[4,4],"piece":"aa","color":0},
                     {"at":[4,3],"piece":"ad","color":1}
                 ],"hands":[{"ad":2},{}],"state":{}
             }
         });
-        let mut game = ClassicalGame::<QueenKing>::parse(&position.to_string()).unwrap();
+        let mut game = ClassicalGame::<Selected>::parse(&position.to_string()).unwrap();
         let starting_state = refresh(&model, game.current());
         let mut wrapped = NnueGame {
             game: &mut game,
@@ -387,7 +396,7 @@ mod tests {
             stack: vec![starting_state],
         };
         let capture = wrapped.game.moves().into_iter().find(|mv| {
-            matches!(mv, ClassicalMove::Move { from: [4,4], path, promotion: true, .. } if path[..] == [[4,3]])
+            matches!(mv, ClassicalMove::Move { from: [4,4], path, promotion, .. } if path[..] == [[4,3]] && *promotion == promotes)
         }).unwrap();
         wrapped.push(capture);
         let reply = wrapped

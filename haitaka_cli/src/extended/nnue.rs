@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
 use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
-use haitaka::extended::compiled::Selected as QueenKing;
+use haitaka::extended::compiled::Selected;
 use haitaka::extended::compiled::{CompiledGame, start_position_json};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
@@ -55,7 +55,7 @@ pub struct MatchArgs {
 }
 
 pub fn layout() -> Result<()> {
-    let layout = FeatureLayout::<QueenKing>::new().map_err(|e| anyhow!(e))?;
+    let layout = FeatureLayout::<Selected>::new().map_err(|e| anyhow!(e))?;
     println!("{}", serde_json::to_string(&layout)?);
     Ok(())
 }
@@ -159,7 +159,7 @@ fn parallel(count: u32, jobs: u32, work: impl Fn(u32) -> Result<()> + Sync) -> R
 
 fn row(
     game: &CompiledGame,
-    layout: &FeatureLayout<QueenKing>,
+    layout: &FeatureLayout<Selected>,
     ply: u16,
     score: i32,
 ) -> [u8; ROW_BYTES] {
@@ -182,7 +182,7 @@ fn row(
 fn generate_game(
     args: &GenerateArgs,
     initial: &CompiledGame,
-    layout: &FeatureLayout<QueenKing>,
+    layout: &FeatureLayout<Selected>,
     teacher: Option<&ClassicalNnue>,
     index: u32,
     out: &mut impl Write,

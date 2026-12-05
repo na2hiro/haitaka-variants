@@ -1,4 +1,4 @@
-#[cfg(feature = "queen-king")]
+#[cfg(any(feature = "queen-king", feature = "narazu"))]
 pub mod classical;
 
 use haitaka::RuleSpec;

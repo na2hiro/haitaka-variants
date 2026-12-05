@@ -1,6 +1,6 @@
 mod movepick;
 mod nnue;
-#[cfg(feature = "queen-king")]
+#[cfg(any(feature = "queen-king", feature = "narazu"))]
 pub use nnue::classical::ClassicalNnue;
 #[doc(hidden)]
 pub mod nnue_kernels;

@@ -433,7 +433,7 @@ fn package(args: PackageArgs) -> Result<()> {
         let mut command = Command::new("wasm-pack");
         command.args(wasm_pack_args(features.as_deref()));
         let wasm_rustflags = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
-        if base_ruleset == "queen-king" && env::var_os(wasm_rustflags).is_none() {
+        if matches!(base_ruleset, "queen-king" | "narazu") && env::var_os(wasm_rustflags).is_none() {
             command.env(wasm_rustflags, "-C target-feature=+simd128");
         }
         run_child(command, "build wasm-bindgen package")?;
@@ -954,6 +954,7 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "shoshogi" => 43,
         "chushogi" => 48,
         "queen-king" => 147,
+        "narazu" => 111,
         "torishogi" => 16,
         "washogi" => 50,
         "heian-dai" => 15,
@@ -1007,6 +1008,7 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "shoshogi" => Some("shoshogi"),
         "chushogi" => Some("chushogi"),
         "queen-king" => Some("queen-king"),
+        "narazu" => Some("narazu"),
         "torishogi" => Some("torishogi"),
         "washogi" => Some("washogi"),
         "heian-dai" => Some("heian-dai"),
@@ -1421,6 +1423,7 @@ mod tests {
         assert_eq!(default_rule_id("tenjiku-mate"), 176);
         assert_eq!(default_rule_id("tenjiku"), 56);
         assert_eq!(default_rule_id("queen-king"), 147);
+        assert_eq!(default_rule_id("narazu"), 111);
         assert_eq!(inferred_package_feature("anki"), Some("anki"));
     }
 
@@ -1430,6 +1433,7 @@ mod tests {
             ("standard", None),
             ("handicap", None),
             ("queen-king", Some("queen-king")),
+            ("narazu", Some("narazu")),
             ("standard+oute", Some("oute")),
             ("standard+tesushogi", Some("tesushogi")),
             ("standard+tesushogi+share", Some("tesushogi,share")),

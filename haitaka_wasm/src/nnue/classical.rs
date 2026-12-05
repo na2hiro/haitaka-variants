@@ -1,10 +1,10 @@
 use super::*;
 use haitaka::extended::classical::nnue::{FeatureLayout, Network, WIDTH};
 use haitaka::extended::compiled::CompiledGame;
-use haitaka::extended::compiled::Selected as QueenKing;
+use haitaka::extended::compiled::Selected;
 
 pub struct ClassicalNnue {
-    layout: FeatureLayout<QueenKing>,
+    layout: FeatureLayout<Selected>,
     transformer: FeatureTransformer,
     buckets: Vec<BucketNetwork>,
 }
@@ -58,10 +58,10 @@ impl ClassicalNnue {
     }
 }
 
-impl Network<QueenKing> for ClassicalNnue {
+impl Network<Selected> for ClassicalNnue {
     type Accumulator = Accumulator;
 
-    fn layout(&self) -> &FeatureLayout<QueenKing> {
+    fn layout(&self) -> &FeatureLayout<Selected> {
         &self.layout
     }
 
