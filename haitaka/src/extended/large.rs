@@ -142,6 +142,8 @@ impl CaptureRoyalRule for LargeRule {
     type Placement = ClassicalPiece;
     const ID: u32 = RULE_ID;
     const CACHE_ROYALS: bool = cfg!(feature = "taikyoku");
+    // Large games keep their own keys (`hash`) and evaluation.
+    const INCREMENTAL_STATE: bool = false;
     const ALLOW_NO_ROYALS: bool = RULE_ID != 60;
     const CONVERTS_INVENTORY: bool = MAKA_PROMOTION;
     fn origin(id: PieceId) -> Option<&'static str> {

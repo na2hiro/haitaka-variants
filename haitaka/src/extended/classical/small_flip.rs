@@ -92,6 +92,8 @@ macro_rules! flip_rule {
         pub struct $rule;
         impl CaptureRoyalRule for $rule {
             type Geometry = Rect<$w, 5>;
+            atom_tables!($w, 5);
+            const CACHE_ROYALS: bool = true;
             type State = ClassicalState;
             type Hands = Hands<$hands>;
             type Placement = ClassicalPiece;

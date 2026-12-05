@@ -6,6 +6,7 @@ macro_rules! ordinary_rule {
         pub struct $rule;
         impl CaptureRoyalRule for $rule {
             type Geometry = Rect<$w, $h>;
+            atom_tables!($w, $h);
             type State = ClassicalState;
             type Hands = $hands;
             type Placement = ClassicalPiece;

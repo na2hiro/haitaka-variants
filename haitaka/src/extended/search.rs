@@ -9,6 +9,33 @@ use instant::Instant;
 use serde::Serialize;
 use std::collections::HashMap;
 
+/// `moves` stably sorted by descending priority: the hash move, then
+/// captures by value, then promotions. Most moves score zero, so only the
+/// scored ones are sorted and the rest keep their generated order.
+fn by_priority<G: SearchGame>(g: &G, moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
+    let mut scored = Vec::new();
+    let mut zero = Vec::with_capacity(moves.len());
+    for m in moves {
+        let priority = if Some(m) == best { 100000 } else { 0 }
+            + g.capture_value(m) * 10
+            + if G::promotion(m) { 500 } else { 0 };
+        if priority == 0 {
+            zero.push(m);
+        } else {
+            scored.push((priority, m));
+        }
+    }
+    if scored.is_empty() {
+        return zero;
+    }
+    scored.sort_by_key(|&(priority, _)| core::cmp::Reverse(priority));
+    let negative = scored.partition_point(|&(priority, _)| priority > 0);
+    let mut out = Vec::with_capacity(scored.len() + zero.len());
+    out.extend(scored[..negative].iter().map(|&(_, m)| m));
+    out.extend(zero);
+    out.extend(scored[negative..].iter().map(|&(_, m)| m));
+    out
+}
 pub(super) trait SearchGame {
     type Move: Copy + Eq + Serialize;
     const SCHEMA: u8;
@@ -22,6 +49,13 @@ pub(super) trait SearchGame {
     fn key(&self) -> u64;
     fn capture_value(&self, mv: Self::Move) -> i32;
     fn promotion(mv: Self::Move) -> bool;
+    /// The legal captures and promotions, in `moves` order: quiescence
+    /// candidates. Overriding this can skip validating quiet moves.
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        let mut moves = self.moves(usize::MAX, stop)?;
+        moves.retain(|&m| self.capture_value(m) != 0 || Self::promotion(m));
+        Some(moves)
+    }
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
         false
     }
@@ -127,6 +161,8 @@ struct Search<'a, M> {
     limit: u64,
     nodes: u64,
     stopped: bool,
+    /// Polls since the clock was last read; see `expired`.
+    polls: u32,
     cancel: Option<&'a AtomicBool>,
     stats: SearchStats,
     tt: HashMap<u64, Entry<M>>,
@@ -136,9 +172,17 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         g.evaluate()
     }
 
+    /// Move generation polls this for every candidate, so the clock is read
+    /// only every `CLOCK_POLLS` polls. Node limits and cancellation stay exact.
     fn expired(&mut self) -> bool {
+        const CLOCK_POLLS: u32 = 64;
+        self.polls += 1;
+        let clock = self.polls >= CLOCK_POLLS;
+        if clock {
+            self.polls = 0;
+        }
         if self.nodes >= self.limit
-            || self.start.elapsed().as_millis() >= u128::from(self.timeout_ms)
+            || (clock && self.start.elapsed().as_millis() >= u128::from(self.timeout_ms))
             || self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed))
         {
             self.stopped = true;
@@ -146,13 +190,8 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         self.stopped
     }
     fn ordered<G: SearchGame<Move = M>>(&mut self, g: &G, best: Option<M>) -> Option<Vec<M>> {
-        let mut moves = g.moves(usize::MAX, &mut || self.expired())?;
-        moves.sort_by_cached_key(|&m| {
-            -(if Some(m) == best { 100000 } else { 0 }
-                + g.capture_value(m) * 10
-                + if G::promotion(m) { 500 } else { 0 })
-        });
-        Some(moves)
+        let moves = g.moves(usize::MAX, &mut || self.expired())?;
+        Some(by_priority(g, moves, best))
     }
     fn terminal<G: SearchGame<Move = M>>(&mut self, g: &G, ply: i32) -> Option<i32> {
         let outcome = g.outcome(&mut || self.expired())?;
@@ -193,10 +232,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if left == 0 {
             return window.alpha();
         }
-        let Some(moves) = self.ordered(g, None) else {
+        let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
             return 0;
         };
-        for mv in moves {
+        for mv in by_priority(g, moves, None) {
             if g.capture_value(mv) == 0 && !G::promotion(mv) {
                 continue;
             }
@@ -365,6 +404,7 @@ pub(super) fn search_position<G: SearchGame>(
         },
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel,
         stats: SearchStats::default(),
         tt: HashMap::new(),
@@ -417,6 +457,7 @@ fn chu_node_budget_restores_completed_turn_history() {
         limit: 2,
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel: None,
         stats: SearchStats::default(),
         tt: HashMap::new(),
@@ -468,6 +509,7 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         limit: 100_000,
         nodes: 0,
         stopped: false,
+        polls: 0,
         cancel: None,
         stats: SearchStats::default(),
         tt: HashMap::new(),
