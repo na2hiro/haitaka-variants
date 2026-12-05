@@ -165,30 +165,43 @@ def hashes(l1):
 class FeatureSet:
     def __init__(self, path, max_ply=None, max_abs_score=None, result_ignore=()):
         # comma-separated paths are concatenated (avoids writing combined copies)
-        parts = [np.fromfile(p, dtype=row_dtype(FAMILY)) for p in str(path).split(",")]
+        # Memory-map each part and copy one field at a time, so loading needs
+        # little more than the final arrays (a 30M-row corpus fits in memory).
+        paths = str(path).split(",")
+        parts = [np.memmap(p, dtype=row_dtype(FAMILY), mode="r") for p in paths]
+
+        def field(name):
+            return np.concatenate([part[name] for part in parts])
+
         # game results are trusted only for files not matching --result-ignore
         has = np.concatenate([np.full(len(r), not any(t in p for t in result_ignore))
-                              for p, r in zip(str(path).split(","), parts)])
-        rows = np.concatenate(parts)
-        keep = np.ones(len(rows), dtype=bool)
-        if max_ply is not None:
-            keep &= rows["ply"] < max_ply
-        if max_abs_score is not None:
-            keep &= np.abs(rows["score"].astype(np.int32)) < max_abs_score
-        rows = rows[keep]
-        has = has[keep]
-        self.n = len(rows)
-        self.result = torch.from_numpy(rows["result"].astype(np.float32))
+                              for p, r in zip(paths, parts)])
+        keep = None
+        if max_ply is not None or max_abs_score is not None:
+            keep = np.ones(len(has), dtype=bool)
+            if max_ply is not None:
+                keep &= field("ply") < max_ply
+            if max_abs_score is not None:
+                keep &= np.abs(field("score").astype(np.int32)) < max_abs_score
+
+        def kept(name):
+            values = field(name)
+            return values if keep is None else values[keep]
+
+        has = has if keep is None else has[keep]
+        self.n = len(has)
+        self.result = torch.from_numpy(kept("result").astype(np.float32))
         self.has_result = torch.from_numpy(has)
-        self.score = torch.from_numpy(np.clip(rows["score"].astype(np.float32), -SCORE_CLIP, SCORE_CLIP))
-        self.stm = torch.from_numpy(rows["stm"].astype(np.int64))
-        self.bucket = torch.from_numpy(rows["bucket"].astype(np.int64))
+        self.score = torch.from_numpy(np.clip(kept("score").astype(np.float32), -SCORE_CLIP, SCORE_CLIP))
+        self.stm = torch.from_numpy(kept("stm").astype(np.int64))
+        self.bucket = torch.from_numpy(kept("bucket").astype(np.int64))
         # Features stay in their compact on-disk width and are widened per
-        # batch, so a 30M-row corpus fits in memory; EmbeddingBag takes int32.
-        self.black = np.ascontiguousarray(rows["black"])
-        self.white = np.ascontiguousarray(rows["white"])
-        self.nb = torch.from_numpy(rows["nb"].astype(np.int64))
-        self.nw = torch.from_numpy(rows["nw"].astype(np.int64))
+        # batch; EmbeddingBag takes int32.
+        self.black = kept("black")
+        self.white = kept("white")
+        self.nb = torch.from_numpy(kept("nb").astype(np.int64))
+        self.nw = torch.from_numpy(kept("nw").astype(np.int64))
+        del parts
 
     def batch(self, idx):
         rows = idx.numpy()
