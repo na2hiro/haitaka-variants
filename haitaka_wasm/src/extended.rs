@@ -1,14 +1,14 @@
 //! Extended builds export the explicit JSON protocol. Ordinary Rust APIs
 //! remain available to legacy native consumers, but are not exposed to JS.
 use haitaka::extended::compiled as core;
-#[cfg(any(feature = "chushogi", feature = "queen-king", feature = "narazu"))]
+#[cfg(any(feature = "chushogi", feature = "classical-nnue"))]
 use std::sync::{Arc, RwLock};
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "chushogi")]
 static MINASE_NNUE: RwLock<Option<Arc<core::MinaseNnue>>> = RwLock::new(None);
 
-#[cfg(any(feature = "queen-king", feature = "narazu"))]
+#[cfg(feature = "classical-nnue")]
 static CLASSICAL_NNUE: RwLock<Option<Arc<crate::ClassicalNnue>>> = RwLock::new(None);
 
 fn js(result: Result<String, String>) -> Result<String, JsValue> {
@@ -57,7 +57,7 @@ pub fn search_json(
             &model,
         ));
     }
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     if let Some(model) = CLASSICAL_NNUE.read().unwrap().clone() {
         return js(model.search_json(position, max_depth, timeout_ms, node_budget));
     }
@@ -77,7 +77,7 @@ pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     Ok(format.into())
 }
 
-#[cfg(any(feature = "queen-king", feature = "narazu"))]
+#[cfg(feature = "classical-nnue")]
 #[wasm_bindgen]
 pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     let model =
@@ -86,7 +86,7 @@ pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     Ok(crate::ClassicalNnue::FORMAT.into())
 }
 
-#[cfg(not(any(feature = "chushogi", feature = "queen-king", feature = "narazu")))]
+#[cfg(not(any(feature = "chushogi", feature = "classical-nnue")))]
 #[wasm_bindgen(js_name=load_nnue)]
 pub fn reject_nnue(_bytes: &[u8]) -> Result<String, JsValue> {
     Err(JsValue::from_str(

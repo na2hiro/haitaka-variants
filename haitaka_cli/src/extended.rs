@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
 use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
-#[cfg(any(feature = "queen-king", feature = "narazu"))]
+#[cfg(feature = "classical-nnue")]
 mod nnue;
 
 #[derive(Debug, Subcommand)]
@@ -15,13 +15,13 @@ enum Action {
     Perft,
     Search,
     Oracle,
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     NnueLayout,
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     NnueGenerate(nnue::GenerateArgs),
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     NnueMatch(nnue::MatchArgs),
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     NnueEval,
 }
 #[derive(Debug, Parser)]
@@ -38,7 +38,7 @@ pub struct JsonArgs {
     #[arg(long, global = true)]
     r#move: Option<String>,
     /// Rule-specific NNUE evaluation file.
-    #[cfg(any(feature = "chushogi", feature = "queen-king", feature = "narazu"))]
+    #[cfg(any(feature = "chushogi", feature = "classical-nnue"))]
     #[arg(long, global = true)]
     nnue: Option<std::path::PathBuf>,
 }
@@ -48,7 +48,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
         args.nnue.is_none() || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
-    #[cfg(any(feature = "queen-king", feature = "narazu"))]
+    #[cfg(feature = "classical-nnue")]
     {
         anyhow::ensure!(
             args.nnue.is_none()
@@ -103,7 +103,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 .ok_or_else(|| anyhow!("apply requires --move JSON"))?,
         ),
         Action::Perft => perft_json(&input, args.depth),
-        #[cfg(any(feature = "queen-king", feature = "narazu"))]
+        #[cfg(feature = "classical-nnue")]
         Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
@@ -122,7 +122,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 .map(|result| println!("{result}"))
                 .map_err(|e| anyhow!(e));
             }
-            #[cfg(any(feature = "queen-king", feature = "narazu"))]
+            #[cfg(feature = "classical-nnue")]
             if let Some(path) = args.nnue.as_deref() {
                 nnue::load(path)?
                     .search_json(&input, args.depth, args.timeout_ms, args.nodes)
