@@ -50,6 +50,9 @@ pub struct MatchArgs {
     jobs: u32,
     #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(u32).range(1..))]
     move_ms: u32,
+    /// Search a fixed number of nodes per move instead of `move_ms` (0: use time).
+    #[arg(long, default_value_t = 0)]
+    nodes_per_move: u32,
     #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(7..))]
     max_plies: u16,
 }
@@ -342,10 +345,15 @@ fn timed_game(
         } else {
             opponent
         };
-        let result = if let Some(model) = model {
-            game.search_with_nnue(100, args.move_ms, 0, model)
+        let (timeout, nodes) = if args.nodes_per_move > 0 {
+            (u32::MAX, args.nodes_per_move)
         } else {
-            game.search(100, args.move_ms, 0)
+            (args.move_ms, 0)
+        };
+        let result = if let Some(model) = model {
+            game.search_with_nnue(100, timeout, nodes, model)
+        } else {
+            game.search(100, timeout, nodes)
         }
         .map_err(|e| anyhow!(e))?;
         let Some(mv) = result.best_move else { break };
@@ -370,11 +378,14 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     let (candidate, candidate_hash) =
         load_identified(candidate.context("nnue-match requires --nnue")?)?;
     let opponent = args.opponent.as_deref().map(load_identified).transpose()?;
-    let settings = json!({
+    let mut settings = json!({
         "version":1, "candidateSha256":candidate_hash, "opponentSha256":opponent.as_ref().map(|(_, hash)| hash),
         "pairs":args.pairs, "seed":args.seed, "moveMs":args.move_ms, "maxPlies":args.max_plies,
         "openingRandomPlies":6,
     });
+    if args.nodes_per_move > 0 {
+        settings["nodesPerMove"] = args.nodes_per_move.into();
+    }
     let _lock = run_directory(&args.output, &settings)?;
     let initial = CompiledGame::parse(&start_position_json()).map_err(|e| anyhow!(e))?;
     let pair_path = |i| args.output.join(format!("pair-{i:08}.json"));
