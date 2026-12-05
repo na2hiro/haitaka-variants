@@ -359,7 +359,43 @@ mod tests {
         }
     }
 
+    /// Random games through every rule-specific turn (promotion, drops,
+    /// lion double moves, flips, forced captures): `push` and `pop` assert
+    /// that the updated accumulators equal a full refresh.
     #[test]
+    fn random_games_keep_accumulators_in_sync() {
+        use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
+        let model = Sentinel(FeatureLayout::new().unwrap());
+        let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
+        let mut rng = StdRng::seed_from_u64(7);
+        for _ in 0..24 {
+            let mut game = start.clone();
+            let root = refresh(&model, game.current());
+            let mut wrapped = NnueGame {
+                game: &mut game,
+                model: &model,
+                stack: vec![root],
+            };
+            let mut depth = 0;
+            for _ in 0..160 {
+                if SearchGame::outcome(&*wrapped.game, &mut || false).unwrap() != Outcome::ONGOING {
+                    break;
+                }
+                let moves = wrapped.game.moves();
+                let Some(&mv) = moves.choose(&mut rng) else { break };
+                wrapped.push(mv);
+                depth += 1;
+                assert!(model.0.rows(wrapped.game.current(), 0).count() <= ROW_CAPACITY);
+            }
+            for _ in 0..depth {
+                wrapped.pop();
+            }
+            assert_eq!(wrapped.stack, vec![root]);
+        }
+    }
+
+    #[test]
+    #[cfg(any(feature = "narazu", feature = "queen-king"))]
     fn features_and_accumulators_follow_capture_and_drop() {
         let royal_id = if cfg!(feature = "narazu") { "ah" } else { "yk" };
         let promotes = cfg!(feature = "queen-king");
