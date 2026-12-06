@@ -1,0 +1,9 @@
+hitomasuou hc-vs-sfnn games 512 A score 0.0918 W-L-D 47 465 0 pairedElo -398.1 [-447.6, -348.6] fallbacks A/B 0 0 nps A/B 310340/119804 depth A/B 6 6
+hitomasuou kf1-vs-hc games 512 A score 0.6172 W-L-D 316 196 0 pairedElo 83.0 [53.1, 112.8] fallbacks A/B 0 0 nps A/B 480006/356708 depth A/B 7 7
+hitomasuou kf2-vs-hc games 512 A score 0.7705 W-L-D 394 117 1 pairedElo 210.4 [173.2, 247.6] fallbacks A/B 0 0 nps A/B 545821/374799 depth A/B 7 7
+hitomasuou kf2-vs-kf1 games 512 A score 0.6924 W-L-D 354 157 1 pairedElo 140.9 [109.4, 172.4] fallbacks A/B 0 0 nps A/B 554695/504318 depth A/B 7 8
+hitomasuou kf3-vs-hc games 512 A score 0.8203 W-L-D 420 92 0 pairedElo 263.8 [223.6, 303.9] fallbacks A/B 0 0 nps A/B 522469/348749 depth A/B 7 7
+hitomasuou kf3-vs-kf2 games 512 A score 0.6279 W-L-D 321 190 1 pairedElo 90.9 [58.3, 123.5] fallbacks A/B 0 0 nps A/B 544625/517217 depth A/B 10 10
+hitomasuou kf4-vs-hc games 512 A score 0.8398 W-L-D 430 82 0 pairedElo 287.9 [245.9, 329.8] fallbacks A/B 0 0 nps A/B 578664/373625 depth A/B 8 7
+hitomasuou kf4-vs-kf3 games 512 A score 0.5654 W-L-D 288 221 3 pairedElo 45.7 [18.0, 73.4] fallbacks A/B 0 0 nps A/B 575492/567164 depth A/B 7 8
+hitomasuou kf4-vs-sfnn games 512 A score 0.3281 W-L-D 168 344 0 pairedElo -124.5 [-157.3, -91.7] fallbacks A/B 0 0 nps A/B 486592/186764 depth A/B 8 7

@@ -1,0 +1,7 @@
+share kf1-vs-hc games 512 A score 0.8750 W-L-D 401 17 94 pairedElo 338.0 [303.6, 372.5] fallbacks A/B 0 0 nps A/B 144965/103352 depth A/B 6 255
+share kf2-vs-hc games 512 A score 0.8994 W-L-D 417 8 87 pairedElo 380.6 [344.6, 416.6] fallbacks A/B 0 0 nps A/B 168324/111928 depth A/B 6 6
+share kf2-vs-kf1 games 512 A score 0.7549 W-L-D 310 49 153 pairedElo 195.4 [169.4, 221.4] fallbacks A/B 0 0 nps A/B 155133/153621 depth A/B 7 6
+share kf3-vs-hc games 512 A score 0.9102 W-L-D 426 6 80 pairedElo 402.3 [363.0, 441.5] fallbacks A/B 0 0 nps A/B 158910/110038 depth A/B 7 6
+share kf3-vs-kf2 games 512 A score 0.5850 W-L-D 198 111 203 pairedElo 59.6 [34.6, 84.7] fallbacks A/B 0 0 nps A/B 159276/163274 depth A/B 6 9
+share kf4-vs-hc games 512 A score 0.9346 W-L-D 448 3 61 pairedElo 461.9 [415.9, 508.0] fallbacks A/B 0 0 nps A/B 175909/119077 depth A/B 7 6
+share kf4-vs-kf3 games 512 A score 0.5996 W-L-D 209 107 196 pairedElo 70.2 [45.4, 95.0] fallbacks A/B 0 0 nps A/B 167007/163411 depth A/B 255 255

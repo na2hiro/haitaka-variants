@@ -1,0 +1,9 @@
+suika hc-vs-sfnn games 512 A score 0.2637 W-L-D 135 377 0 pairedElo -178.4 [-211.3, -145.5] fallbacks A/B 0 0 nps A/B 233376/38602 depth A/B 136 64
+suika kf1-vs-hc games 512 A score 0.4932 W-L-D 250 257 5 pairedElo -4.8 [-34.7, 25.2] fallbacks A/B 0 0 nps A/B 380962/268242 depth A/B 255 255
+suika kf2-vs-hc games 512 A score 0.6250 W-L-D 316 188 8 pairedElo 88.7 [57.7, 119.8] fallbacks A/B 0 0 nps A/B 411537/269074 depth A/B 255 255
+suika kf2-vs-kf1 games 512 A score 0.6982 W-L-D 353 150 9 pairedElo 145.7 [113.6, 177.9] fallbacks A/B 0 0 nps A/B 390474/340927 depth A/B 240 255
+suika kf3-vs-hc games 512 A score 0.7197 W-L-D 367 142 3 pairedElo 163.8 [128.7, 199.0] fallbacks A/B 0 0 nps A/B 385821/252855 depth A/B 255 255
+suika kf3-vs-kf2 games 512 A score 0.6191 W-L-D 312 190 10 pairedElo 84.4 [52.8, 116.0] fallbacks A/B 0 0 nps A/B 360259/358236 depth A/B 146 120
+suika kf4-vs-hc games 512 A score 0.7305 W-L-D 374 138 0 pairedElo 173.2 [139.8, 206.6] fallbacks A/B 0 0 nps A/B 385839/249155 depth A/B 255 255
+suika kf4-vs-kf3 games 512 A score 0.5908 W-L-D 298 205 9 pairedElo 63.8 [33.5, 94.1] fallbacks A/B 0 0 nps A/B 364780/367531 depth A/B 181 255
+suika kf4-vs-sfnn games 512 A score 0.2725 W-L-D 139 372 1 pairedElo -170.6 [-204.1, -137.1] fallbacks A/B 0 0 nps A/B 378683/38571 depth A/B 255 64
