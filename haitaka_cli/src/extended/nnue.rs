@@ -33,6 +33,10 @@ pub struct GenerateArgs {
     /// Use the per-game RNG and score-streak adjudication from Board datagen.
     #[arg(long)]
     board_compatible: bool,
+    /// Score that ends a game after four searches in a row (raise it for rules
+    /// whose start position is already lopsided in material).
+    #[arg(long, default_value_t = 3000)]
+    adjudicate_score: i32,
 }
 
 #[derive(Args, Debug)]
@@ -216,7 +220,7 @@ fn generate_game(
             if result.score.abs() < 29_000 {
                 rows.push(row(&game, layout, ply, result.score));
             }
-            let leader = (result.score.abs() >= 3000)
+            let leader = (result.score.abs() >= args.adjudicate_score)
                 .then(|| game.side_to_move() ^ u8::from(result.score < 0));
             streak = if leader.is_none() {
                 0
@@ -262,6 +266,9 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     });
     if args.board_compatible {
         settings["boardCompatible"] = json!(true);
+    }
+    if args.adjudicate_score != 3000 {
+        settings["adjudicateScore"] = json!(args.adjudicate_score);
     }
     let _lock = run_directory(&args.output, &settings)?;
     let initial = CompiledGame::parse(&start_position_json()).map_err(|e| anyhow!(e))?;
