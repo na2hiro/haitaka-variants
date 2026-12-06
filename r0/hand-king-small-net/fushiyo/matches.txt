@@ -1,0 +1,7 @@
+fushiyo kf1-vs-hc games 512 A score 0.5312 W-L-D 113 81 318 pairedElo 21.7 [4.2, 39.3] fallbacks A/B 0 0 nps A/B 408696/545971 depth A/B 134 10
+fushiyo kf2-vs-hc games 512 A score 0.6660 W-L-D 209 39 264 pairedElo 119.9 [98.9, 140.9] fallbacks A/B 0 0 nps A/B 352188/464542 depth A/B 10 10
+fushiyo kf2-vs-kf1 games 512 A score 0.6387 W-L-D 188 46 278 pairedElo 99.0 [79.2, 118.7] fallbacks A/B 0 0 nps A/B 293555/282681 depth A/B 9 10
+fushiyo kf3-vs-hc games 512 A score 0.7344 W-L-D 261 21 230 pairedElo 176.7 [155.1, 198.2] fallbacks A/B 0 0 nps A/B 520618/554904 depth A/B 255 11
+fushiyo kf3-vs-kf2 games 512 A score 0.5928 W-L-D 150 55 307 pairedElo 65.2 [46.7, 83.7] fallbacks A/B 0 0 nps A/B 458812/454329 depth A/B 12 11
+fushiyo kf4-vs-hc games 512 A score 0.7871 W-L-D 313 19 180 pairedElo 227.2 [202.4, 251.9] fallbacks A/B 0 0 nps A/B 506367/520545 depth A/B 10 11
+fushiyo kf4-vs-kf3 games 512 A score 0.5352 W-L-D 124 88 300 pairedElo 24.5 [5.7, 43.3] fallbacks A/B 0 0 nps A/B 501764/491788 depth A/B 10 10

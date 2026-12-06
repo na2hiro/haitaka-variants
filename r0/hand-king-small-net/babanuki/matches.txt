@@ -1,0 +1,10 @@
+babanuki hc-vs-sfnn games 512 A score 0.4219 W-L-D 213 293 6 pairedElo -54.7 [-83.7, -25.7] fallbacks A/B 0 0 nps A/B 218605/27531 depth A/B 8 7
+babanuki kf1-vs-hc games 512 A score 0.5127 W-L-D 246 233 33 pairedElo 8.8 [-18.6, 36.3] fallbacks A/B 0 0 nps A/B 292405/262318 depth A/B 9 9
+babanuki kf2-vs-hc games 512 A score 0.6621 W-L-D 327 161 24 pairedElo 116.9 [85.6, 148.1] fallbacks A/B 0 0 nps A/B 294786/247347 depth A/B 7 8
+babanuki kf2-vs-kf1 games 512 A score 0.7256 W-L-D 358 127 27 pairedElo 168.9 [136.9, 200.9] fallbacks A/B 0 0 nps A/B 291782/277911 depth A/B 8 8
+babanuki kf3-vs-hc games 512 A score 0.7324 W-L-D 362 124 26 pairedElo 174.9 [141.1, 208.7] fallbacks A/B 0 0 nps A/B 300801/248244 depth A/B 8 7
+babanuki kf3-vs-kf2 games 512 A score 0.6084 W-L-D 293 182 37 pairedElo 76.5 [47.8, 105.2] fallbacks A/B 0 0 nps A/B 289494/276570 depth A/B 9 8
+babanuki kf4-vs-hc games 512 A score 0.8154 W-L-D 407 84 21 pairedElo 258.1 [220.4, 295.8] fallbacks A/B 0 0 nps A/B 308939/247185 depth A/B 8 8
+babanuki kf4-vs-kf3 games 512 A score 0.5625 W-L-D 268 204 40 pairedElo 43.7 [13.6, 73.7] fallbacks A/B 0 0 nps A/B 296912/290811 depth A/B 7 7
+babanuki kf4-vs-sfnn games 512 A score 0.5986 W-L-D 304 203 5 pairedElo 69.4 [39.0, 99.9] fallbacks A/B 0 0 nps A/B 286870/28070 depth A/B 8 5
+babanuki kf4-vs-sfnn-x2.46 games 512 A score 0.4033 W-L-D 203 302 7 pairedElo -68.0 [-98.1, -37.9] fallbacks A/B 0 0 nps A/B 272986/27637 depth A/B 7 6

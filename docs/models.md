@@ -74,6 +74,27 @@ offers this net as a choice. The training record is
 |---|---|---|---|---|---:|---|---:|---:|
 | Tenjiku Shogi | v1.4 | `tenjiku-mate-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,681 | `90b5850312cb4f8d3f2f6b7f572c380f2b6b908047e4015b190eadf51fa82f6e` | +232 | −420 |
 
+### Hand and King-constraint rules
+
+Eight 9x9 rules whose pieces move as in standard shogi but whose captured pieces or
+King placement follow special rules. Each uses the same plain 9x9 KingFreeA net with
+L1=256 and its rule id hashed in (`--features <rule>,nnue-l1-256`). The net becomes
+Shogitter's default where the rule had only the handcrafted evaluation (54, 57) or where
+it beats SFNN micro both natively and with SFNN given its browser speed advantage (119,
+146). Elsewhere SFNN stays the default and the net is offered as a choice. The training
+record is [nnue-hand-king-results.md](nnue-hand-king-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (native / browser-matched) | Shogitter default |
+|---|---|---|---|---|---:|---|---:|---:|---|
+| 持ち駒不使用将棋 (`fushiyo`, 54) | v1.4 | `fushiyo-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,676 | `492f1098df034af135070b93f6a5b4a6a2dd000f15994c5bb9ff82f77dd9c51f` | +227 | — | small NNUE |
+| みんなの広場 (`share`, 57) | v1.4 | `share-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,674 | `088ccbf59b49762807fb7209d9dbc255a399723e01f097609e4eda86c29ab36b` | +462 | — | small NNUE |
+| 居玉将棋 (`igyoku`, 119) | v1.4 | `igyoku-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,675 | `7e6343ba46a4fe09eb8c7736a46b0144ea7d5a174ad4975da8ade253cd326693` | +265 | +158 / +90 (1.73x) | small NNUE |
+| 点数将棋 (`tensuu`, 146) | v1.4 | `tensuu-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,675 | `c3499f341030d4310a6d46c3dd92850987343046d9e9e95c98e4bda745c831ff` | +120 | +121 / +86 (2.20x) | small NNUE |
+| ババ抜き将棋 (`babanuki`, 143) | v1.4 | `babanuki-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,677 | `0202cc063a190db7e150164352a34ae4ffdaf6daa175e450e52c031809eabd60` | +258 | +69 / −68 (2.46x) | SFNN |
+| 仲間割れ将棋 (`nakamaware`, 24) | v1.4 | `nakamaware-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,679 | `04cb17fbf2c321683d91ae6c3e6372f0b05e40026b8d31699893008ff76a4eaf` | +731 | −4 | SFNN |
+| ひとます王 (`hitomasuou`, 126) | v1.4 | `hitomasuou-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,679 | `14fb91704b00fb24c305544a862672b70be12aec77f10e366a1965fe701d31c4` | +288 | −124 | SFNN |
+| スイカ将棋 (`suika`, 155) | v1.4 | `suika-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,674 | `6652f22ac26cc514d2fdfff11715c19fc9331d22bbb1829c5a660a328911cca1` | +173 | −171 | SFNN |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in

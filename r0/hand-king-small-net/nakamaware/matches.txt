@@ -1,0 +1,9 @@
+nakamaware hc-vs-sfnn games 512 A score 0.0938 W-L-D 48 464 0 pairedElo -394.1 [-443.1, -345.1] fallbacks A/B 0 0 nps A/B 44006/10528 depth A/B 255 64
+nakamaware kf1-vs-hc games 512 A score 0.9443 W-L-D 480 25 7 pairedElo 491.8 [430.3, 553.4] fallbacks A/B 0 0 nps A/B 297284/44467 depth A/B 255 255
+nakamaware kf2-vs-hc games 512 A score 0.8770 W-L-D 445 59 8 pairedElo 341.2 [295.2, 387.2] fallbacks A/B 0 0 nps A/B 179502/43083 depth A/B 255 255
+nakamaware kf2-vs-kf1 games 512 A score 0.2461 W-L-D 123 383 6 pairedElo -194.5 [-227.5, -161.5] fallbacks A/B 1 0 nps A/B 120748/340447 depth A/B 255 255
+nakamaware kf3-vs-hc games 512 A score 0.9746 W-L-D 498 12 2 pairedElo 633.7 [541.0, 726.3] fallbacks A/B 0 0 nps A/B 221510/37800 depth A/B 255 255
+nakamaware kf3-vs-kf2 games 512 A score 0.8643 W-L-D 439 66 7 pairedElo 321.6 [280.3, 362.9] fallbacks A/B 0 0 nps A/B 185847/95732 depth A/B 255 255
+nakamaware kf4-vs-hc games 512 A score 0.9854 W-L-D 504 7 1 pairedElo 731.1 [608.7, 853.5] fallbacks A/B 0 0 nps A/B 263949/37043 depth A/B 255 255
+nakamaware kf4-vs-kf3 games 512 A score 0.7197 W-L-D 363 138 11 pairedElo 163.8 [131.2, 196.4] fallbacks A/B 0 0 nps A/B 183984/132447 depth A/B 255 255
+nakamaware kf4-vs-sfnn games 512 A score 0.4941 W-L-D 253 259 0 pairedElo -4.1 [-33.1, 25.0] fallbacks A/B 0 0 nps A/B 225425/8778 depth A/B 255 64

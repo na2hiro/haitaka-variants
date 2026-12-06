@@ -1,0 +1,10 @@
+tensuu hc-vs-sfnn games 512 A score 0.4648 W-L-D 238 274 0 pairedElo -24.5 [-52.9, 4.0] fallbacks A/B 0 0 nps A/B 213580/25870 depth A/B 255 64
+tensuu kf1-vs-hc games 512 A score 0.4414 W-L-D 226 286 0 pairedElo -40.9 [-71.8, -10.0] fallbacks A/B 0 0 nps A/B 312453/273482 depth A/B 255 255
+tensuu kf2-vs-hc games 512 A score 0.5625 W-L-D 288 224 0 pairedElo 43.7 [11.9, 75.5] fallbacks A/B 0 0 nps A/B 321656/261155 depth A/B 255 255
+tensuu kf2-vs-kf1 games 512 A score 0.6689 W-L-D 342 169 1 pairedElo 122.2 [90.8, 153.6] fallbacks A/B 0 0 nps A/B 342988/322326 depth A/B 255 255
+tensuu kf3-vs-hc games 512 A score 0.6357 W-L-D 325 186 1 pairedElo 96.7 [66.8, 126.7] fallbacks A/B 0 0 nps A/B 315030/264909 depth A/B 255 173
+tensuu kf3-vs-kf2 games 512 A score 0.6074 W-L-D 310 200 2 pairedElo 75.8 [45.5, 106.1] fallbacks A/B 0 0 nps A/B 344716/355271 depth A/B 255 255
+tensuu kf4-vs-hc games 512 A score 0.6660 W-L-D 341 171 0 pairedElo 119.9 [89.5, 150.3] fallbacks A/B 0 0 nps A/B 342636/272664 depth A/B 255 255
+tensuu kf4-vs-kf3 games 512 A score 0.5586 W-L-D 286 226 0 pairedElo 40.9 [11.2, 70.6] fallbacks A/B 0 0 nps A/B 375467/351184 depth A/B 255 255
+tensuu kf4-vs-sfnn games 512 A score 0.6680 W-L-D 342 170 0 pairedElo 121.4 [90.0, 152.8] fallbacks A/B 0 0 nps A/B 334144/32192 depth A/B 255 28
+tensuu kf4-vs-sfnn-x2.20 games 512 A score 0.6211 W-L-D 318 194 0 pairedElo 85.9 [55.0, 116.7] fallbacks A/B 0 0 nps A/B 313761/30142 depth A/B 255 64
