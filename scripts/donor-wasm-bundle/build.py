@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build standalone controls and a statically linked donor Wasm."""
+"""Build statically linked rule bundles and optional single-rule controls."""
 
 import argparse
 import hashlib
@@ -17,7 +17,18 @@ from concurrent.futures import ThreadPoolExecutor
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-RULES = json.loads((HERE / "rules.json").read_text())
+DONOR_RULES = [
+    {
+        **rule,
+        "features": ["nnue-l1-256"],
+        "supportsSfnn": rule["name"] == "tenjiku-mate",
+    }
+    for rule in json.loads((HERE / "rules.json").read_text())
+]
+PROFILES = {
+    "donor": DONOR_RULES,
+    "win-condition": json.loads((HERE / "win-condition-rules.json").read_text()),
+}
 TARGET = "wasm32-unknown-unknown"
 BINDGEN = "0.2.118"
 
@@ -29,7 +40,7 @@ def replace_in(path, old, new, count=1):
     path.write_text(source.replace(old, new))
 
 
-def stage_source(work, revision):
+def stage_source(work, revision, rules):
     source = work / "snapshot"
     source.mkdir()
     archive = subprocess.check_output(
@@ -58,7 +69,8 @@ def stage_source(work, revision):
         'include!(concat!(env!("OUT_DIR"), "/sliding_moves_table.rs"));\n'
     )
 
-    for entry in RULES:
+    all_rules = [rule for profile in PROFILES.values() for rule in profile]
+    for entry in all_rules:
         rule = entry["name"]
         variant = work / rule
         for crate in ("haitaka_types", "haitaka", "haitaka_wasm"):
@@ -99,8 +111,13 @@ def stage_source(work, revision):
         lib.write_text(code + "\n" + (HERE / "rule_runtime.rs").read_text())
 
     release = (source / "Cargo.toml").read_text().split("[profile.release]", 1)[1]
-    names = [rule["name"] for rule in RULES]
-    features = "".join(f'{name} = ["dep:{name.replace("-", "_")}"]\n' for name in names)
+    features = 'sfnn-loader = []\n'
+    for entry in all_rules:
+        name = entry["name"]
+        enabled = [f'dep:{name.replace("-", "_")}']
+        if entry.get("supportsSfnn"):
+            enabled.append("sfnn-loader")
+        features += f'{name} = {json.dumps(enabled)}\n'
     manifest = (
         '[package]\nname = "donor-bundle"\nversion = "0.1.0"\nedition = "2024"\n'
         '\n[workspace]\nresolver = "2"\n'
@@ -108,20 +125,22 @@ def stage_source(work, revision):
         f'\n[features]\n{features}'
         f'\n[dependencies]\nwasm-bindgen = "={BINDGEN}"\njs-sys = "0.3.90"\n'
     )
-    for entry in RULES:
+    for entry in all_rules:
         rule = entry["name"]
         dep = rule.replace("-", "_")
+        enabled = [rule, *entry.get("features", [])]
         manifest += (
             f'{dep} = {{ package = "{rule}-engine", path = "{rule}/haitaka_wasm", '
-            f'features = ["{rule}", "nnue-l1-256"], optional = true }}\n'
+            f'features = {json.dumps(enabled)}, optional = true }}\n'
         )
     (work / "Cargo.toml").write_text(manifest + "\n[profile.release]" + release)
     sessions = []
-    for entry in RULES:
+    for entry in rules:
         name = entry["name"]
         module_name = name.replace("-", "_")
         enum_variant = name.title().replace("-", "")
-        sessions.append(f'"{name}" {module_name} {enum_variant} {entry["id"]}')
+        sfnn = json.dumps(entry.get("supportsSfnn", False))
+        sessions.append(f'"{name}" {module_name} {enum_variant} {entry["id"]} {sfnn}')
     shutil.copyfile(HERE / "engine.rs", work / "lib.rs")
     (work / "sessions.rs").write_text(f"sessions!({', '.join(sessions)});\n")
 
@@ -155,8 +174,8 @@ def run_build(work, args, isa, name, features, target_dir):
     return {"isa": isa, "artifact": name, "elapsedSeconds": time.monotonic() - started}
 
 
-def build_isa(work, args, isa):
-    names = [entry["name"] for entry in RULES]
+def build_isa(work, args, isa, rules):
+    names = [entry["name"] for entry in rules]
     builds = []
     control = work / f"control-{isa}"
     if not args.bundle_only:
@@ -169,8 +188,9 @@ def build_isa(work, args, isa):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", default="HEAD")
+    parser.add_argument("--profile", choices=PROFILES, default="donor")
     parser.add_argument("--bindgen", default="wasm-bindgen", help=f"path to wasm-bindgen {BINDGEN}")
-    parser.add_argument("--out", type=Path, default=REPO / "target/donor-wasm-release")
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--lockfile", type=Path, default=HERE / "dependencies.lock",
                         help="Cargo.lock for the generated bundle workspace")
     parser.add_argument("--isa", choices=["scalar", "simd", "both"], default="both")
@@ -179,7 +199,9 @@ def main():
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
-    args.out = args.out.resolve()
+    args.out = (args.out or REPO / "target" / f"{args.profile}-wasm-release").resolve()
+    rules = PROFILES[args.profile]
+    manifest_rules = [{"name": rule["name"], "id": rule["id"]} for rule in rules]
     args.bindgen = shutil.which(args.bindgen) or args.bindgen
     if args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -194,15 +216,15 @@ def main():
     (args.out / "runtime.json").unlink(missing_ok=True)
     with tempfile.TemporaryDirectory(prefix="staging-", dir=args.out) as temp:
         work = Path(temp)
-        stage_source(work, revision)
+        stage_source(work, revision, rules)
         shutil.copyfile(args.lockfile, work / "Cargo.lock")
         shutil.copyfile(work / "Cargo.lock", args.out / "Cargo.lock")
         isas = ("scalar", "simd") if args.isa == "both" else (args.isa,)
         if args.parallel_isa:
             with ThreadPoolExecutor(max_workers=len(isas)) as pool:
-                groups = list(pool.map(lambda isa: build_isa(work, args, isa), isas))
+                groups = list(pool.map(lambda isa: build_isa(work, args, isa, rules), isas))
         else:
-            groups = [build_isa(work, args, isa) for isa in isas]
+            groups = [build_isa(work, args, isa, rules) for isa in isas]
 
     receipt = {
         "revision": revision,
@@ -210,7 +232,7 @@ def main():
         "wasmBindgen": BINDGEN,
         "cargoJobsPerIsa": args.jobs,
         "parallelIsa": args.parallel_isa,
-        "rules": RULES,
+        "rules": manifest_rules,
         "builds": [build for group in groups for build in group],
     }
     artifacts = {}
@@ -222,7 +244,9 @@ def main():
             artifacts[isa][kind] = {
                 "path": relative, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
             }
-    manifest = {"schema": 1, "revision": revision, "rules": RULES, "artifacts": artifacts}
+    manifest = {
+        "schema": 1, "revision": revision, "rules": manifest_rules, "artifacts": artifacts,
+    }
     (args.out / "runtime.json").write_text(json.dumps(manifest, indent=2) + "\n")
     (args.out / "builds.json").write_text(json.dumps(receipt, indent=2) + "\n")
 
