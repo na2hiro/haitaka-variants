@@ -175,28 +175,37 @@ impl SfnnModel {
             progress_sums_q16: [0; 2],
         };
         for p in 0..2 {
-            let friendly = orient(
-                board.king(if p == 0 { Color::Black } else { Color::White }),
-                p,
-            );
-            let enemy = orient(
-                board.king(if p == 0 { Color::White } else { Color::Black }),
-                p,
-            );
-            state.progress_sums_q16[p] = pieces[p]
-                .iter()
-                .map(|&i| i64::from(self.progress[friendly * BONA_NONKING + i]))
-                .sum();
-            for index in pieces[p].iter().copied().chain([
-                BONA_NONKING + friendly,
-                BONA_NONKING + enemy,
-                1629 + friendly,
-                1629 + 81 + enemy,
-            ]) {
+            state.progress_sums_q16[p] = self.progress_sum(board, &pieces[p], p);
+            for index in perspective_rows(board, &pieces[p], p) {
                 self.update_row(&mut state.accumulators[p], index, true);
             }
         }
         state
+    }
+
+    fn progress_sum(&self, board: &Board, pieces: &[usize], p: usize) -> i64 {
+        let friendly = orient(board.king(perspective_color(p)), p);
+        pieces
+            .iter()
+            .map(|&i| i64::from(self.progress[friendly * BONA_NONKING + i]))
+            .sum()
+    }
+
+    /// Inputs for fine-tuning this model (`scripts/sfnn_finetune.py`): the transformer
+    /// rows of each perspective (Black, White), in the order a full refresh adds them,
+    /// the progress bucket and the model's static evaluation.
+    /// Panics like [`Self::build_position_state_full`].
+    pub fn training_inputs(&self, board: &Board) -> SfnnTrainingInputs {
+        let pieces = bona_pieces(board);
+        let rows =
+            std::array::from_fn(|p| perspective_rows(board, &pieces[p], p).map(|i| i as u16));
+        let state = self.build_position_state_full(board);
+        let eval = self.evaluate_from_state(board, &state);
+        SfnnTrainingInputs {
+            rows,
+            bucket: eval.bucket as u8,
+            eval_cp: eval.eval_cp,
+        }
     }
 
     fn update_row(&self, accumulator: &mut [i16], index: usize, add: bool) {
@@ -340,6 +349,37 @@ impl SfnnModel {
         }
     }
 }
+/// Transformer rows per perspective: 38 nonking BonaPiece slots (0 for an empty slot,
+/// as in the reference) followed by the two A2 king rows and the two K rows.
+pub const SFNN_ACTIVE_ROWS: usize = 42;
+
+/// See [`SfnnModel::training_inputs`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SfnnTrainingInputs {
+    /// `rows[0]` is Black's perspective and `rows[1]` White's.
+    pub rows: [[u16; SFNN_ACTIVE_ROWS]; 2],
+    pub bucket: u8,
+    pub eval_cp: i32,
+}
+
+fn perspective_color(p: usize) -> Color {
+    if p == 0 { Color::Black } else { Color::White }
+}
+
+fn perspective_rows(board: &Board, pieces: &[usize], p: usize) -> [usize; SFNN_ACTIVE_ROWS] {
+    let friendly = orient(board.king(perspective_color(p)), p);
+    let enemy = orient(board.king(perspective_color(1 - p)), p);
+    let mut rows = [0; SFNN_ACTIVE_ROWS];
+    rows[..38].copy_from_slice(pieces);
+    rows[38..].copy_from_slice(&[
+        BONA_NONKING + friendly,
+        BONA_NONKING + enemy,
+        1629 + friendly,
+        1629 + 81 + enemy,
+    ]);
+    rows
+}
+
 fn color_index(color: Color) -> usize {
     if color == Color::Black { 0 } else { 1 }
 }
