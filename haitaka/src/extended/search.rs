@@ -40,6 +40,9 @@ pub(super) trait SearchGame {
     type Move: Copy + Eq + Serialize;
     const SCHEMA: u8;
     const REDUCE_QUIET_MOVES: bool = false;
+    /// An available capture must be played, so quiescence cannot stand pat
+    /// while one exists.
+    const FORCES_CAPTURE: bool = false;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
@@ -225,6 +228,35 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if self.stopped {
             return 0;
         }
+        let mut generated = None;
+        if G::FORCES_CAPTURE {
+            let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
+                return 0;
+            };
+            if moves.iter().any(|&m| g.capture_value(m) != 0) {
+                // Every legal move is a capture: search them all, no stand pat,
+                // so the evaluation only sees positions without a capture.
+                if left == 0 {
+                    return self.eval(g);
+                }
+                let (mut best, mut alpha) = (-MATE - 1, alpha);
+                for mv in by_priority(g, moves, None) {
+                    g.push(mv);
+                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1);
+                    g.pop();
+                    if self.stopped {
+                        return 0;
+                    }
+                    best = best.max(v);
+                    alpha = alpha.max(v);
+                    if alpha >= beta {
+                        break;
+                    }
+                }
+                return best;
+            }
+            generated = Some(moves);
+        }
         let mut window = QuiescenceWindow::new(alpha, beta, false);
         if let Some(score) = window.stand_pat(self.eval(g)) {
             return score;
@@ -232,8 +264,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if left == 0 {
             return window.alpha();
         }
-        let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
-            return 0;
+        let moves = match generated {
+            Some(moves) => moves,
+            None => match g.tactical_moves(&mut || self.expired()) {
+                Some(moves) => moves,
+                None => return 0,
+            },
         };
         for mv in by_priority(g, moves, None) {
             if g.capture_value(mv) == 0 && !G::promotion(mv) {

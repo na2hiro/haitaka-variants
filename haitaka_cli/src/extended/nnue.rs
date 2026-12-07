@@ -38,8 +38,8 @@ pub struct GenerateArgs {
     #[arg(long, default_value_t = 3000)]
     adjudicate_score: i32,
     /// Record no position where the side to move can capture. Under forced
-    /// captures such positions swing a whole exchange per ply, and training
-    /// on them drowns the quiet positions (toruichi: -9 -> +131 Elo vs hc).
+    /// captures quiescence never evaluates such positions (it must search the
+    /// captures), so they only add noise (toruichi: -9 -> +131 Elo vs hc).
     #[arg(long)]
     skip_capture_positions: bool,
 }

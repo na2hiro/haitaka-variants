@@ -1751,6 +1751,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const SCHEMA: u8 = 3;
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
+    const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.paths(limit, stop)
     }

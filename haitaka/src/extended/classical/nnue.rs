@@ -239,6 +239,7 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     type Move = ClassicalMove<R>;
     const SCHEMA: u8 = ClassicalGame::<R>::SCHEMA;
     const REDUCE_QUIET_MOVES: bool = ClassicalGame::<R>::REDUCE_QUIET_MOVES;
+    const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)
