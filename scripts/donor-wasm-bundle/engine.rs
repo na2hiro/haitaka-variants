@@ -60,6 +60,14 @@ impl DonorEngine {
         dispatch!(&self.session, _, rule => rule::load_nnue(bytes))
     }
 
+    #[cfg(feature = "tenjiku-mate")]
+    pub fn load_sfnn(&self, nn: &[u8], progress: &[u8], arch: &str) -> Result<String, JsValue> {
+        if let Session::TenjikuMate(_) = &self.session {
+            return tenjiku_mate::load_sfnn(nn, progress, arch);
+        }
+        Err(JsValue::from_str("SFNN is only supported for rule 176"))
+    }
+
     pub fn evaluate_nnue(&self, sfen: &str) -> Result<i32, JsValue> {
         dispatch!(&self.session, _, rule => rule::evaluate_nnue(sfen))
     }
