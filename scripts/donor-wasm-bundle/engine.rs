@@ -1,7 +1,7 @@
 use wasm_bindgen::prelude::*;
 
 macro_rules! sessions {
-    ($($feature:literal $rule:ident $variant:ident $id:literal),+ $(,)?) => {
+    ($($feature:literal $rule:ident $variant:ident $id:literal $sfnn:literal),+ $(,)?) => {
         enum Session {
             $(#[cfg(feature = $feature)]
             $variant(Option<$rule::UsiSession>),)+
@@ -13,6 +13,15 @@ macro_rules! sessions {
                     $(#[cfg(feature = $feature)]
                     $id => Ok(Self::$variant(None)),)+
                     _ => Err(JsValue::from_str("unsupported donor rule ID")),
+                }
+            }
+
+            #[cfg(feature = "sfnn-loader")]
+            fn load_sfnn(&self, nn: &[u8], progress: &[u8], arch: &str) -> Result<String, JsValue> {
+                match self {
+                    $(#[cfg(feature = $feature)]
+                    Self::$variant(_) if $sfnn => $rule::load_sfnn(nn, progress, arch),)+
+                    _ => Err(JsValue::from_str("SFNN is not supported for this rule")),
                 }
             }
         }
@@ -60,12 +69,9 @@ impl DonorEngine {
         dispatch!(&self.session, _, rule => rule::load_nnue(bytes))
     }
 
-    #[cfg(feature = "tenjiku-mate")]
+    #[cfg(feature = "sfnn-loader")]
     pub fn load_sfnn(&self, nn: &[u8], progress: &[u8], arch: &str) -> Result<String, JsValue> {
-        if let Session::TenjikuMate(_) = &self.session {
-            return tenjiku_mate::load_sfnn(nn, progress, arch);
-        }
-        Err(JsValue::from_str("SFNN is only supported for rule 176"))
+        self.session.load_sfnn(nn, progress, arch)
     }
 
     pub fn evaluate_nnue(&self, sfen: &str) -> Result<i32, JsValue> {

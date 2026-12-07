@@ -27,3 +27,26 @@ Shogitter へ公開する一式には両 ISA が必要。
 直接探索用の評価器は従来の API と同じく Wasm 内のルール別スロットに保持する。
 USI セッションは初回の `send` でその評価器を引き継ぐため、モデルは先に読み込む。
 Shogitter の Worker は対局のルールと評価器に対応するスロットを使う。
+
+## 勝利条件系7ルールの試作
+
+`--profile win-condition` で王手、三枚目、いのちのと金、資本還元、人間将棋、
+天王山、手数将棋の SIMD・非 SIMD バンドルを生成する。7ルールは9×9の飛車・角の
+利きテーブルを共有する。ルールごとの探索と評価器は従来通り個別にコンパイルする。
+小型 NNUE は Shogitter の現行設定に合わせ、`sanmaime` は L1=128、
+`oute`、`inochinotokin`、`shihonkangen` は L1=256 を使う。
+SFNN micro と mini は Shogitter が対応している6ルールからロードできる。
+
+```sh
+python3 scripts/donor-wasm-bundle/build.py --profile win-condition --bundle-only
+node scripts/donor-wasm-bundle/verify-win-condition.mjs \
+  target/win-condition-wasm-release /path/to/standalone /path/to/shogitter
+```
+
+比較先には同じリビジョン・ツールチェーンで `haitaka_wasm` を直接ビルドした
+`<scalar|simd>/<rule>/haitaka_wasm.js` と `haitaka_wasm_bg.wasm` を置く。
+Cargo feature は `win-condition-rules.json` のルール名と `features`。
+SIMD と非 SIMD ではそれぞれ `RUSTFLAGS=-Ctarget-feature=+simd128` と
+`-Ctarget-feature=-simd128` を使い、`wasm-bindgen --target web` で生成する。
+検証スクリプトは Shogitter のモデルで評価・探索と USI の終局処理を照合し、
+Wasm と JS の gzip サイズ、同じ探索ノード数での実行時間を JSON に出力する。
