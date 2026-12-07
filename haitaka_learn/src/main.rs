@@ -87,6 +87,9 @@ enum Command {
         jobs: usize,
         #[arg(long)]
         nnue: Option<PathBuf>,
+        /// Teach with TuyouraOu11 micro: a directory holding nn.bin and progress.bin.
+        #[arg(long, conflicts_with = "nnue")]
+        sfnn_dir: Option<PathBuf>,
         #[arg(long)]
         output: PathBuf,
         /// Games per shard; finished shards are kept and reused when the command is rerun.
@@ -1364,6 +1367,7 @@ fn main() -> Result<()> {
             seed,
             jobs,
             nnue,
+            sfnn_dir,
             output,
             shard_games,
         } => {
@@ -1380,6 +1384,7 @@ fn main() -> Result<()> {
                 seed,
                 jobs,
                 nnue,
+                sfnn_dir,
                 output,
                 shard_games,
             })?;

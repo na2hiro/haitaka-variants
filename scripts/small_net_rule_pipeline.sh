@@ -2,6 +2,11 @@
 # Small king-free NNUE pipeline for one donor rule: generation and training only.
 # (mbp is reserved for ML; evaluation matches run on another host.)
 # usage: small_net_rule_pipeline.sh <rule> [jobs=8] [threads=8] [generations=4]
+# SRC (source tree, default ~/proj/hv-donors) and TGT (cargo target dir) can be overridden; L1 sets
+# the transformer width (256 by default, 128 for the small boards). SFNN=1 also builds this
+# rule's sfnn_usi for matches against TuyouraOu11 micro. SFNN_DIR replaces the handcrafted
+# teacher (val, probe, g1) by the TuyouraOu11 micro model in that directory. ADJ sets the
+# adjudication score (3000; SFNN scores top out near 2200, so SFNN runs use a lower one).
 # g1 is taught by the handcrafted eval, each later generation by the previous net. Every
 # net is trained from scratch on all data so far for ~25 epochs and exported from its
 # last checkpoint (~25 epochs, at least 1024 steps).
@@ -13,27 +18,35 @@
 # (200..1600 games) at the same nodes. GAMES1 / GAMESN / NODES / GAMESVAL override.
 set -u
 R=$1; J=${2:-8}; T=${3:-8}; GENS=${4:-4}
-SRC=~/proj/hv-donors
-TGT=$SRC/target-$R
+L1=${L1:-256}  # transformer width (the small boards use 128)
+SRC=${SRC:-~/proj/hv-donors}
+TGT=${TGT:-$SRC/target-$R}
 LEARN=$TGT/release/haitaka_learn
 PY=~/smallnet/venv/bin/python
 TRAINER=$SRC/scripts/small_net_train.py
-W=~/smallnet-rules/$R
+W=${WORK:-~/smallnet-rules/$R}  # WORK keeps an experiment apart from the rule's main run
 mkdir -p $W/gen $W/feat $W/runs $W/models
 cd $W
 log() { echo "$(date '+%m-%d %H:%M') $*"; }
 
 if [ ! -x $LEARN ]; then
   log build
-  (cd $SRC && CARGO_TARGET_DIR=$TGT cargo build -q --release -p haitaka_learn --features $R,nnue-l1-256) > build.log 2>&1 \
+  # The CLI is built alongside: the evaluation matches run this rule's haitaka_cli.
+  (cd $SRC && CARGO_TARGET_DIR=$TGT cargo build -q --release -p haitaka_learn -p haitaka_cli --features $R,nnue-l1-$L1) > build.log 2>&1 \
      || { log "build failed"; tail -20 build.log; exit 1; }
+fi
+# Rules whose Shogitter default is SFNN are also matched against it (sfnn_usi, same rule build).
+if [ "${SFNN:-0}" = 1 ] && [ ! -x $TGT/release/examples/sfnn_usi ]; then
+  (cd $SRC && CARGO_TARGET_DIR=$TGT cargo build -q --release -p haitaka_wasm --example sfnn_usi --features $R,nnue-l1-$L1) >> build.log 2>&1 \
+     || { log "sfnn_usi build failed"; tail -20 build.log; exit 1; }
 fi
 
 generate() { # name games seed nodes [teacher]
   local teacher=""; [ -n "${5:-}" ] && teacher="--nnue $5"
+  [ -z "${5:-}" ] && [ -n "${SFNN_DIR:-}" ] && teacher="--sfnn-dir $SFNN_DIR"
   if [ ! -s gen/$1.bin ]; then
     caffeinate -i $LEARN small-net-generate --games $2 --nodes $4 --random-plies 8 --random-move-rate 0.05 \
-      --adjudicate-score 3000 --adjudicate-plies 4 --max-plies 200 --seed $3 --jobs $J $teacher \
+      --adjudicate-score ${ADJ:-3000} --adjudicate-plies 4 --max-plies 200 --seed $3 --jobs $J $teacher \
       --output gen/$1.bin > gen/$1.log 2>&1 || { log "generate $1 failed"; tail -3 gen/$1.log; exit 1; }
   fi
 }
@@ -57,11 +70,11 @@ train() { # name trainlist
     local n=$(rows $2)
     local steps=$(( (n * 25 / 16384 + 1023) / 1024 * 1024 )); [ $steps -lt 1024 ] && steps=1024
     log "train $1 on $n rows, $steps steps"
-    caffeinate -i $PY $TRAINER train --rule $R --seed 1 --init nnue --optimizer ranger --ranger-dir /Users/na2hiro/smallnet \
+    caffeinate -i $PY $TRAINER train --rule $R --l1 $L1 --seed 1 --init nnue --optimizer ranger --ranger-dir /Users/na2hiro/smallnet \
       --loss huber --lr 1.5e-3 --lr-floor 0.0333 --output-lr-mult 0.1 --warmup 64 --eval-every $((steps < 4096 ? steps : 4096)) --threads $T \
       --horizon $steps --max-steps $steps --train $2 --val feat/val.feat --out runs/$1 > runs/$1.log 2>&1 \
       || { log "train $1 failed"; tail -5 runs/$1.log; exit 1; }
-    $PY $TRAINER export --rule $R --checkpoint runs/$1/last.pt --output models/$1.nnue --description "king-free L1=256 $R $1" > /dev/null
+    $PY $TRAINER export --rule $R --l1 $L1 --checkpoint runs/$1/last.pt --output models/$1.nnue --description "king-free L1=$L1 $R $1" > /dev/null
     cp runs/$1/summary.json runs/$1-summary.json
   fi
   log "$1 sha256 $(shasum -a 256 models/$1.nnue | cut -c1-64)"
@@ -86,7 +99,7 @@ gen val $GAMESVAL 9999 $NODES
 gen g1 $GAMES1 101 $NODES
 LIST=feat/g1.feat
 train kf1 $LIST
-for i in $(seq 2 $GENS); do
+for ((i = 2; i <= GENS; i++)); do  # not seq: BSD seq counts down from 2 to 1
   p=$((i - 1))
   gen g$i $GAMESN $((i * 101)) $NODES models/kf$p.nnue
   LIST=$LIST,feat/g$i.feat

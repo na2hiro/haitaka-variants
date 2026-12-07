@@ -1,0 +1,93 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat,feat/g3.feat,feat/g4.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf4",
+  "l1": 256,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "inochinotokin",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 18432,
+  "max_steps": 18432,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 12288,
+ "bestValLoss": 0.0005634650758459412,
+ "nnueBytes": 1133679,
+ "trainRows": 11558682,
+ "valRows": 54948,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.001030180911715094,
+   "valMae": 286.08633617238115
+  },
+  {
+   "epoch": 6,
+   "step": 4096,
+   "trainLoss": 0.0007348253423771212,
+   "valLoss": 0.0005741193072520272,
+   "valMae": 243.06833733711872,
+   "lr": 0.0013343239426004043,
+   "elapsedSec": 371.9455318450928
+  },
+  {
+   "epoch": 12,
+   "step": 8192,
+   "trainLoss": 0.0004911435445862367,
+   "valLoss": 0.0005847203423263805,
+   "valMae": 238.02954611632816,
+   "lr": 0.0009052140161567027,
+   "elapsedSec": 743.4351749420166
+  },
+  {
+   "epoch": 18,
+   "step": 12288,
+   "trainLoss": 0.0004394537207446092,
+   "valLoss": 0.0005634650758459412,
+   "valMae": 230.1406420615855,
+   "lr": 0.0004147559357480318,
+   "elapsedSec": 1114.8560938835144
+  },
+  {
+   "epoch": 24,
+   "step": 16384,
+   "trainLoss": 0.00041420061643293593,
+   "valLoss": 0.0005664393385600583,
+   "valMae": 229.01020055325034,
+   "lr": 9.39764606219579e-05,
+   "elapsedSec": 1556.8387007713318
+  },
+  {
+   "epoch": 27,
+   "step": 18432,
+   "trainLoss": 0.0004052409870638485,
+   "valLoss": 0.0005677815366274616,
+   "valMae": 228.98146429351388,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 1790.0710139274597
+  }
+ ]
+}

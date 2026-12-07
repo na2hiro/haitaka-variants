@@ -21,6 +21,7 @@ toml = "0.8"
 
 [features]
 nnue-l1-256 = ["haitaka_wasm/nnue-l1-256"]
+nnue-l1-128 = ["haitaka_wasm/nnue-l1-128"]
 donor-category = ["haitaka/donor-category", "haitaka_wasm/donor-category"]
 win-condition-category = ["haitaka/win-condition-category", "haitaka_wasm/win-condition-category"]
 king-constraint-category = ["haitaka/king-constraint-category", "haitaka_wasm/king-constraint-category"]
@@ -35,6 +36,7 @@ yokoneko = ["donor-category", "haitaka/yokoneko", "haitaka_wasm/yokoneko"]
 yokonekoneko = ["donor-category", "haitaka/yokonekoneko", "haitaka_wasm/yokonekoneko"]
 tenkyo = ["donor-category", "haitaka/tenkyo", "haitaka_wasm/tenkyo"]
 tenjiku = ["donor-category", "haitaka/tenjiku", "haitaka_wasm/tenjiku"]
+tenjiku-mate = ["haitaka/tenjiku-mate", "haitaka_wasm/tenjiku-mate"]
 anki = ["donor-category", "haitaka/anki", "haitaka_wasm/anki"]
 oute = ["win-condition-category", "haitaka/oute", "haitaka_wasm/oute"]
 sanmaime = ["win-condition-category", "haitaka/sanmaime", "haitaka_wasm/sanmaime"]
@@ -44,6 +46,14 @@ ningenshogi = ["win-condition-category", "haitaka/ningenshogi", "haitaka_wasm/ni
 tennouzan = ["win-condition-category", "haitaka/tennouzan", "haitaka_wasm/tennouzan"]
 igyoku = ["king-constraint-category", "haitaka/igyoku", "haitaka_wasm/igyoku"]
 hitomasuou = ["king-constraint-category", "haitaka/hitomasuou", "haitaka_wasm/hitomasuou"]
+
+# Ordinary-movement small boards (one compile-time rule each, KingFreeA without a donor block).
+small-board = []
+minishogi = ["small-board", "haitaka/minishogi", "haitaka_wasm/minishogi"]
+judkins = ["small-board", "haitaka/judkins", "haitaka_wasm/judkins"]
+gorogoro = ["small-board", "haitaka/gorogoro", "haitaka_wasm/gorogoro"]
+gorogoro-plus = ["small-board", "haitaka/gorogoro-plus", "haitaka_wasm/gorogoro-plus"]
+minishogi-kingin = ["small-board", "haitaka/minishogi-kingin", "haitaka_wasm/minishogi-kingin"]
 
 # Orthogonal capture, hand, and outcome rules.
 hand-category = ["haitaka/hand-category", "haitaka_wasm/hand-category"]

@@ -1,0 +1,10 @@
+tenjiku-mate kf1-vs-hc games 512 A score 0.5098 W-L-D 257 247 8 pairedElo 6.8 [-23.1, 36.7] fallbacks A/B 0 0 nps A/B 266350/245231 depth A/B 7 8
+tenjiku-mate kf2-vs-hc games 512 A score 0.7275 W-L-D 367 134 11 pairedElo 170.6 [138.5, 202.7] fallbacks A/B 0 0 nps A/B 274845/229133 depth A/B 6 6
+tenjiku-mate kf2-vs-kf1 games 512 A score 0.6807 W-L-D 346 161 5 pairedElo 131.5 [98.3, 164.6] fallbacks A/B 0 0 nps A/B 281462/255567 depth A/B 7 6
+tenjiku-mate kf3-vs-hc games 512 A score 0.7900 W-L-D 403 106 3 pairedElo 230.2 [192.6, 267.8] fallbacks A/B 0 0 nps A/B 260290/215755 depth A/B 7 7
+tenjiku-mate kf3-vs-kf2 games 512 A score 0.6230 W-L-D 313 187 12 pairedElo 87.3 [56.5, 118.0] fallbacks A/B 0 0 nps A/B 236002/231137 depth A/B 7 8
+tenjiku-mate hc-vs-sfnn games 512 A score 0.0488 W-L-D 25 487 0 pairedElo -515.8 [-586.9, -444.7] fallbacks A/B 0 0 nps A/B 195858/82950 depth A/B 6 5
+tenjiku-mate kf3-vs-sfnn games 512 A score 0.0723 W-L-D 37 475 0 pairedElo -443.4 [-501.1, -385.7] fallbacks A/B 0 0 nps A/B 237875/85699 depth A/B 6 6
+tenjiku-mate kf4-vs-hc games 512 A score 0.7920 W-L-D 403 104 5 pairedElo 232.3 [196.3, 268.2] fallbacks A/B 0 0 nps A/B 253535/211286 depth A/B 6 6
+tenjiku-mate kf4-vs-kf3 games 512 A score 0.5566 W-L-D 276 218 18 pairedElo 39.5 [11.6, 67.5] fallbacks A/B 0 0 nps A/B 260194/260772 depth A/B 6 7
+tenjiku-mate kf4-vs-sfnn games 512 A score 0.0820 W-L-D 42 470 0 pairedElo -419.5 [-474.9, -364.2] fallbacks A/B 0 0 nps A/B 288055/109799 depth A/B 6 6
