@@ -273,7 +273,7 @@ fn build_rule() -> String {
         ("suika", cfg!(feature = "suika")),
     ];
     let on: Vec<&str> = rules.iter().filter(|(_, b)| *b).map(|(n, _)| *n).collect();
-    if cfg!(feature = "small-board") {
+    if cfg!(any(feature = "small-board", feature = "heian")) {
         <haitaka::SelectedRule as haitaka::RuleSpec>::NAME.into()
     } else if on.is_empty() {
         "standard".into()

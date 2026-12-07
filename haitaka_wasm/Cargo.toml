@@ -61,7 +61,7 @@ tennouzan = ["win-condition-category", "plain-king-free", "haitaka/tennouzan"]
 igyoku = ["king-constraint-category", "plain-king-free", "haitaka/igyoku"]
 hitomasuou = ["king-constraint-category", "plain-king-free", "haitaka/hitomasuou"]
 
-# Rule-local KingFreeA NNUE without a donor block (the small boards, the 9x9
+# Rule-local KingFreeA NNUE without a donor block (the small boards, Heian, the 9x9
 # win-condition and King-constraint rules, and the hand rules except zoshoku);
 # inert when a donor rule is also enabled.
 plain-king-free = []
@@ -75,7 +75,7 @@ minishogi-kingin = ["small-board", "haitaka/minishogi-kingin"]
 variant-board = ["haitaka/variant-board"]
 compact-board = ["haitaka/compact-board"]
 scalar64 = ["haitaka/scalar64"]
-heian = ["variant-board", "haitaka/heian"]
+heian = ["variant-board", "plain-king-free", "haitaka/heian"]
 heian-8x8 = ["compact-board", "scalar64", "heian", "haitaka/heian-8x8"]
 heian-9x8 = ["compact-board", "heian", "haitaka/heian-9x8"]
 heian-9x9 = ["heian", "haitaka/heian-9x9"]

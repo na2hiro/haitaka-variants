@@ -54,7 +54,7 @@ const DONOR_KNIGHT8_ANKI_BLOCK_HASH: u32 = DONOR_KNIGHT8_BLOCK_HASH ^ 0x6a09_e66
 /// 9x9 win-condition, King-constraint or hand rule (those share the standard
 /// `SelectedRule`).
 #[cfg(feature = "plain-king-free")]
-const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
+const PLAIN_RULE_ID: u32 = if cfg!(any(feature = "small-board", feature = "heian")) {
     haitaka::SelectedRule::RULE_ID
 } else {
     let mut id = 0u32;
@@ -167,7 +167,7 @@ const HAND_PIECES: [Piece; Piece::HAND_NUM] = [
 ];
 
 const fn max_pieces() -> usize {
-    if cfg!(feature = "small-board") {
+    if cfg!(any(feature = "small-board", feature = "heian")) {
         let inventory = <haitaka::SelectedRule as RuleSpec>::INVENTORY;
         let mut total = 2;
         let mut i = 0;
@@ -4327,7 +4327,7 @@ mod small_board_tests {
         assert!(checked > 5_000, "only {checked} moves checked");
     }
 
-    #[cfg(feature = "small-board")]
+    #[cfg(any(feature = "small-board", feature = "heian"))]
     #[test]
     fn nine_by_nine_networks_are_rejected() {
         let mut bytes = Vec::new();
@@ -4345,7 +4345,7 @@ mod small_board_tests {
 
     /// A 9x9 win-condition build reads its own KingFreeA header, and the header
     /// differs from every other plain rule's.
-    #[cfg(not(feature = "small-board"))]
+    #[cfg(not(any(feature = "small-board", feature = "heian")))]
     #[test]
     fn win_condition_builds_read_their_own_king_free_header() {
         assert_eq!(SQUARES, 81);
