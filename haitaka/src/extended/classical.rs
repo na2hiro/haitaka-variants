@@ -1668,6 +1668,11 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             self.paths(usize::MAX, &mut || false).unwrap()
         }
     }
+    /// Whether the side to move can capture anything (under forced captures,
+    /// every legal move is then a capture).
+    pub fn can_capture(&self) -> bool {
+        self.moves().into_iter().any(|m| SearchGame::capture_value(self, m) != 0)
+    }
     pub fn play(&mut self, mv: ClassicalMove<R>) -> Result<(), String> {
         if mv.version() != 3 || !self.moves().contains(&mv) {
             return Err("illegal completed move or unsupported schemaVersion".into());

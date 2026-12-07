@@ -37,6 +37,11 @@ pub struct GenerateArgs {
     /// whose start position is already lopsided in material).
     #[arg(long, default_value_t = 3000)]
     adjudicate_score: i32,
+    /// Record no position where the side to move can capture. Under forced
+    /// captures such positions swing a whole exchange per ply, and training
+    /// on them drowns the quiet positions (toruichi: -9 -> +131 Elo vs hc).
+    #[arg(long)]
+    skip_capture_positions: bool,
 }
 
 #[derive(Args, Debug)]
@@ -217,7 +222,7 @@ fn generate_game(
             break;
         };
         if result.completed_depth > 0 {
-            if result.score.abs() < 29_000 {
+            if result.score.abs() < 29_000 && !(args.skip_capture_positions && game.can_capture()) {
                 rows.push(row(&game, layout, ply, result.score));
             }
             let leader = (result.score.abs() >= args.adjudicate_score)
@@ -266,6 +271,9 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     });
     if args.board_compatible {
         settings["boardCompatible"] = json!(true);
+    }
+    if args.skip_capture_positions {
+        settings["skipCapturePositions"] = json!(true);
     }
     if args.adjudicate_score != 3000 {
         settings["adjudicateScore"] = json!(args.adjudicate_score);
