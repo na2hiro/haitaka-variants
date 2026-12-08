@@ -42,6 +42,10 @@ pub struct GenerateArgs {
     /// captures), so they only add noise (toruichi: -9 -> +131 Elo vs hc).
     #[arg(long)]
     skip_capture_positions: bool,
+    /// Skip a search iteration unlikely to finish within the node budget (see
+    /// `set_iteration_stop_factor`; Board datagen uses 2). 0 searches to the budget.
+    #[arg(long, default_value_t = 0)]
+    iteration_stop_factor: u32,
 }
 
 #[derive(Args, Debug)]
@@ -199,6 +203,7 @@ fn generate_game(
     index: u32,
     out: &mut impl Write,
 ) -> Result<()> {
+    haitaka::extended::set_iteration_stop_factor(args.iteration_stop_factor);
     let mut rng = if args.board_compatible {
         StdRng::seed_from_u64(args.seed ^ u64::from(index).wrapping_mul(0x9e37_79b9_7f4a_7c15))
     } else {
@@ -274,6 +279,10 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     }
     if args.skip_capture_positions {
         settings["skipCapturePositions"] = json!(true);
+    }
+    // Absent when off, so runs written before the option keep matching.
+    if args.iteration_stop_factor > 0 {
+        settings["iterationStopFactor"] = json!(args.iteration_stop_factor);
     }
     if args.adjudicate_score != 3000 {
         settings["adjudicateScore"] = json!(args.adjudicate_score);

@@ -7,7 +7,20 @@ use crate::search::{
 use core::sync::atomic::{AtomicBool, Ordering};
 use instant::Instant;
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::HashMap;
+
+thread_local! {
+    static ITERATION_STOP_FACTOR: Cell<u32> = const { Cell::new(0) };
+}
+/// Node-budget searches on this thread stop before an iteration that is
+/// unlikely to finish: after depth `d` completes, depth `d + 1` starts only if
+/// the nodes used so far plus `factor` times the nodes depth `d` took fit in the
+/// budget. An unfinished iteration never changes the score, so self-play
+/// generation saves those nodes. 0 (the default) searches until the budget runs out.
+pub fn set_iteration_stop_factor(factor: u32) {
+    ITERATION_STOP_FACTOR.with(|c| c.set(factor));
+}
 
 /// `moves` stably sorted by descending priority: the hash move, then
 /// captures by value, then promotions. Most moves score zero, so only the
@@ -448,8 +461,19 @@ pub(super) fn search_position<G: SearchGame>(
     let mut completed_move = None;
     let mut completed_depth = 0;
     let mut score = search.terminal(game, 0).unwrap_or_else(|| game.evaluate());
+    let stop_factor = ITERATION_STOP_FACTOR.with(Cell::get);
+    // Nodes used after the previous completed iteration and that iteration's cost.
+    let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     if outcome == Outcome::ONGOING && fallback.is_some() {
         for depth in 1..=max_depth {
+            if stop_factor > 0
+                && completed_depth > 0
+                && u128::from(used_after_completed)
+                    + u128::from(last_iteration_nodes) * u128::from(stop_factor)
+                    > u128::from(search.limit)
+            {
+                break;
+            }
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
                 break;
@@ -457,6 +481,8 @@ pub(super) fn search_position<G: SearchGame>(
             score = v;
             completed_move = mv;
             completed_depth = depth;
+            last_iteration_nodes = search.nodes - used_after_completed;
+            used_after_completed = search.nodes;
             if score.abs() >= MATE - i32::from(depth) {
                 break;
             }

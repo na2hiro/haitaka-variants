@@ -1113,6 +1113,7 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
 pub mod atoms;
 pub mod path;
 mod search;
+pub use search::set_iteration_stop_factor;
 pub use search::{SearchResult, SearchStats};
 pub fn search_json(
     json: &str,
