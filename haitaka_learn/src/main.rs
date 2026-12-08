@@ -69,6 +69,11 @@ enum Command {
         first_game: u64,
         #[arg(long, default_value_t = 10_000)]
         nodes: u64,
+        /// Do not start a search iteration unless nodes used so far plus this factor
+        /// times the previous iteration's nodes fit in --nodes. Unset searches until
+        /// the budget runs out; an unfinished iteration never changes the label.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        iteration_stop_factor: Option<u32>,
         #[arg(long, default_value_t = 8)]
         random_plies: u16,
         #[arg(long, default_value_t = 0.0)]
@@ -1358,6 +1363,7 @@ fn main() -> Result<()> {
             games,
             first_game,
             nodes,
+            iteration_stop_factor,
             random_plies,
             random_move_rate,
             adjudicate_score,
@@ -1375,6 +1381,7 @@ fn main() -> Result<()> {
                 games,
                 first_game,
                 nodes,
+                iteration_stop_factor,
                 random_plies,
                 random_move_rate,
                 adjudicate_score,

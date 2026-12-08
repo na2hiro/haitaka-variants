@@ -325,6 +325,7 @@ pub enum SearchEvalMode {
 pub struct SearchWorkspace {
     tt: TranspositionTable,
     ordering: SearchOrdering,
+    iteration_stop_factor: Option<u32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -333,7 +334,18 @@ impl SearchWorkspace {
         Self {
             tt: TranspositionTable::default(),
             ordering: SearchOrdering::default(),
+            iteration_stop_factor: None,
         }
+    }
+
+    /// Node-budget searches in this workspace stop before an iteration that is
+    /// unlikely to finish: after depth `d` completes, depth `d + 1` starts only if
+    /// the nodes used so far plus `factor` times the nodes depth `d` took fit in
+    /// the budget. An unfinished iteration only changes the played move, never the
+    /// score, so self-play generation spends those nodes on a larger budget instead.
+    /// `None` (the default) searches until the budget runs out.
+    pub fn set_iteration_stop_factor(&mut self, factor: Option<u32>) {
+        self.iteration_stop_factor = factor;
     }
 }
 
@@ -1710,6 +1722,7 @@ fn search_board_with_node_budget_in_tt(
     tt: &mut TranspositionTable,
     ordering: &mut SearchOrdering,
     collect_training_trace: bool,
+    iteration_stop_factor: Option<u32>,
 ) -> Result<(NodeBudgetSearchSummary, Option<SearchTrainingTrace>), String> {
     let history = PositionHistory::new(board.clone());
     search_board_with_node_budget_in_tt_and_history(
@@ -1721,6 +1734,7 @@ fn search_board_with_node_budget_in_tt(
         tt,
         ordering,
         collect_training_trace,
+        iteration_stop_factor,
     )
 }
 
@@ -1734,6 +1748,7 @@ fn search_board_with_node_budget_in_tt_and_history(
     tt: &mut TranspositionTable,
     ordering: &mut SearchOrdering,
     collect_training_trace: bool,
+    iteration_stop_factor: Option<u32>,
 ) -> Result<(NodeBudgetSearchSummary, Option<SearchTrainingTrace>), String> {
     if max_nodes == 0 {
         return Err("node budget must be at least 1".to_string());
@@ -1796,10 +1811,19 @@ fn search_board_with_node_budget_in_tt_and_history(
         ));
     }
 
+    // Nodes used after the previous completed iteration and that iteration's cost.
+    let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     for depth in 1..=max_depth {
         if budget.counts().2 == max_nodes {
             interruption_reason = SearchInterruptionReason::NodeBudget;
             break;
+        }
+        if let Some(factor) = iteration_stop_factor {
+            let projected = u128::from(used_after_completed)
+                + u128::from(last_iteration_nodes) * u128::from(factor);
+            if completed_depth > 0 && projected > u128::from(max_nodes) {
+                break;
+            }
         }
         let execution =
             search_board_with_strategy_tt_ordering_qsearch_limits_node_budget_and_history(
@@ -1823,6 +1847,9 @@ fn search_board_with_node_budget_in_tt_and_history(
             best_score = execution.summary.best_score;
             completed_depth = depth;
             training_trace = execution.training_trace;
+            let used = budget.counts().2;
+            last_iteration_nodes = used - used_after_completed;
+            used_after_completed = used;
         } else {
             interruption_reason = execution.interruption_reason;
             completed_root_moves = execution.completed_root_moves;
@@ -1887,6 +1914,7 @@ fn search_board_with_node_budget_in_workspace(
         &mut workspace.tt,
         &mut workspace.ordering,
         collect_training_trace,
+        workspace.iteration_stop_factor,
     )
 }
 
@@ -2277,6 +2305,7 @@ impl UsiSession {
             &mut self.tt,
             &mut ordering,
             false,
+            None,
         );
         let Ok((summary, _)) = result else {
             return vec![
@@ -3179,6 +3208,7 @@ pub fn search_board_impl_handcrafted_with_node_budget_and_history_in_workspace(
         &mut workspace.tt,
         &mut workspace.ordering,
         false,
+        workspace.iteration_stop_factor,
     )
     .map(|(summary, _)| summary)
 }
@@ -3227,6 +3257,7 @@ pub fn search_board_impl_with_eval_mode_and_node_budget_and_history_in_workspace
         &mut workspace.tt,
         &mut workspace.ordering,
         false,
+        workspace.iteration_stop_factor,
     )
     .map(|(summary, _)| summary)
 }
@@ -3436,6 +3467,7 @@ pub fn r1d1_forced_interruption_observations() -> Result<Vec<R1d1FixtureObservat
             &mut tt,
             &mut ordering,
             true,
+            None,
         )?;
         observations.push(R1d1FixtureObservation {
             id,
@@ -5441,6 +5473,41 @@ mod tests {
         assert_eq!(first.total_nodes, first.node_limit);
         assert!(first.cap_hits > 0);
         assert_eq!(first.incomplete_iterations, 1);
+    }
+
+    #[test]
+    fn iteration_stop_factor_returns_the_last_completed_iteration_unchanged() {
+        let board = Board::startpos();
+        let search = |max_depth: u8, factor: Option<u32>| {
+            let mut workspace = SearchWorkspace::default();
+            workspace.set_iteration_stop_factor(factor);
+            search_board_impl_handcrafted_with_node_budget_in_workspace(
+                &board,
+                20_000,
+                max_depth,
+                &mut workspace,
+            )
+            .unwrap()
+        };
+        let plain = search(64, None);
+        for factor in [2, 5, u32::MAX] {
+            let stopped = search(64, Some(factor));
+            assert!(stopped.completed_depth >= 1);
+            assert!(stopped.completed_depth <= plain.completed_depth);
+            assert!(stopped.total_nodes <= 20_000);
+            if stopped.incomplete_iterations == 0 {
+                // Stopping early is the same as capping the depth at the last
+                // completed iteration: same move, score and nodes.
+                let capped = search(stopped.completed_depth, None);
+                assert!(!stopped.exhausted);
+                assert_eq!(stopped.best_move, capped.best_move);
+                assert_eq!(stopped.best_score, capped.best_score);
+                assert_eq!(stopped.total_nodes, capped.total_nodes);
+            }
+        }
+        let first_only = search(64, Some(u32::MAX));
+        assert_eq!(first_only.completed_depth, 1);
+        assert_eq!(first_only.incomplete_iterations, 0);
     }
 
     #[test]
