@@ -153,3 +153,60 @@ fn repetition_and_models_and_dfpn_are_rule_aware() {
             .contains("DFPN_UNSUPPORTED_RULESET")
     );
 }
+#[test]
+fn mop_up_rewards_cornering_a_bare_king() {
+    let eval = |sfen: &str| heian_mop_up(&Board::from_sfen(sfen).unwrap());
+    let centre = position(
+        &[("5d", 'k'), ("2h", 'K'), ("3h", 'G'), ("4h", 'G')],
+        Color::Black,
+    );
+    let corner = position(
+        &[("1a", 'k'), ("2h", 'K'), ("3h", 'G'), ("4h", 'G')],
+        Color::Black,
+    );
+    assert!(eval(&corner) > eval(&centre));
+    assert!(eval(&centre) > 0);
+    // The same position from the bare King's side is the negation.
+    let corner_white = position(
+        &[("1a", 'k'), ("2h", 'K'), ("3h", 'G'), ("4h", 'G')],
+        Color::White,
+    );
+    assert_eq!(eval(&corner_white), -eval(&corner));
+    // Not lopsided enough: Gold against Gold, or two pieces against one.
+    let even = position(
+        &[("5d", 'k'), ("5c", 'g'), ("2h", 'K'), ("3h", 'G')],
+        Color::Black,
+    );
+    assert_eq!(eval(&even), 0);
+    let one_up = position(
+        &[
+            ("5d", 'k'),
+            ("5c", 'g'),
+            ("2h", 'K'),
+            ("3h", 'G'),
+            ("4h", 'G'),
+        ],
+        Color::Black,
+    );
+    assert_eq!(eval(&one_up), 0);
+}
+#[test]
+fn king_and_two_golds_mate_a_bare_king() {
+    let mut board = Board::from_sfen(&position(
+        &[("5d", 'k'), ("2h", 'K'), ("3h", 'G'), ("4h", 'G')],
+        Color::Black,
+    ))
+    .unwrap();
+    for _ in 0..120 {
+        if board.status() != GameStatus::Ongoing || !has_legal_move(&board) {
+            break;
+        }
+        let result = search_impl_handcrafted(&board.to_string(), 5).unwrap();
+        board.play(result.best_move.unwrap().parse().unwrap());
+    }
+    assert_eq!(board.side_to_move(), Color::White, "{board}");
+    assert!(
+        board.status() == GameStatus::Won || !has_legal_move(&board),
+        "not mated: {board}"
+    );
+}
