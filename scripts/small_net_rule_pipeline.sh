@@ -7,6 +7,9 @@
 # rule's sfnn_usi for matches against TuyouraOu11 micro. SFNN_DIR replaces the handcrafted
 # teacher (val, probe, g1) by the TuyouraOu11 micro model in that directory. ADJ sets the
 # adjudication score (3000; SFNN scores top out near 2200, so SFNN runs use a lower one).
+# STOP is small-net-generate's --iteration-stop-factor (2: skip an iteration that cannot
+# finish; ~25-45% faster at the same labels, docs/nnue-datagen-iteration-stop.md). STOP=0
+# turns it off, e.g. to resume a generation whose shards were written without it.
 # g1 is taught by the handcrafted eval, each later generation by the previous net. Every
 # net is trained from scratch on all data so far for ~25 epochs and exported from its
 # last checkpoint (~25 epochs, at least 1024 steps).
@@ -44,8 +47,9 @@ fi
 generate() { # name games seed nodes [teacher]
   local teacher=""; [ -n "${5:-}" ] && teacher="--nnue $5"
   [ -z "${5:-}" ] && [ -n "${SFNN_DIR:-}" ] && teacher="--sfnn-dir $SFNN_DIR"
+  local stop=""; [ "${STOP:-2}" != 0 ] && stop="--iteration-stop-factor ${STOP:-2}"
   if [ ! -s gen/$1.bin ]; then
-    caffeinate -i $LEARN small-net-generate --games $2 --nodes $4 --random-plies 8 --random-move-rate 0.05 \
+    caffeinate -i $LEARN small-net-generate --games $2 --nodes $4 $stop --random-plies 8 --random-move-rate 0.05 \
       --adjudicate-score ${ADJ:-3000} --adjudicate-plies 4 --max-plies 200 --seed $3 --jobs $J $teacher \
       --output gen/$1.bin > gen/$1.log 2>&1 || { log "generate $1 failed"; tail -3 gen/$1.log; exit 1; }
   fi

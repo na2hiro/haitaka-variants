@@ -42,6 +42,9 @@ pub struct GenerateArgs {
     /// Global index of the first game, so shards of one run stay reproducible.
     pub first_game: u64,
     pub nodes: u64,
+    /// Skip an iteration that is unlikely to finish within `nodes` (see
+    /// `SearchWorkspace::set_iteration_stop_factor`). None searches until the budget runs out.
+    pub iteration_stop_factor: Option<u32>,
     pub random_plies: u16,
     pub random_move_rate: f64,
     pub adjudicate_score: i32,
@@ -166,6 +169,7 @@ fn play_game(index: u64, args: &GenerateArgs, teacher: &Teacher) -> Result<GameO
         board.play_unchecked(mv);
     }
     let mut ws = SearchWorkspace::new();
+    ws.set_iteration_stop_factor(args.iteration_stop_factor);
     // (packed, score, ply, side to move)
     let mut pending: Vec<([u8; 64], i16, u16, Color)> = Vec::new();
     let mut lopsided = 0u16;
@@ -289,6 +293,9 @@ struct Identity {
     rule: String,
     first_game: u64,
     nodes: u64,
+    // Absent in manifests written before the option existed, which match None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    iteration_stop_factor: Option<u32>,
     random_plies: u16,
     random_move_rate: f64,
     adjudicate_score: i32,
@@ -432,6 +439,7 @@ pub fn run(args: GenerateArgs) -> Result<()> {
         rule: build_rule(),
         first_game: args.first_game,
         nodes: args.nodes,
+        iteration_stop_factor: args.iteration_stop_factor,
         random_plies: args.random_plies,
         random_move_rate: args.random_move_rate,
         adjudicate_score: args.adjudicate_score,
@@ -586,6 +594,7 @@ pub fn run(args: GenerateArgs) -> Result<()> {
         "games": args.games,
         "firstGame": args.first_game,
         "nodesPerMove": args.nodes,
+        "iterationStopFactor": args.iteration_stop_factor,
         "evaluator": match &teacher {
             Teacher::Handcrafted => "handcrafted".to_string(),
             Teacher::Sfnn(_) => format!("sfnn:{MICRO_ARCH}"),
