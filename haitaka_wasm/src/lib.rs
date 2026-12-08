@@ -4491,7 +4491,20 @@ fn evaluate_or_mate(
         return no_legal_moves_terminal_score(board, ply);
     }
 
-    let score = match &ctx.evaluation {
+    // Decided Heian endgames: the nets saw few of them and shuffle there, so
+    // every evaluator judges them by material and mobility plus the mop-up term.
+    #[cfg(feature = "heian")]
+    if let Some(mop_up) = heian_mop_up(board) {
+        let base = match &ctx.evaluation {
+            EvaluationStrategy::Handcrafted => {
+                handcrafted_static_eval_with_mobility(board, our_mobility)
+            }
+            _ => handcrafted_static_eval(board),
+        };
+        return (base + mop_up).clamp(-MATE_TT_THRESHOLD + 1, MATE_TT_THRESHOLD - 1);
+    }
+
+    match &ctx.evaluation {
         EvaluationStrategy::Handcrafted => {
             handcrafted_static_eval_with_mobility(board, our_mobility)
         }
@@ -4525,21 +4538,20 @@ fn evaluate_or_mate(
             // Static SFNN values must never be mistaken for search mate/TT scores.
             score.clamp(-MATE_TT_THRESHOLD + 1, MATE_TT_THRESHOLD - 1)
         }
-    };
-    #[cfg(feature = "heian")]
-    let score = (score + heian_mop_up(board)).clamp(-MATE_TT_THRESHOLD + 1, MATE_TT_THRESHOLD - 1);
-    score
+    }
 }
 
 /// Heian endgames: without drops, the pieces run out, and a side far ahead
 /// would shuffle forever (King vs King is only a draw). When the weaker side
 /// has at most two pieces besides its King and the stronger side has more
-/// (two more, unless the weaker King is bare), reward driving the weaker King
-/// to the edge and bringing the stronger King and pieces next to it.
-/// Side to move's view.
+/// (two more, unless the weaker King is bare), the game is decided: return a
+/// bonus for the stronger side (so it heads for such endgames), plus rewards for
+/// driving the weaker King to the edge and bringing the stronger King and pieces
+/// next to it. Side to move's view; `None` when the endgame is not decided.
 #[cfg(feature = "heian")]
-fn heian_mop_up(board: &Board) -> i32 {
+fn heian_mop_up(board: &Board) -> Option<i32> {
     use haitaka::{BOARD_HEIGHT, BOARD_WIDTH};
+    const DECIDED: i32 = 1000;
     const EDGE: i32 = 10;
     const KING_NEAR: i32 = 15;
     const PIECE_NEAR: i32 = 4;
@@ -4551,10 +4563,10 @@ fn heian_mop_up(board: &Board) -> i32 {
     } else if theirs > ours {
         (!us, ours, theirs)
     } else {
-        return 0;
+        return None;
     };
     if weak_count > 2 || (weak_count > 0 && strong_count < weak_count + 2) {
-        return 0;
+        return None;
     }
     let (w, h) = (BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
     let xy = |sq: haitaka::Square| (sq.file() as i32, sq.rank() as i32);
@@ -4564,11 +4576,11 @@ fn heian_mop_up(board: &Board) -> i32 {
     let weak_king = xy(board.king(!strong));
     // Twice the Manhattan distance from the centre: 0 there, w + h - 2 in a corner.
     let edge = (2 * weak_king.0 - (w - 1)).abs() + (2 * weak_king.1 - (h - 1)).abs();
-    let mut bonus = EDGE * edge + KING_NEAR * (far - chebyshev(xy(board.king(strong)), weak_king));
+    let mut bonus = DECIDED + EDGE * edge + KING_NEAR * (far - chebyshev(xy(board.king(strong)), weak_king));
     for sq in board.colors(strong) & !board.pieces(Piece::King) {
         bonus += PIECE_NEAR * (far - chebyshev(xy(sq), weak_king));
     }
-    if strong == us { bonus } else { -bonus }
+    Some(if strong == us { bonus } else { -bonus })
 }
 
 fn has_both_kings(board: &Board) -> bool {

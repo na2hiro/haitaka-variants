@@ -155,7 +155,7 @@ fn repetition_and_models_and_dfpn_are_rule_aware() {
 }
 #[test]
 fn mop_up_rewards_cornering_a_bare_king() {
-    let eval = |sfen: &str| heian_mop_up(&Board::from_sfen(sfen).unwrap());
+    let eval = |sfen: &str| heian_mop_up(&Board::from_sfen(sfen).unwrap()).unwrap_or(0);
     let centre = position(
         &[("5d", 'k'), ("2h", 'K'), ("3h", 'G'), ("4h", 'G')],
         Color::Black,
