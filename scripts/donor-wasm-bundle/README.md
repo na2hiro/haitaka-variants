@@ -50,3 +50,16 @@ SIMD と非 SIMD ではそれぞれ `RUSTFLAGS=-Ctarget-feature=+simd128` と
 `-Ctarget-feature=-simd128` を使い、`wasm-bindgen --target web` で生成する。
 検証スクリプトは Shogitter のモデルで評価・探索と USI の終局処理を照合し、
 Wasm と JS の gzip サイズ、同じ探索ノード数での実行時間を JSON に出力する。
+
+## 小盤の配布ビルド
+
+- `small-5x5` は5五将棋と金銀将棋（ID 51、110）。
+- `small-5x6` はゴロゴロ将棋とゴロゴロプラス（ID 96、97）。
+
+各プロファイルで SIMD 版と非 SIMD 版を生成する。小盤用の利き生成を使い、
+各ルールの探索と L1=128 の NNUE を個別にコンパイルする。
+
+```sh
+python3 scripts/donor-wasm-bundle/build.py --profile small-5x5 --bundle-only
+python3 scripts/donor-wasm-bundle/build.py --profile small-5x6 --bundle-only
+```

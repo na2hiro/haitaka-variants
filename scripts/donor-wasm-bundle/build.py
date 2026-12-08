@@ -25,9 +25,20 @@ DONOR_RULES = [
     }
     for rule in json.loads((HERE / "rules.json").read_text())
 ]
+SMALL_BOARD_GROUPS = {
+    "small-5x5": [("minishogi", 51), ("minishogi-kingin", 110)],
+    "small-5x6": [("gorogoro", 96), ("gorogoro-plus", 97)],
+}
 PROFILES = {
     "donor": DONOR_RULES,
     "win-condition": json.loads((HERE / "win-condition-rules.json").read_text()),
+    **{
+        group: [
+            {"name": name, "id": rule_id, "features": ["nnue-l1-128"], "compact": True}
+            for name, rule_id in rules
+        ]
+        for group, rules in SMALL_BOARD_GROUPS.items()
+    },
 }
 TARGET = "wasm32-unknown-unknown"
 BINDGEN = "0.2.118"
@@ -79,23 +90,29 @@ def stage_source(work, revision, rules):
         core = variant / "haitaka/Cargo.toml"
         wasm = variant / "haitaka_wasm/Cargo.toml"
         replace_in(types, 'name = "haitaka-types"', f'name = "{rule}-types"')
-        replace_in(core, 'name = "haitaka"', f'name = "{rule}-core"\nbuild = false')
+        compact = entry.get("compact", False)
+        core_package = f'name = "{rule}-core"'
+        if not compact:
+            core_package += "\nbuild = false"
+        replace_in(core, 'name = "haitaka"', core_package)
         replace_in(
             core,
             'path = "../haitaka_types"',
             f'package = "{rule}-types", path = "../haitaka_types"',
             count=2,
         )
-        replace_in(
-            core,
-            "[dependencies]\n",
-            '[dependencies]\ndonor-tables = { path = "../../tables" }\n',
-        )
-        replace_in(
-            variant / "haitaka/src/slider_moves.rs",
-            'include!(concat!(env!("OUT_DIR"), "/sliding_moves_table.rs"));',
-            "use donor_tables::{BISHOP_MOVES, ROOK_MOVES};",
-        )
+        # Compact boards already use geometry-specific precomputed rays.
+        if not compact:
+            replace_in(
+                core,
+                "[dependencies]\n",
+                '[dependencies]\ndonor-tables = { path = "../../tables" }\n',
+            )
+            replace_in(
+                variant / "haitaka/src/slider_moves.rs",
+                'include!(concat!(env!("OUT_DIR"), "/sliding_moves_table.rs"));',
+                "use donor_tables::{BISHOP_MOVES, ROOK_MOVES};",
+            )
         replace_in(wasm, 'name = "haitaka_wasm"', f'name = "{rule}-engine"')
         replace_in(wasm, '["cdylib", "rlib"]', '["rlib"]')
         replace_in(wasm, 'path = "../haitaka"', f'package = "{rule}-core", path = "../haitaka"')
