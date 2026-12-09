@@ -1,0 +1,4 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+bb-bb1-s1024-vs-sfnn rules/babanuki/runs/bb1/step001024 sfnn games 512 A score 0.7637 W-L-D 374 104 34 pairedElo 203.8 [170.1, 237.5] fallbacks A/B 0 0 nps A/B 31901/27863 depth A/B 64 64
+bb-bb1-s1024-vs-kf4 rules/babanuki/runs/bb1/step001024 kf4 games 512 A score 0.6084 W-L-D 305 194 13 pairedElo 76.5 [46.6, 106.4] fallbacks A/B 0 0 nps A/B 31798/282867 depth A/B 7 8
+bb-bb1-s1024-vs-hc rules/babanuki/runs/bb1/step001024 hc games 512 A score 0.7129 W-L-D 360 142 10 pairedElo 158.0 [123.5, 192.5] fallbacks A/B 0 0 nps A/B 32649/235945 depth A/B 7 8
