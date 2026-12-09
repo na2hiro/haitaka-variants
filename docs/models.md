@@ -95,6 +95,21 @@ record is [nnue-hand-king-results.md](nnue-hand-king-results.md).
 | ひとます王 (`hitomasuou`, 126) | v1.4 | `hitomasuou-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,679 | `14fb91704b00fb24c305544a862672b70be12aec77f10e366a1965fe701d31c4` | +288 | −124 | SFNN |
 | スイカ将棋 (`suika`, 155) | v1.4 | `suika-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,674 | `6652f22ac26cc514d2fdfff11715c19fc9331d22bbb1829c5a660a328911cca1` | +173 | −171 | SFNN |
 
+### Heian
+
+The three Heian boards (no drops, promotion to Gold) use a plain KingFreeA net sized to
+their board, like the small boards, with an L1=128 transformer and the rule id hashed
+in (`--features heian-9x9,nnue-l1-128`). Heian has no SFNN, so the net becomes
+Shogitter's default. Their engines also judge decided endgames (a bare or nearly bare
+King) by material plus a mop-up term instead of the net, which the results below
+include. The training record is [nnue-heian-results.md](nnue-heian-results.md).
+
+| Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move, 1,024-ply cap) |
+|---|---|---|---|---|---:|---|---:|
+| 平安将棋 8×8 (`heian-8x8`, 12) | v1.3 | `heian-8x8-v1.3` | kf3 | KingFreeA (8x8), L1=128 | 505,070 | `25786b6df20ba212762e4929b6b8a09adebd1bd3d05f61b01f3b5d7aba757e49` | +470 |
+| 平安将棋 9×8 (`heian-9x8`, 13) | v1.3 | `heian-9x8-v1.3` | kf3 | KingFreeA (9x8), L1=128 | 551,150 | `470dff45df96a59d89492178a7480d64ced327a11f4d05d1a5c50959f4a17566` | +406 |
+| 平安将棋 9×9 (`heian-9x9`, 14) | v1.3 | `heian-9x9-v1.3` | kf3 | KingFreeA (9x9), L1=128 | 602,990 | `a3b3c75c2efaf9fa118b2ff96fb35260cfa3f097dd854780861557252a7ca0a7` | +379 |
+
 ### Versions
 
 Each adopted net has a version `v<format>.<generation>[.<retrain>]`, shown in
@@ -102,7 +117,7 @@ Shogitter as "Haitaka NNUE v1.4" and carried in the model id (`annan-v1.4`).
 
 - **format**: the network's shape, counted per rule. `1` is KingFreeA+Donor
   with L1=256 and 8 layer stacks for the donor rules, and KingFreeA with
-  L1=128 and 8 layer stacks for the small boards, and KingFreeA with L1=256 and
+  L1=128 and 8 layer stacks for the small boards and Heian, and KingFreeA with L1=256 and
   8 layer stacks for the 9x9 win-condition rules (L1=128 for Sanmaime). It goes up only when the engine build must change (new input
   features or layer sizes), so nets with the same format load into the same
   engine build of their rule.
