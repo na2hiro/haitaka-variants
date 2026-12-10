@@ -416,8 +416,17 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     parallel(args.pairs, args.jobs, |i| {
         let path = pair_path(i);
         if !path.exists() {
-            let initial = opening(&initial, &mut rng(args.seed, i), 6)?
-                .context("random opening ended early")?;
+            // Small boards can run out of moves within the random plies;
+            // redraw from the same stream (unaffected pairs keep their opening).
+            let mut opening_rng = rng(args.seed, i);
+            let mut redraws = 0;
+            let initial = loop {
+                if let Some(game) = opening(&initial, &mut opening_rng, 6)? {
+                    break game;
+                }
+                redraws += 1;
+                ensure!(redraws < 1000, "random opening ended early");
+            };
             let opponent = opponent.as_ref().map(|(model, _)| model);
             let games = [
                 timed_game(initial.clone(), 0, &candidate, opponent, &args)?,
