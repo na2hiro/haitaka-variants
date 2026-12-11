@@ -160,6 +160,12 @@ macro_rules! classical_rule {
     };
 }
 include!("classical/defs.rs");
+#[cfg(feature = "shoshogi")]
+include!("classical/sho.rs");
+#[cfg(feature = "shoshogi")]
+pub mod sho_v1;
+#[cfg(all(test, feature = "shoshogi"))]
+mod sho_tests;
 #[cfg(any(
     feature = "narazu",
     feature = "nifu-ari",
