@@ -153,9 +153,11 @@ def export(model, path, residual=False):
 ROW_HC = np.dtype(ROW.descr + [("hc", "<i2")])
 
 
-def load_rows(paths, residual=False):
-    """Rows, with the handcrafted evaluation from `<path>.hc` (written by
-    `haitaka_cli json annotate`) when `residual`; zero otherwise."""
+def load_rows(paths, residual=False, rules=(108,)):
+    """Rows of the given rule ids, with the handcrafted evaluation from
+    `<path>.hc` (written by `haitaka_cli json annotate`) when `residual`; zero
+    otherwise. Early data also holds the handicap and pawn-fixed variants,
+    which are separate rules."""
     parts = []
     for p in paths:
         raw = np.fromfile(p, dtype=ROW)
@@ -166,7 +168,7 @@ def load_rows(paths, residual=False):
             hc = np.fromfile(p + ".hc", dtype="<i2")
             assert len(hc) == len(raw), f"{p}.hc does not match {p}"
             rows["hc"] = hc
-        parts.append(rows)
+        parts.append(rows[np.isin(rows["rule"], rules)])
     return np.concatenate(parts)
 
 
@@ -199,7 +201,7 @@ def huber(pred, target, clip):
 
 
 def check(args):
-    rows = load_rows([args.data[0]], args.residual)
+    rows = load_rows([args.data[0]], args.residual, args.rules)
     lines = [json.loads(l) for l in open(args.check)]
     n = len(lines)
     pieces = torch.from_numpy(rows[:n]["pieces"].copy())
@@ -227,7 +229,7 @@ def check(args):
 def train(args):
     torch.manual_seed(args.seed)
     torch.set_num_threads(args.threads)
-    rows = load_rows(args.data, args.residual)
+    rows = load_rows(args.data, args.residual, args.rules)
     if args.max_abs_score:
         rows = rows[np.abs(rows["score"].astype(np.int32)) <= args.max_abs_score]
     n_val = max(1, int(len(rows) * args.val_fraction))
@@ -316,6 +318,7 @@ def main():
     ap.add_argument("--snapshot-every", type=int, default=0)
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--rules", type=int, nargs="+", default=[108], help="rule ids to train on")
     ap.add_argument("--residual", action="store_true", help="learn a correction to the handcrafted eval (needs .hc files)")
     ap.add_argument("--init", help="state dict to start from (or to compare in --check)")
     ap.add_argument("--check", help="features JSONL from haitaka_cli json features")

@@ -32,7 +32,7 @@ fn start_positions_match_shogitter_move_counts() {
     );
     for r in RULES.iter() {
         let p = QPosition::start(r);
-        assert_eq!(p.side, r.first);
+        assert_eq!(p.side, 0);
         assert!(!p.moves().is_empty(), "rule {}", r.id);
         let wire = QGame::new(r).to_json();
         assert_eq!(validate_position_json(&wire).unwrap(), wire);
