@@ -233,7 +233,8 @@ pub mod extended;
     any(
         feature = "shoshogi",
         feature = "chushogi",
-        feature = "classical-rules"
+        feature = "classical-rules",
+        feature = "quantum"
     ),
     any(
         feature = "variant-board",
@@ -300,7 +301,8 @@ const _: () = assert!(
         + cfg!(feature = "lortap") as u8
         + cfg!(feature = "shishio") as u8
         + cfg!(feature = "hono-shishi") as u8
-        + cfg!(feature = "nigyoku") as u8)
+        + cfg!(feature = "nigyoku") as u8
+        + cfg!(feature = "quantum") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

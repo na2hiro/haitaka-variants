@@ -1136,6 +1136,13 @@ pub mod compiled {
 }
 #[cfg(feature = "chushogi")]
 pub use chu as compiled;
+#[cfg(feature = "quantum")]
+pub mod quantum;
+#[cfg(feature = "quantum")]
+pub mod compiled {
+    pub use super::quantum::QGame as CompiledGame;
+    pub use super::quantum::*;
+}
 #[cfg(test)]
 mod tests;
 

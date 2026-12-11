@@ -93,6 +93,9 @@ shoshogi = ["extended-rules"]
 
 chushogi = ["extended-rules", "dep:sha2"]
 
+# Quantum shogi (Shogitter 108 family): superposed pieces with Hall-theorem collapse.
+quantum = ["extended-rules"]
+
 classical-rules = ["extended-rules"]
 torishogi = ["classical-rules"]
 washogi = ["classical-rules"]
