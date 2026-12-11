@@ -290,7 +290,7 @@ fn sho_search_old_vs_new_match() {
                     let mut ms = [0f64; 2];
                     while a.outcome() == Outcome::ONGOING && plies < 400 && !a.moves().is_empty() {
                         let side = a.current().side;
-                        let mv = if side == new_side {
+                        let mv = if side == new_side || std::env::var("SHO_SELF").is_ok() {
                             let r = search_position(&mut b, 100, timeout, nodes, None).unwrap();
                             st[1] += r.states;
                             ms[1] += r.elapsed_ms;
@@ -314,6 +314,9 @@ fn sho_search_old_vs_new_match() {
                         plies += 1;
                     }
                     let o = a.outcome();
+                    if plies >= 400 && b.current().mop_up().is_some() {
+                        eprintln!("DECIDED {}", serde_json::to_string(&b.current().to_wire()).unwrap());
+                    }
                     if o != Outcome::win(0) && o != Outcome::win(1) {
                         let w = a.current().to_wire();
                         let count = |c: u8| w.pieces.iter().filter(|p| p.color == c).count();
@@ -331,7 +334,7 @@ fn sho_search_old_vs_new_match() {
                                 .sum()
                         };
                         eprintln!(
-                            "draw plies {plies} reason {} pieces {}/{} royals {}/{} material {}/{}",
+                            "draw plies {plies} reason {} new_side {new_side} pieces {}/{} royals {}/{} material {}/{}",
                             if plies >= 400 { "cap" } else { "repetition" },
                             count(0), count(1), royals(0), royals(1), value(0), value(1)
                         );
@@ -365,4 +368,34 @@ fn sho_search_old_vs_new_match() {
         st[0] as f64 / ms[0],
         st[1] as f64 / ms[1]
     );
+}
+
+/// From decided positions (`SHO_DECIDED` file, one wire position per line),
+/// the classical engine plays both sides; counts wins within 300 plies.
+#[test]
+#[ignore]
+fn sho_convert_decided() {
+    use crate::extended::search::search_position;
+    let path = std::env::var("SHO_DECIDED").unwrap();
+    let nodes: u32 = std::env::var("SHO_NODES").map_or(20_000, |v| v.parse().unwrap());
+    let lines = std::fs::read_to_string(path).unwrap();
+    let (mut won, mut total, mut plies_sum) = (0, 0, 0);
+    for line in lines.lines().filter(|l| !l.is_empty()) {
+        let wire: WirePosition<ClassicalState, ClassicalPiece> = serde_json::from_str(line).unwrap();
+        let mut g = ClassicalGame::root(Position::<ShoClassical>::from_wire(&wire).unwrap());
+        let strong = if g.current().mop_up().unwrap() > 0 { g.current().side } else { g.current().side ^ 1 };
+        let mut plies = 0;
+        while g.outcome() == Outcome::ONGOING && plies < 300 {
+            let r = search_position(&mut g, 100, 100_000, nodes, None).unwrap();
+            g.play(r.best_move.unwrap()).unwrap();
+            plies += 1;
+        }
+        total += 1;
+        if g.outcome() == Outcome::win(strong) {
+            won += 1;
+            plies_sum += plies;
+        }
+        eprintln!("{:?} after {plies}", g.outcome());
+    }
+    eprintln!("converted {won}/{total}, mean plies {}", plies_sum / won.max(1));
 }
