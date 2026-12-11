@@ -58,7 +58,8 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         for def in R::PIECES {
             hash_bytes(def.id.as_bytes());
             hash_bytes(&[0]);
-            let value = if def.royal { 0 } else { def.value };
+            let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
+            let value = if def.royal || neutral { 0 } else { def.value };
             material.extend(std::iter::repeat_n(value, R::Geometry::SQUARES));
             material.extend(std::iter::repeat_n(-value, R::Geometry::SQUARES));
         }
@@ -96,8 +97,13 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             squares - 1 - square
         };
-        ((usize::from(cell.piece.0) * 2 + usize::from(cell.color ^ perspective)) * squares
-            + oriented) as u16
+        // A neutral piece (stored as color 0) looks the same from both sides.
+        let relative = if R::NEUTRAL_PIECE == Some(cell.piece) {
+            0
+        } else {
+            cell.color ^ perspective
+        };
+        ((usize::from(cell.piece.0) * 2 + usize::from(relative)) * squares + oriented) as u16
     }
 
     #[inline]
@@ -169,6 +175,16 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
         };
+        if !R::MOVE_EFFECTS.is_empty() {
+            // Side effects can change any square and either reserve.
+            for square in 0..R::Geometry::SQUARES {
+                board(square);
+            }
+            for color in 0..2 {
+                self.hand_update(before, after, color, &mut change);
+            }
+            return;
+        }
         match mv {
             ClassicalMove::Drop { to, .. } => board(Position::<R>::idx(to)),
             // A checker capture removes the jumped pieces, which are not on the path.
@@ -187,23 +203,33 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             }
         }
         // The mover alone can gain or spend reserve pieces on a completed turn.
-        if R::Hands::ENABLED {
-            let color = before.side;
-            for piece in 0..R::PIECES.len() {
-                if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
-                    continue;
-                }
-                let id = PieceId(piece as u16);
-                let old = before.hands.count(color, id);
-                let new = after.hands.count(color, id);
-                for slot in old.min(new)..old.max(new) {
-                    for perspective in 0..2 {
-                        change(
-                            perspective as usize,
-                            self.hand_row(piece, color ^ perspective, slot),
-                            new > old,
-                        );
-                    }
+        self.hand_update(before, after, before.side, &mut change);
+    }
+
+    fn hand_update(
+        &self,
+        before: &Position<R>,
+        after: &Position<R>,
+        color: u8,
+        change: &mut impl FnMut(usize, u16, bool),
+    ) {
+        if !R::Hands::ENABLED {
+            return;
+        }
+        for piece in 0..R::PIECES.len() {
+            if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
+                continue;
+            }
+            let id = PieceId(piece as u16);
+            let old = before.hands.count(color, id);
+            let new = after.hands.count(color, id);
+            for slot in old.min(new)..old.max(new) {
+                for perspective in 0..2 {
+                    change(
+                        perspective as usize,
+                        self.hand_row(piece, color ^ perspective, slot),
+                        new > old,
+                    );
                 }
             }
         }
