@@ -373,9 +373,12 @@ impl Board {
     #[cfg(feature = "tenjiku-mate")]
     pub(super) fn tenjiku_king_moves(&self, color: Color, king: Square) -> BitBoard {
         debug_assert_eq!(color, self.side_to_move());
-        let mut moves = king_attacks(color, king);
-        // An opposing King contributes no movement beyond the native King steps.
-        for checker in self.checkers - self.pieces(Piece::King) {
+        if self.checkers.is_empty() {
+            return king_attacks(color, king);
+        }
+
+        let mut moves = BitBoard::EMPTY;
+        for checker in self.checkers {
             let piece = self.piece_on(checker).unwrap();
             moves |= super::movegen::native_piece_moves(piece, color, king, self.occupied());
         }
