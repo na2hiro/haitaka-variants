@@ -251,6 +251,9 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
         self.game.side()
     }
     fn evaluate(&self) -> i32 {
+        if let Some(score) = self.game.current().decided_evaluate() {
+            return score;
+        }
         self.model.evaluate(
             self.stack.last().unwrap(),
             self.side(),
@@ -367,6 +370,8 @@ mod tests {
     fn random_games_keep_accumulators_in_sync() {
         use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
         let model = Sentinel(FeatureLayout::new().unwrap());
+        #[cfg(feature = "shoshogi")]
+        use compiled::v3 as compiled;
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..24 {
@@ -401,6 +406,8 @@ mod tests {
         let royal_id = if cfg!(feature = "narazu") { "ah" } else { "yk" };
         let promotes = cfg!(feature = "queen-king");
         let model = Sentinel(FeatureLayout::new().unwrap());
+        #[cfg(feature = "shoshogi")]
+        use compiled::v3 as compiled;
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let black: std::collections::BTreeSet<_> = model.0.rows(start.current(), 0).collect();
         let white: std::collections::BTreeSet<_> = model.0.rows(start.current(), 1).collect();

@@ -1,8 +1,10 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
 use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
-use haitaka::extended::compiled::Selected;
-use haitaka::extended::compiled::{CompiledGame, start_position_json};
+#[cfg(feature = "shoshogi")]
+use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
+#[cfg(not(feature = "shoshogi"))]
+use haitaka::extended::compiled::{CompiledGame, Selected, start_position_json};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use serde::{Deserialize, Serialize};

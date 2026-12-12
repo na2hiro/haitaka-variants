@@ -212,6 +212,10 @@ pub fn search_json(
 ) -> Result<String, String> {
     let mut g = ShoV1Game::parse(json)?;
     let r = search_position(&mut g.game, max_depth, timeout_ms, node_budget, None)?;
+    to_v1_result(r).to_json()
+}
+
+fn to_v1_result(r: SearchResult<ClassicalMove<ShoClassical>>) -> SearchResult<JsonMove> {
     SearchResult {
         schema_version: 1,
         best_move: r.best_move.map(to_v1_move),
@@ -225,5 +229,32 @@ pub fn search_json(
         outcome: r.outcome,
         stats: r.stats,
     }
-    .to_json()
+}
+
+#[cfg(feature = "classical-nnue")]
+impl ShoV1Game {
+    /// NNUE search on a v1 position, answering with a v1 move.
+    pub fn search_with_nnue<N: super::nnue::Network<ShoClassical>>(
+        &mut self,
+        max_depth: u8,
+        timeout_ms: u32,
+        node_budget: u32,
+        model: &N,
+    ) -> Result<SearchResult<JsonMove>, String> {
+        let r = self
+            .game
+            .search_with_nnue(max_depth, timeout_ms, node_budget, model)?;
+        Ok(to_v1_result(r))
+    }
+}
+pub use v3::Selected;
+
+/// The classical engine underneath, in JSON v3, for the NNUE tools.
+pub mod v3 {
+    use super::*;
+    pub type Selected = ShoClassical;
+    pub type CompiledGame = ClassicalGame<Selected>;
+    pub fn start_position_json() -> String {
+        ShoV1Game::start().game.to_json()
+    }
 }
