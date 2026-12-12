@@ -33,8 +33,19 @@ fn initial_and_large_indices() {
     let g = LargeGame::parse(&compiled::start_position_json()).unwrap();
     assert_eq!(PIECES.len(), 183);
     assert_eq!(g.position.cells.iter().flatten().count(), 354);
+    for (x, species) in [(4, "hq"), (5, "ho"), (21, "hn"), (22, "hp")] {
+        assert_eq!(id(&g, [x, 22]), species);
+        assert_eq!(id(&g, [26 - x, 4]), species);
+    }
     assert_eq!(Pos::index([25, 25]).unwrap(), 624);
     assert!(!g.moves().is_empty());
+}
+#[test]
+fn northern_barbarian_promotes_to_fragrant_elephant() {
+    let mut g = game(&[([13, 13], "hq", 0), ([14, 12], "aa", 1)]);
+    g.play(mv([13, 13], &[[14, 12]], true)).unwrap();
+    assert_eq!(id(&g, [14, 12]), "hs");
+    assert!(LargeGame::parse(&g.to_json()).is_ok());
 }
 #[test]
 fn ordinary_capture_preserves_ambiguous_origin() {

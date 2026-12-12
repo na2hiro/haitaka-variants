@@ -831,7 +831,12 @@ fn generate_checks() {
     feature = "tenjiku",
     feature = "anki"
 )))]
-#[cfg(not(any(feature = "shihonkangen", feature = "ningenshogi")))]
+// The historical line also assumes native king steps while in check.
+#[cfg(not(any(
+    feature = "shihonkangen",
+    feature = "ningenshogi",
+    feature = "tenjiku-mate"
+)))]
 fn play_tsume() {
     // first tsume in Zoku Tsumu-ya-Tsumuzaru-ya
     // by the First Meijin, Ohashi Sokei
