@@ -18,6 +18,7 @@ mod r4;
 mod r4f;
 mod r4replacement;
 mod selection;
+mod sfnn_features;
 mod small_net_audit;
 mod small_net_features;
 mod small_net_generate;
@@ -109,6 +110,16 @@ enum Command {
         output: PathBuf,
         #[arg(long, value_enum, default_value = "king-free")]
         family: small_net_features::ExportFamily,
+    },
+    /// Export TuyouraOu11 micro transformer rows for fine-tuning it (scripts/sfnn_finetune.py).
+    SfnnExportFeatures {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        /// Directory holding the model's nn.bin and progress.bin.
+        #[arg(long)]
+        sfnn_dir: PathBuf,
     },
     /// Write production static evaluations (i32 LE) of packed records for parity checks.
     SmallNetEval {
@@ -1402,6 +1413,13 @@ fn main() -> Result<()> {
             family,
         } => {
             small_net_features::export(&input, &output, family)?;
+        }
+        Command::SfnnExportFeatures {
+            input,
+            output,
+            sfnn_dir,
+        } => {
+            sfnn_features::export(&input, &output, &sfnn_dir)?;
         }
         Command::SmallNetEval {
             nnue,

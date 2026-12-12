@@ -1,0 +1,1 @@
+6986862b391660e4e112beca8a6799cc4924d7e8a331789cee055f7db7bc7767  suika-sfnn-v1.1.nn.bin (sk1 step 1024, 3864602 bytes)

@@ -1,0 +1,5 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+tz-t2-s3072-vs-sfnn rules/tennouzan/runs/t2/step003072 sfnn games 512 A score 0.5752 W-L-D 292 215 5 pairedElo 52.7 [23.3, 82.0] fallbacks A/B 0 0 nps A/B 130397/109068 depth A/B 8 6
+tz-t2-s3072-vs-t1 rules/tennouzan/runs/t2/step003072 rules/tennouzan/runs/t1/step001024 games 512 A score 0.5244 W-L-D 267 242 3 pairedElo 17.0 [-13.3, 47.2] fallbacks A/B 0 0 nps A/B 131699/127442 depth A/B 6 64
+tz-t2-s3072-vs-hc rules/tennouzan/runs/t2/step003072 hc games 512 A score 0.9727 W-L-D 498 14 0 pairedElo 620.4 [529.3, 711.6] fallbacks A/B 0 0 nps A/B 122010/265142 depth A/B 5 6
+tz-t2-s3072-vs-kf4 rules/tennouzan/runs/t2/step003072 kf4 games 512 A score 0.9102 W-L-D 466 46 0 pairedElo 402.3 [352.2, 452.3] fallbacks A/B 0 0 nps A/B 128628/288812 depth A/B 6 6

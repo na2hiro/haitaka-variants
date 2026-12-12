@@ -1,0 +1,1 @@
+2a501bf5d7e42be1ebc52bc0abea105df890ae4bd4a5f0ea2b3b14b37d41bc86  babanuki-sfnn-v1.1.nn.bin (bb1 step 1024, 3864600 bytes)

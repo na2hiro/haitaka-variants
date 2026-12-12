@@ -1,0 +1,65 @@
+{
+ "args": {
+  "nn": "/Users/na2hiro/sfnn-ft/model/nn.bin",
+  "train": "feat/s1.sfeat",
+  "val": "feat/val.sfeat",
+  "out": "runs/sk1",
+  "steps": 2048,
+  "batch": 16384,
+  "lr": 0.0001,
+  "ft_lr": 3e-05,
+  "lr_floor": 0.05,
+  "warmup": 64,
+  "k": 600.0,
+  "lam": 1.0,
+  "anchor": 0.0,
+  "max_abs_score": null,
+  "eval_every": 512,
+  "keep": [
+   1024
+  ],
+  "seed": 1,
+  "threads": 8
+ },
+ "trainRows": 2245509,
+ "valRows": 112221,
+ "log": [
+  {
+   "step": 0,
+   "valLoss": 0.0068345104855266755,
+   "valMaeVsBase": 12.24525462034735
+  },
+  {
+   "step": 512,
+   "trainLoss": 0.004632449991277099,
+   "valLoss": 0.004511621492742974,
+   "valMaeVsBase": 105.72649392716158,
+   "lr": 8.854101082790757e-05,
+   "elapsedSec": 357
+  },
+  {
+   "step": 1024,
+   "trainLoss": 0.0036857561535725836,
+   "valLoss": 0.004334390340290013,
+   "valMaeVsBase": 114.44198612559147,
+   "lr": 5.490583551983885e-05,
+   "elapsedSec": 712
+  },
+  {
+   "step": 1536,
+   "trainLoss": 0.003373697344613902,
+   "valLoss": 0.004288049591937658,
+   "valMaeVsBase": 117.79670248883899,
+   "lr": 1.977407134390489e-05,
+   "elapsedSec": 1065
+  },
+  {
+   "step": 2048,
+   "trainLoss": 0.0032650394405209227,
+   "valLoss": 0.004276737731829712,
+   "valMaeVsBase": 118.76357700430401,
+   "lr": 5e-06,
+   "elapsedSec": 1419
+  }
+ ]
+}
