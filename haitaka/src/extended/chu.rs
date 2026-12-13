@@ -19,6 +19,12 @@ impl CaptureRoyalRule for Chushogi {
     const PIECES: &'static [PieceDef] = CHU_PIECES;
     const INVENTORY: &'static [usize] = CHU_INVENTORY;
     const PROMOTION_RANKS: usize = 4;
+    const CACHE_ROYALS: bool = true;
+    fn atoms() -> Option<&'static super::atoms::Atoms<Self::Geometry>> {
+        static ATOMS: std::sync::OnceLock<super::atoms::Atoms<Rect<12, 12>>> =
+            std::sync::OnceLock::new();
+        Some(ATOMS.get_or_init(super::atoms::Atoms::build::<Self>))
+    }
     fn initial() -> Vec<PlacedPiece> {
         INITIAL
             .iter()
@@ -77,6 +83,26 @@ fn adjacent(a: usize, b: usize) -> bool {
 }
 impl ChuPosition {
     fn protected_lion(&self, target: usize, capturing: u8, remove: usize) -> bool {
+        if let Some(atoms) = Chushogi::atoms() {
+            // Lift `remove` off without copying the position.
+            let occupied = self.occupied[0].union(self.occupied[1]).without(remove);
+            let mut defenders = self.occupied[(capturing ^ 1) as usize].without(remove);
+            let mut protected = false;
+            while let Some(i) = defenders.first() {
+                defenders = defenders.without(i);
+                let c = self.cells[i].unwrap();
+                if atoms.attacks(c.piece, c.color, i, occupied).contains(target) {
+                    protected = true;
+                    break;
+                }
+            }
+            #[cfg(test)]
+            assert_eq!(protected, self.protected_lion_walk(target, capturing, remove));
+            return protected;
+        }
+        self.protected_lion_walk(target, capturing, remove)
+    }
+    fn protected_lion_walk(&self, target: usize, capturing: u8, remove: usize) -> bool {
         let mut position = self.clone();
         position.set_cell(remove, None);
         position.cells.iter().enumerate().any(|(i, c)| {
@@ -162,6 +188,8 @@ impl ChuPosition {
             return Some(out);
         }
         let mut pieces = self.occupied[self.side as usize];
+        let mut targets = Vec::with_capacity(32);
+        let mut middle_buffer: Option<Self> = None;
         while let Some(from) = pieces.first() {
             if stop() {
                 return None;
@@ -171,10 +199,10 @@ impl ChuPosition {
             let def = Self::def(cell);
             let sign = if cell.color == 0 { 1 } else { -1 };
             let (a, b) = Rect::<12, 12>::coordinates(from).unwrap();
-            for to in self.targets(from, cell) {
-                if stop() {
-                    return None;
-                }
+            targets.clear();
+            self.geometric_targets_into(from, cell, false, &mut targets);
+            // `stop` is polled once per piece; node counts cannot change mid-generation.
+            for &to in &targets {
                 if !self.capture_allowed(self, from, to, None) {
                     continue;
                 }
@@ -190,7 +218,9 @@ impl ChuPosition {
                 }
                 if let Some(follow) = follow {
                     let first_victim = self.cells[to];
-                    let mut middle = self.clone();
+                    // One buffer per call; `clone_from` reuses its allocations.
+                    let middle = middle_buffer.get_or_insert_with(|| self.clone());
+                    middle.clone_from(self);
                     middle.hop(from, to);
                     if middle.capture_outcome() != Outcome::ONGOING {
                         continue;
@@ -383,7 +413,8 @@ impl ChuGame {
             .history
             .iter()
             .enumerate()
-            .filter(|(_, q)| *q == p)
+            // Compare boards only on key matches; the last entry is `p` itself.
+            .filter(|&(i, q)| q.key == p.key && (i + 1 == self.history.len() || q == p))
             .map(|(i, _)| i)
             .collect();
         if matches.len() < 4 {
@@ -435,10 +466,19 @@ impl ChuGame {
         self.history.push(self.current().play_path_unchecked(mv));
         self.played.push(mv);
     }
+    /// The search table key: the whole history, so repetition outcomes never
+    /// leak between paths, plus any pending prefix. Uses the incremental
+    /// position keys rather than `position_hash`.
     fn context_key(&self) -> u64 {
+        let mut current = self.current().search_key();
+        if let Some(p) = self.active_pending() {
+            for n in p.from.into_iter().chain(p.via) {
+                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
+            }
+        }
         self.history.iter().fold(0x6a09e667f3bcc909u64, |h, p| {
-            h.rotate_left(7) ^ p.hash().wrapping_mul(0x9e3779b97f4a7c15)
-        }) ^ self.position_hash().rotate_left(13)
+            h.rotate_left(7) ^ p.search_key().wrapping_mul(0x9e3779b97f4a7c15)
+        }) ^ current.rotate_left(13)
     }
     pub fn perft(&mut self, depth: u8) -> u64 {
         if depth == 0 {
@@ -481,6 +521,12 @@ impl SearchGame for ChuGame {
         self.context_key()
     }
     fn capture_value(&self, mv: PathMove) -> i32 {
+        if let [to] = mv.path[..]
+            && to != mv.from
+        {
+            return self.current().cells[ChuPosition::index(to).unwrap()]
+                .map_or(0, |c| ChuPosition::def(c).value);
+        }
         let source = ChuPosition::index(mv.from).unwrap();
         let mut taken = vec![];
         let mut value = 0;
