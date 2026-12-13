@@ -67,6 +67,7 @@ PLAIN_RULES = {
     "igyoku": (119, 9, 9), "hitomasuou": (126, 9, 9),
     "nakamaware": (24, 9, 9), "fushiyo": (54, 9, 9), "share": (57, 9, 9),
     "babanuki": (143, 9, 9), "tensuu": (146, 9, 9), "suika": (155, 9, 9),
+    "heian-8x8": (12, 8, 8), "heian-9x8": (13, 9, 8), "heian-9x9": (14, 9, 9),
 }
 SMALL_BOARD_BLOCK_HASH = 0x534D4231
 M32 = 0xFFFFFFFF

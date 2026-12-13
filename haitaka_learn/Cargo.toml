@@ -55,6 +55,12 @@ gorogoro = ["small-board", "haitaka/gorogoro", "haitaka_wasm/gorogoro"]
 gorogoro-plus = ["small-board", "haitaka/gorogoro-plus", "haitaka_wasm/gorogoro-plus"]
 minishogi-kingin = ["small-board", "haitaka/minishogi-kingin", "haitaka_wasm/minishogi-kingin"]
 
+# Heian (no drops, promotion to Gold; plain KingFreeA sized to the board like the small boards).
+heian = []
+heian-8x8 = ["heian", "haitaka/heian-8x8", "haitaka_wasm/heian-8x8"]
+heian-9x8 = ["heian", "haitaka/heian-9x8", "haitaka_wasm/heian-9x8"]
+heian-9x9 = ["heian", "haitaka/heian-9x9", "haitaka_wasm/heian-9x9"]
+
 # Orthogonal capture, hand, and outcome rules.
 hand-category = ["haitaka/hand-category", "haitaka_wasm/hand-category"]
 nakamaware = ["hand-category", "haitaka/nakamaware", "haitaka_wasm/nakamaware"]

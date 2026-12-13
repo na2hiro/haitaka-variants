@@ -10130,7 +10130,7 @@ run_search_smoke = false
     }
 }
 
-#[cfg(all(test, feature = "small-board"))]
+#[cfg(all(test, any(feature = "small-board", feature = "heian")))]
 mod small_board_pack_tests {
     use super::*;
     use rand::prelude::IndexedRandom;
