@@ -103,11 +103,11 @@ Minishogi and historical shogi use handcrafted evaluation; dedicated NNUE traini
 ## Tenjiku Shogi
 
 `tenjiku-mate` implements [Shogitter rule 176](https://github.com/na2hiro/shogitter/pull/958)
-on the standard 9×9 starting position. While in check, the king adds the
-movement of every checking piece, including its promoted movement, using the
-king's own orientation. The king keeps its identity and loses the added
-movement after the check is resolved. King safety and checkmate use the full
-post-move attack map.
+on the standard 9×9 starting position. While in check, the king moves only
+as the checking pieces, including their promoted movement, using the king's
+own orientation. The king keeps its identity and resumes its usual movement
+after the check is resolved. King safety and checkmate use the full post-move
+attack map.
 
 ```sh
 cargo run -p haitaka_cli --features tenjiku-mate -- usi

@@ -1,0 +1,1 @@
+d4058d00ef5e70145d6e4d3c0f0002541f8ef99b491336d2d2c5f01c34d9bc10  tennouzan-sfnn-v1.2.nn.bin (t2 step 3072, 3864605 bytes)

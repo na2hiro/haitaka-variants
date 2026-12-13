@@ -18,6 +18,7 @@ mod r4;
 mod r4f;
 mod r4replacement;
 mod selection;
+mod sfnn_features;
 mod small_net_audit;
 mod small_net_features;
 mod small_net_generate;
@@ -69,6 +70,11 @@ enum Command {
         first_game: u64,
         #[arg(long, default_value_t = 10_000)]
         nodes: u64,
+        /// Do not start a search iteration unless nodes used so far plus this factor
+        /// times the previous iteration's nodes fit in --nodes. Unset searches until
+        /// the budget runs out; an unfinished iteration never changes the label.
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
+        iteration_stop_factor: Option<u32>,
         #[arg(long, default_value_t = 8)]
         random_plies: u16,
         #[arg(long, default_value_t = 0.0)]
@@ -104,6 +110,16 @@ enum Command {
         output: PathBuf,
         #[arg(long, value_enum, default_value = "king-free")]
         family: small_net_features::ExportFamily,
+    },
+    /// Export TuyouraOu11 micro transformer rows for fine-tuning it (scripts/sfnn_finetune.py).
+    SfnnExportFeatures {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        output: PathBuf,
+        /// Directory holding the model's nn.bin and progress.bin.
+        #[arg(long)]
+        sfnn_dir: PathBuf,
     },
     /// Write production static evaluations (i32 LE) of packed records for parity checks.
     SmallNetEval {
@@ -1358,6 +1374,7 @@ fn main() -> Result<()> {
             games,
             first_game,
             nodes,
+            iteration_stop_factor,
             random_plies,
             random_move_rate,
             adjudicate_score,
@@ -1375,6 +1392,7 @@ fn main() -> Result<()> {
                 games,
                 first_game,
                 nodes,
+                iteration_stop_factor,
                 random_plies,
                 random_move_rate,
                 adjudicate_score,
@@ -1395,6 +1413,13 @@ fn main() -> Result<()> {
             family,
         } => {
             small_net_features::export(&input, &output, family)?;
+        }
+        Command::SfnnExportFeatures {
+            input,
+            output,
+            sfnn_dir,
+        } => {
+            sfnn_features::export(&input, &output, &sfnn_dir)?;
         }
         Command::SmallNetEval {
             nnue,

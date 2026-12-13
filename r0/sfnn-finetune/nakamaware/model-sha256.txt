@@ -1,0 +1,1 @@
+ea981f94c8c96975e0a656eb9d301335f1f2fc7d9d0e6e938628f377a018b992  nakamaware-sfnn-v1.1.nn.bin (nk1 step 1024, 3864597 bytes)

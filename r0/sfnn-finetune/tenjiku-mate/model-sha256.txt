@@ -1,0 +1,1 @@
+67f571005594d658be90d344052250d58b1a803d049ebb4d6e158df834e2139c  tenjiku-mate-sfnn-v1.2.nn.bin (g2 step 6144, 3864625 bytes)

@@ -1,0 +1,9 @@
+[
+  {"name": "oute", "id": 34, "features": ["nnue-l1-256"], "supportsSfnn": true},
+  {"name": "sanmaime", "id": 35, "features": ["nnue-l1-128"], "supportsSfnn": true},
+  {"name": "inochinotokin", "id": 152, "features": ["nnue-l1-256"], "supportsSfnn": true},
+  {"name": "shihonkangen", "id": 53, "features": ["nnue-l1-256"], "supportsSfnn": true},
+  {"name": "ningenshogi", "id": 144},
+  {"name": "tennouzan", "id": 172, "supportsSfnn": true},
+  {"name": "tesushogi", "id": 162, "supportsSfnn": true}
+]
