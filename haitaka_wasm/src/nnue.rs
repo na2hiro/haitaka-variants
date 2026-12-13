@@ -51,13 +51,14 @@ const DONOR_KNIGHT8_BLOCK_HASH: u32 = 0x3cc37189;
 #[cfg(feature = "anki")]
 const DONOR_KNIGHT8_ANKI_BLOCK_HASH: u32 = DONOR_KNIGHT8_BLOCK_HASH ^ 0x6a09_e667;
 /// Shogitter rule ID of a plain-KingFreeA build: the selected small board, or the
-/// 9x9 win-condition rule (those share the standard `SelectedRule`).
+/// 9x9 win-condition, King-constraint or hand rule (those share the standard
+/// `SelectedRule`).
 #[cfg(feature = "plain-king-free")]
 const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
     haitaka::SelectedRule::RULE_ID
 } else {
     let mut id = 0u32;
-    let rules: [(bool, u32); 7] = [
+    let rules: [(bool, u32); 15] = [
         (cfg!(feature = "oute"), 34),
         (cfg!(feature = "sanmaime"), 35),
         (cfg!(feature = "inochinotokin"), 152),
@@ -65,6 +66,14 @@ const PLAIN_RULE_ID: u32 = if cfg!(feature = "small-board") {
         (cfg!(feature = "ningenshogi"), 144),
         (cfg!(feature = "tennouzan"), 172),
         (cfg!(feature = "tenjiku-mate"), 176),
+        (cfg!(feature = "igyoku"), 119),
+        (cfg!(feature = "hitomasuou"), 126),
+        (cfg!(feature = "nakamaware"), 24),
+        (cfg!(feature = "fushiyo"), 54),
+        (cfg!(feature = "share"), 57),
+        (cfg!(feature = "babanuki"), 143),
+        (cfg!(feature = "tensuu"), 146),
+        (cfg!(feature = "suika"), 155),
     ];
     let mut i = 0;
     while i < rules.len() {
@@ -3860,8 +3869,16 @@ mod tests {
                 let Some(&mv) = legal.choose(&mut rng) else {
                     break;
                 };
-                moves.push(mv);
                 board.play_unchecked(mv);
+                // Capture-King rules end when a King is taken; the search does not
+                // update the network for that move.
+                if Color::ALL
+                    .iter()
+                    .any(|&c| board.colored_pieces(c, Piece::King).is_empty())
+                {
+                    break;
+                }
+                moves.push(mv);
             }
             // Captures, promotions, drops, king moves, and donor adjacency all
             // arise naturally over a deep variant rollout.
@@ -4293,6 +4310,14 @@ mod small_board_tests {
                 };
                 let mut child = board.clone();
                 child.play_unchecked(mv);
+                // Capture-King rules (nakamaware, suika) end when a King is taken; the
+                // search does not update the network for that child either.
+                if Color::ALL
+                    .iter()
+                    .any(|&c| child.colored_pieces(c, Piece::King).is_empty())
+                {
+                    break;
+                }
                 state = model.apply_move(&board, &child, &state, mv);
                 assert_eq!(state, model.build_position_state_full(&child), "after {mv}");
                 board = child;

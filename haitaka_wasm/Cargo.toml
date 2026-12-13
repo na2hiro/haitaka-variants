@@ -58,11 +58,12 @@ inochinotokin = ["win-condition-category", "plain-king-free", "haitaka/inochinot
 shihonkangen = ["win-condition-category", "plain-king-free", "haitaka/shihonkangen"]
 ningenshogi = ["win-condition-category", "plain-king-free", "haitaka/ningenshogi"]
 tennouzan = ["win-condition-category", "plain-king-free", "haitaka/tennouzan"]
-igyoku = ["king-constraint-category", "haitaka/igyoku"]
-hitomasuou = ["king-constraint-category", "haitaka/hitomasuou"]
+igyoku = ["king-constraint-category", "plain-king-free", "haitaka/igyoku"]
+hitomasuou = ["king-constraint-category", "plain-king-free", "haitaka/hitomasuou"]
 
-# Rule-local KingFreeA NNUE without a donor block (the small boards and the 9x9
-# win-condition rules); inert when a donor rule is also enabled.
+# Rule-local KingFreeA NNUE without a donor block (the small boards, the 9x9
+# win-condition and King-constraint rules, and the hand rules except zoshoku);
+# inert when a donor rule is also enabled.
 plain-king-free = []
 small-board = ["variant-board", "compact-board", "scalar64", "plain-king-free", "haitaka/small-board"]
 minishogi = ["small-board", "haitaka/minishogi"]
@@ -110,13 +111,13 @@ tesushogi = ["win-condition-category", "haitaka/tesushogi"]
 
 # Orthogonal capture, hand, and outcome rules.
 hand-category = ["haitaka/hand-category"]
-nakamaware = ["hand-category", "haitaka/nakamaware"]
-fushiyo = ["hand-category", "haitaka/fushiyo"]
-share = ["hand-category", "haitaka/share"]
+nakamaware = ["hand-category", "plain-king-free", "haitaka/nakamaware"]
+fushiyo = ["hand-category", "plain-king-free", "haitaka/fushiyo"]
+share = ["hand-category", "plain-king-free", "haitaka/share"]
 zoshoku = ["hand-category", "haitaka/zoshoku"]
-babanuki = ["hand-category", "haitaka/babanuki"]
-tensuu = ["hand-category", "haitaka/tensuu", "win-condition-category"]
-suika = ["hand-category", "haitaka/suika", "win-condition-category"]
+babanuki = ["hand-category", "plain-king-free", "haitaka/babanuki"]
+tensuu = ["hand-category", "plain-king-free", "haitaka/tensuu", "win-condition-category"]
+suika = ["hand-category", "plain-king-free", "haitaka/suika", "win-condition-category"]
 
 # Ordinary movement and constraint variants.
 narazu = ["extended-json", "haitaka/narazu"]

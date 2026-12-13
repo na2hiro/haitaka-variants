@@ -64,6 +64,9 @@ PLAIN_RULES = {
     "oute": (34, 9, 9), "sanmaime": (35, 9, 9), "inochinotokin": (152, 9, 9),
     "shihonkangen": (53, 9, 9), "ningenshogi": (144, 9, 9), "tennouzan": (172, 9, 9),
     "tenjiku-mate": (176, 9, 9),
+    "igyoku": (119, 9, 9), "hitomasuou": (126, 9, 9),
+    "nakamaware": (24, 9, 9), "fushiyo": (54, 9, 9), "share": (57, 9, 9),
+    "babanuki": (143, 9, 9), "tensuu": (146, 9, 9), "suika": (155, 9, 9),
 }
 SMALL_BOARD_BLOCK_HASH = 0x534D4231
 M32 = 0xFFFFFFFF
