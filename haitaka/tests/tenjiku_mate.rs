@@ -47,7 +47,7 @@ fn tenjiku_mate_startpos_matches_shogitter() {
 #[test]
 fn king_captures_checking_rook_from_a_distance_and_loses_its_movement() {
     let mut board = Board::from_sfen("8k/4r4/9/9/9/9/9/4K4/9 b - 1").unwrap();
-    assert_legal(&board, "5h4g", true);
+    assert_legal(&board, "5h4g", false);
     assert_legal(&board, "5h5f", false);
     assert_legal(&board, "5h5b+", false);
     assert_legal(&board, "5h5b", true);
@@ -55,7 +55,17 @@ fn king_captures_checking_rook_from_a_distance_and_loses_its_movement() {
     assert_eq!(board.king(Color::Black), Square::B5);
     assert_eq!(board.num_in_hand(Color::Black, Piece::Rook), 1);
     board.play("1a1b".parse().unwrap());
+    assert_legal(&board, "5b4c", true);
     assert_legal(&board, "5b5f", false);
+}
+
+#[test]
+fn a_protected_pawn_check_can_mate_by_replacing_native_king_steps() {
+    let mut board = Board::from_sfen("4r3k/9/9/9/9/4p4/9/4K4/9 w - 1").unwrap();
+    board.play("5f5g".parse().unwrap());
+    assert_legal(&board, "5h4g", false);
+    assert!(legal_moves(&board).is_empty());
+    assert_eq!(board.status(), GameStatus::Won);
 }
 
 #[test]
