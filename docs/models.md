@@ -66,13 +66,37 @@ Elo values are native ones and the browser margin can be smaller. Elo saturates 
 
 Tenjiku Shogi (`tenjiku-mate`, rule 176) uses the same plain 9x9 KingFreeA net with
 L1=256 (`--features tenjiku-mate,nnue-l1-256`). Its net beats the handcrafted
-evaluation but loses clearly to SFNN micro, so Shogitter keeps SFNN as the default and
-offers this net as a choice. The training record is
+evaluation but loses clearly to SFNN micro, so Shogitter keeps SFNN as the default (its own
+fine-tune of micro, below) and offers this net as a choice. The training record is
 [nnue-tenjiku-mate-results.md](nnue-tenjiku-mate-results.md).
 
 | Rule | Version | Model | Training run | Feature set | Bytes | SHA-256 | vs handcrafted (100 ms/move) | vs SFNN micro (100 ms/move) |
 |---|---|---|---|---|---:|---|---:|---:|
 | Tenjiku Shogi | v1.4 | `tenjiku-mate-v1.4` | kf4 | KingFreeA (9x9), L1=256 | 1,133,681 | `90b5850312cb4f8d3f2f6b7f572c380f2b6b908047e4015b190eadf51fa82f6e` | +232 | −420 |
+
+### Fine-tuned SFNN micro (the default for six rules)
+
+Where no small NNUE beats SFNN (TuyouraOu11 micro), Shogitter uses SFNN. For these six
+rules it now uses micro fine-tuned on the rule's own self-play instead of the
+standard-shogi original. The nets keep micro's shape and file format
+(`SFNN_ka2_2048_8_64_progress8`, the unchanged `progress.bin`), so they load into
+the same SFNN engines and run at the same speed. The version is
+`v1.<generation>`, as for the small nets. The training record is
+[sfnn-finetune-results.md](sfnn-finetune-results.md), and the scripts are
+`scripts/sfnn_finetune_generate.sh` and `scripts/sfnn_finetune.py`.
+
+| Rule | Version | Model | Training run | Bytes | SHA-256 | vs SFNN micro (100 ms/move) | vs small NNUE v1.4 | vs handcrafted |
+|---|---|---|---|---:|---|---:|---:|---:|
+| Tenjiku Shogi (`tenjiku-mate`) | v1.2 | `tenjiku-mate-sfnn-v1.2` | g2 step 6144 | 3,864,625 | `67f571005594d658be90d344052250d58b1a803d049ebb4d6e158df834e2139c` | +95 | 496-16 | 504-8 |
+| Tennouzan (`tennouzan`) | v1.2 | `tennouzan-sfnn-v1.2` | t2 step 3072 | 3,864,605 | `d4058d00ef5e70145d6e4d3c0f0002541f8ef99b491336d2d2c5f01c34d9bc10` | +53 | +402 | 498-14 |
+| Hitomasuou (`hitomasuou`) | v1.1 | `hitomasuou-sfnn-v1.1` | hm1 step 1024 | 3,864,613 | `655178235140a62d88ddccb07b5b3b349274abdde0fcc4f642d47c4d7594815a` | +110 | +223 | 494-18 |
+| Babanuki (`babanuki`) | v1.1 | `babanuki-sfnn-v1.1` | bb1 step 1024 | 3,864,600 | `2a501bf5d7e42be1ebc52bc0abea105df890ae4bd4a5f0ea2b3b14b37d41bc86` | +204 | +77 | +158 |
+| Nakamaware (`nakamaware`) | v1.1 | `nakamaware-sfnn-v1.1` | nk1 step 1024 | 3,864,597 | `ea981f94c8c96975e0a656eb9d301335f1f2fc7d9d0e6e938628f377a018b992` | +169 | +195 | 493-19 |
+| Suika (`suika`) | v1.1 | `suika-sfnn-v1.1` | sk1 step 1024 | 3,864,602 | `6986862b391660e4e112beca8a6799cc4924d7e8a331789cee055f7db7bc7767` | +135 | +280 | +320 |
+
+Win-loss counts are given where the score is above 95%. The nets are served by
+Shogitter as `/engines/haitaka/sfnn-ft/<rule>/<model>-<sha256 prefix>/nn.bin`, next
+to a `provenance.json`. License: MIT, as for TuyouraOu11 micro.
 
 ### Versions
 

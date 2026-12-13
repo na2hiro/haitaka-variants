@@ -1,0 +1,4 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+hm-hm1-s1024-vs-sfnn rules/hitomasuou/runs/hm1/step001024 sfnn games 512 A score 0.6533 W-L-D 334 177 1 pairedElo 110.1 [79.2, 141.0] fallbacks A/B 0 0 nps A/B 238133/212924 depth A/B 7 6
+hm-hm1-s1024-vs-kf4 rules/hitomasuou/runs/hm1/step001024 kf4 games 512 A score 0.7832 W-L-D 401 111 0 pairedElo 223.1 [187.4, 258.9] fallbacks A/B 0 0 nps A/B 225212/507728 depth A/B 6 7
+hm-hm1-s1024-vs-hc rules/hitomasuou/runs/hm1/step001024 hc games 512 A score 0.9648 W-L-D 494 18 0 pairedElo 575.4 [495.0, 655.7] fallbacks A/B 0 0 nps A/B 203659/327184 depth A/B 6 6

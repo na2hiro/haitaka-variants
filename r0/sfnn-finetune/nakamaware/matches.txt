@@ -1,0 +1,4 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+nk-nk1-s1024-vs-sfnn rules/nakamaware/runs/nk1/step001024 sfnn games 512 A score 0.7256 W-L-D 371 140 1 pairedElo 168.9 [135.9, 201.9] fallbacks A/B 0 0 nps A/B 9141/7257 depth A/B 64 64
+nk-nk1-s1024-vs-kf4 rules/nakamaware/runs/nk1/step001024 kf4 games 512 A score 0.7539 W-L-D 386 126 0 pairedElo 194.5 [161.2, 227.8] fallbacks A/B 0 0 nps A/B 10274/203697 depth A/B 64 255
+nk-nk1-s1024-vs-hc rules/nakamaware/runs/nk1/step001024 hc games 512 A score 0.9629 W-L-D 493 19 0 pairedElo 565.6 [487.4, 643.8] fallbacks A/B 0 0 nps A/B 11913/39453 depth A/B 64 255
