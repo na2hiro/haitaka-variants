@@ -267,6 +267,7 @@ impl<R: ClassicalRule> Position<R> {
                 return false;
             }
             if R::MOVE_EFFECTS.contains(&MoveEffect::Kiruke)
+                && !Self::def(victim).royal
                 && let Some((at, piece)) = self.rebirth(to, victim)
             {
                 self.put_cell::<KEY>(at, Some(piece));

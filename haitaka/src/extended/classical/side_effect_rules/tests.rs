@@ -92,6 +92,36 @@ fn kiruke_rebirth_demotes_the_victim() {
 }
 
 #[test]
+fn kiruke_king_capture_wins_even_when_home_is_empty() {
+    for side in [0, 1] {
+        let enemy = side ^ 1;
+        let orient = |[file, rank]: [u16; 2]| [file, if side == 0 { rank } else { 10 - rank }];
+        let from = orient([4, 6]);
+        let to = orient([4, 4]);
+        let home = orient([5, 1]);
+        let pieces = [
+            ClassicalPiece::make(orient([1, 9]), "ah", side, None),
+            ClassicalPiece::make(to, "ah", enemy, None),
+            ClassicalPiece::make(from, "ag", side, None),
+        ];
+        let position = Position::from_wire(&WirePosition {
+            side_to_move: side,
+            pieces: pieces.into(),
+            hands: Default::default(),
+            state: Default::default(),
+        })
+        .unwrap();
+        let mut g = ClassicalGame::<Kiruke>::root(position);
+        g.play(mv(from, to, false)).unwrap();
+        assert_eq!(at(&g, home), None);
+        assert_eq!(at(&g, to), Some(("ag", side)));
+        assert_eq!(g.outcome(), Outcome::win(side));
+        assert!(g.moves().is_empty());
+        validate(&g);
+    }
+}
+
+#[test]
 fn anti_kiruke_rebirth_preserves_the_movers_promotion() {
     let mut g = make_game::<AntiKiruke>(&[
         ([1, 9], "ah", 0),

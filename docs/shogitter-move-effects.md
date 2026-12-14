@@ -17,6 +17,7 @@
 各ルールを単独のfeatureでビルドし、CLIとWasmから `haitaka-json-v3` を使う。
 座標は将棋ったーと同じ1始まりの `[筋, 段]`。コインは盤上の `piece: "bn"` と `color: 9` で表す。
 リバーシ将棋と核分裂では、二歩による終局時に `state.nifuLoser` が `"black"` または `"white"` になる。
+キルケでは、初期位置が空いていても取られた玉は復帰せず、その時点で負けとなる。 [将棋ったーの玉取り修正](https://github.com/na2hiro/shogitter/commit/65e9dd106cfd078a51a1511ba20ff34b50445751)
 
 ```sh
 cargo build --release -p haitaka_cli --features atomic
@@ -34,7 +35,7 @@ wasm-pack build haitaka_wasm --target nodejs -- --features atomic
 cargo test -p haitaka --features side-effect-rules --lib side_effect_rules
 ```
 
-将棋ったー core（`61ce6960`）を参照し、最適化後の新規10ルールの1,080局面・30,295遷移で、合法手、着手後の盤面・持ち駒、勝敗が一致した。原子将棋はNode.js向けWasmでも合法手生成・探索・着手適用を確認した。
+キルケの玉取りを修正する前の照合では、将棋ったー core（`61ce6960`）と新規10ルールの1,080局面・30,295遷移で、合法手、着手後の盤面・持ち駒、勝敗が一致した。原子将棋はNode.js向けWasmでも合法手生成・探索・着手適用を確認した。
 
 初期局面から深さ4のperftをCPU 1コアに固定して各5回計測した中央値は、新規10ルールで毎秒147万〜428万葉ノード。初回実装に比べ、重力将棋は1.51倍、どんでん返しは3.46倍、エポキシ将棋は2.97倍だった。
 
