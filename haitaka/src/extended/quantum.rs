@@ -1238,6 +1238,8 @@ impl QGame {
         let mut game = Self { history: vec![] };
         for wire in &req.history {
             let next = QPosition::from_wire(rule, wire)?;
+            // Compare canonical (sorted) wires, so callers need not sort.
+            let canonical = next.to_wire();
             if let Some(prev) = game.history.last() {
                 if game.outcome() != Outcome::ONGOING {
                     return Err("history continues after game end".into());
@@ -1245,7 +1247,7 @@ impl QGame {
                 if !prev
                     .moves()
                     .into_iter()
-                    .any(|mv| prev.play_unchecked(mv).to_wire() == *wire)
+                    .any(|mv| prev.play_unchecked(mv).to_wire() == canonical)
                 {
                     return Err("illegal history transition".into());
                 }
@@ -1254,7 +1256,7 @@ impl QGame {
         }
         if game.history.is_empty() {
             game.history.push(current);
-        } else if game.current().to_wire() != req.position {
+        } else if game.current().to_wire() != current.to_wire() {
             return Err("history must end at position".into());
         }
         Ok(game)

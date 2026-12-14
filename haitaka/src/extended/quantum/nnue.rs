@@ -180,6 +180,18 @@ impl QNnue {
         self.refresh(p, &mut st);
         self.output(&st, p.side) + if self.residual { p.evaluate() } else { 0 }
     }
+    /// Width, format and layer sizes, e.g.
+    /// `king-free L1=128 quantum QNN1 8102-128x2-32-32-1`.
+    pub fn description(&self) -> String {
+        format!(
+            "king-free L1={} quantum {} {FEATURES}-{}x2-{}-{}-1",
+            self.l1,
+            if self.residual { "QNR1" } else { "QNN1" },
+            self.l1,
+            self.l2,
+            self.l3
+        )
+    }
     /// Whether the network output is a correction to the handcrafted evaluation.
     pub fn residual(&self) -> bool {
         self.residual
