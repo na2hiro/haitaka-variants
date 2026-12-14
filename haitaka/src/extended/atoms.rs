@@ -6,7 +6,7 @@
 //! gets one table of full rays; a blocked or limited ray is cut with the full
 //! ray of the cutting square. The result is the same set the square-by-square
 //! walk produced, so callers can switch freely.
-use super::{CaptureRoyalRule, Cell, PieceId};
+use super::{CaptureRoyalRule, Cell, ORTH, PieceId};
 use haitaka_types::fixed_bitboard::SquareSet;
 use haitaka_types::geometry::BoardGeometry;
 
@@ -37,6 +37,12 @@ pub struct Atoms<G: BoardGeometry> {
     same_id: Vec<Vec<u16>>,
     /// Squares of each file.
     files: Vec<G::Bits>,
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    orthogonal: Vec<G::Bits>,
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    edge: G::Bits,
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    promotion_zone: [G::Bits; 2],
     /// Index of each direction's reverse.
     opposite: Vec<u16>,
     /// Whether a piece of each color has a ray in each direction.
@@ -116,6 +122,30 @@ impl<G: BoardGeometry> Atoms<G> {
                 set
             })
             .collect();
+        let mut orthogonal = Vec::new();
+        let mut edge = G::Bits::EMPTY;
+        let mut promotion_zone = [G::Bits::EMPTY; 2];
+        if R::PREPARE_EFFECT_MASKS {
+            orthogonal.reserve(squares);
+            for at in 0..squares {
+                let mut adjacent = G::Bits::EMPTY;
+                for &(dx, dy) in ORTH {
+                    if let Some(next) = G::offset(at, dx, dy) {
+                        adjacent.insert(next);
+                    } else {
+                        edge.insert(at);
+                    }
+                }
+                orthogonal.push(adjacent);
+                let (_, rank) = G::coordinates(at).unwrap();
+                for (color, zone) in promotion_zone.iter_mut().enumerate() {
+                    let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
+                    if rank < R::PROMOTION_RANKS {
+                        zone.insert(at);
+                    }
+                }
+            }
+        }
         // Every ray occurs for both colors, reversed, so reverses exist.
         let opposite = vectors
             .iter()
@@ -154,7 +184,30 @@ impl<G: BoardGeometry> Atoms<G> {
             file_limit,
             same_id,
             files,
+            orthogonal,
+            edge,
+            promotion_zone,
         }
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn orthogonal(&self, at: usize) -> G::Bits {
+        self.orthogonal[at]
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn edge(&self) -> G::Bits {
+        self.edge
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn promotion_zone(&self, color: u8) -> G::Bits {
+        self.promotion_zone[color as usize]
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn file_mask(&self, file: usize) -> G::Bits {
+        self.files[file]
     }
 
     /// `super::cell_key`, looked up.
