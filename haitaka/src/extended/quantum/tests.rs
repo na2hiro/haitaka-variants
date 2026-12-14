@@ -310,3 +310,67 @@ fn fourfold_repetition_is_a_draw() {
     // never recurs; the position after ply 4 recurs at plies 8, 12 and 16.
     assert_eq!(g.history.len(), 17);
 }
+
+/// A float QNN1 network with random weights (l1 32, l2 and l3 8).
+fn random_qnn1(seed: u64) -> Vec<u8> {
+    let (l1, l2, l3) = (32usize, 8usize, 8usize);
+    let mut rng = nnue::Rng(seed);
+    let mut uniform = |a: f32| (rng.below(1 << 20) as f32 / (1 << 20) as f32 * 2. - 1.) * a;
+    let mut out = b"QNN1".to_vec();
+    for v in [nnue::FEATURES, l1, l2, l3] {
+        out.extend_from_slice(&(v as u32).to_le_bytes());
+    }
+    out.extend_from_slice(&600f32.to_le_bytes());
+    let layers = [
+        (nnue::FEATURES * l1, 0.15),
+        (l1, 0.5),
+        (l2 * 2 * l1, 0.3),
+        (l2, 0.3),
+        (l3 * l2, 0.5),
+        (l3, 0.3),
+        (l3, 1.0),
+        (1, 0.2),
+    ];
+    for (n, a) in layers {
+        for _ in 0..n {
+            out.extend_from_slice(&uniform(a).to_le_bytes());
+        }
+    }
+    out
+}
+
+#[test]
+fn nnue_update_matches_refresh_and_formats_agree() {
+    let net = QNnue::from_bytes(&random_qnn1(1)).unwrap();
+    let qnq = net.to_qnq1();
+    let reread = QNnue::from_bytes(&qnq).unwrap().with_scalar_kernel();
+    assert_eq!(reread.to_qnq1(), qnq);
+    let mut rng = nnue::Rng(7);
+    let mut scratch = vec![0i8; nnue::FEATURES];
+    let mut evals = std::collections::BTreeSet::new();
+    for _ in 0..12 {
+        let mut p = QPosition::start(rule_by_id(108).unwrap());
+        let mut st = nnue::NnueState::default();
+        net.refresh(&p, &mut st);
+        for _ in 0..150 {
+            let moves = p.moves();
+            if moves.is_empty() {
+                break;
+            }
+            let child = p.play_unchecked(moves[rng.below(moves.len() as u64) as usize]);
+            let mut inc = nnue::NnueState::default();
+            net.update(&st, &child, &mut inc, &mut scratch);
+            let mut full = nnue::NnueState::default();
+            reread.refresh(&child, &mut full);
+            assert_eq!(inc.acc, full.acc);
+            assert!(scratch.iter().all(|&x| x == 0));
+            let e = net.output(&inc, child.side);
+            assert_eq!(e, reread.output(&full, child.side));
+            evals.insert(e);
+            p = child;
+            st = inc;
+        }
+    }
+    // The random network is not constant, so the comparison means something.
+    assert!(evals.len() > 20, "{evals:?}");
+}

@@ -11,9 +11,11 @@
 //!   that kind, and separately the number that are determined to be it;
 //! * king candidates: per world, the number of pieces that may be the king.
 //!
-//! The network is (FEATURES -> L1) x 2 perspectives, clipped ReLU, L2, L3, 1.
+//! The network is (FEATURES -> L1) x 2 perspectives, clipped ReLU, L2, L3, 1,
+//! evaluated in integers with the shared NNUE kernels.
 //! `scripts/quantum_nnue_train.py` mirrors [`features`]; keep them in sync.
 use super::{HAND, MAX_PIECES, OU, QGame, QPosition, search::Searcher};
+use crate::nnue_kernels::AffineKernel;
 
 pub const BOARD_KIND: usize = 0;
 pub const BOARD_POP: usize = BOARD_KIND + 2 * 2 * 2 * 8 * 81;
@@ -92,46 +94,116 @@ pub fn features(p: &QPosition, persp: u8, out: &mut Vec<u16>) {
 
 const MAX_L1: usize = 512;
 const MAX_L: usize = 64;
+/// Accumulator chunk: rows are added a register-sized chunk at a time.
+const CHUNK: usize = 32;
+/// Most features one perspective can have: 40 pieces with 8 kinds and a
+/// popcount bucket, 64 hand groups and 2 king-candidate counts.
+const MAX_ACTIVE: usize = 40 * 9 + 64 + 2;
+/// The accumulator is scaled by 127 << FT_SHIFT and shifted back before the
+/// clipped ReLU: one extra bit halves the rounding error of the many
+/// (often over 100) active rows, and the largest accumulator seen in
+/// self-play data (|33| in float units, 8.5k here) stays far below i16.
+const FT_SHIFT: u8 = 1;
+const QNQ_HEADER: usize = 32;
 
-/// Float network. File layout (little endian): magic `QNN1` (or `QNR1`: the
-/// output is added to the handcrafted evaluation), u32 features,
-/// l1, l2, l3, f32 scale, then f32 ft_w[features][l1], ft_b[l1],
-/// h1_w[l2][2*l1], h1_b[l2], h2_w[l3][l2], h2_b[l3], out_w[l3], out_b.
+const fn padded(n: usize) -> usize {
+    n.div_ceil(32) * 32
+}
+
+/// Integer network with the same quantization scheme as the other Haitaka
+/// NNUEs (i16 accumulator, u8 activations in 0..=127, i8 weights, i32
+/// biases), run through the shared [`AffineKernel`]. Each hidden layer has
+/// its own power-of-two weight scale, chosen from its largest weight,
+/// because these layers have small weights (|w| < 0.3) that the usual
+/// fixed scale of 64 rounds too coarsely.
+///
+/// Files are either float `QNN1` (or `QNR1`: the output is added to the
+/// handcrafted evaluation), quantized on load, or the quantized `QNQ1`
+/// written by [`QNnue::to_qnq1`].
+///
+/// `QNN1`, little endian: magic, u32 features, l1, l2, l3, f32 scale, then
+/// f32 ft_w[features][l1], ft_b[l1], h1_w[l2][2*l1], h1_b[l2], h2_w[l3][l2],
+/// h2_b[l3], out_w[l3], out_b.
+///
+/// `QNQ1`, little endian: magic, u32 flags (bit 0 residual), u32 features,
+/// l1, l2, l3, f32 scale, u8 shifts (ft, h1, h2, out), then i16 ft_b[l1],
+/// i16 ft_w[features][l1], i32 h1_b[l2], i8 h1_w[l2][pad(2*l1)], i32
+/// h2_b[l3], i8 h2_w[l3][pad(l2)], i32 out_b, i8 out_w[pad(l3)], where
+/// pad rounds up to a multiple of 32.
 pub struct QNnue {
     residual: bool,
+    /// Format the network was read from, for [`QNnue::description`].
+    source: &'static str,
     l1: usize,
     l2: usize,
     l3: usize,
     scale: f32,
-    ft_w: Vec<f32>,
-    ft_b: Vec<f32>,
-    /// Transposed: h1_wt[input][l2], so the first hidden layer is a sum of
-    /// columns over the non-zero inputs.
-    h1_wt: Vec<f32>,
-    h1_b: Vec<f32>,
-    h2_w: Vec<f32>,
-    h2_b: Vec<f32>,
-    out_w: Vec<f32>,
-    out_b: f32,
+    /// Shifts of the feature transformer, the two hidden layers and the
+    /// output layer (the output weight scale is `1 << shifts[3]`).
+    shifts: [u8; 4],
+    ft_w: Vec<i16>,
+    ft_b: Vec<i16>,
+    h1_w: Vec<i8>,
+    h1_b: Vec<i32>,
+    h2_w: Vec<i8>,
+    h2_b: Vec<i32>,
+    out_w: Vec<i8>,
+    out_b: i32,
+    kernel: AffineKernel,
+}
+
+/// Largest shift in 0..=14 whose power of two maps `w` into -127..=127.
+fn layer_shift(w: &[f32]) -> u8 {
+    let max = w.iter().fold(0f32, |m, x| m.max(x.abs()));
+    if max == 0. {
+        return 6;
+    }
+    (127. / f64::from(max)).log2().floor().clamp(0., 14.) as u8
+}
+
+fn quantize(x: f32, scale: f64, limit: f64) -> f64 {
+    (f64::from(x) * scale)
+        .round_ties_even()
+        .clamp(-limit, limit)
+}
+
+fn check_layers(features: usize, l1: usize, l2: usize, l3: usize) -> Result<(), String> {
+    if features != FEATURES {
+        return Err(format!(
+            "network has {features} features, expected {FEATURES}"
+        ));
+    }
+    if l1 == 0
+        || l1 > MAX_L1
+        || !l1.is_multiple_of(CHUNK)
+        || l2 == 0
+        || l2 > MAX_L
+        || l3 == 0
+        || l3 > MAX_L
+    {
+        return Err(format!("unsupported layer sizes {l1}-{l2}-{l3}"));
+    }
+    Ok(())
 }
 
 impl QNnue {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() < 24 || (&bytes[..4] != b"QNN1" && &bytes[..4] != b"QNR1") {
-            return Err("not a QNN1/QNR1 network".into());
+        match bytes.get(..4) {
+            Some(b"QNN1") | Some(b"QNR1") => Self::from_float(bytes),
+            Some(b"QNQ1") => Self::from_qnq1(bytes),
+            _ => Err("not a QNN1/QNR1/QNQ1 network".into()),
+        }
+    }
+
+    fn from_float(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < 24 {
+            return Err("truncated network header".into());
         }
         let residual = &bytes[..4] == b"QNR1";
         let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
         let (features, l1, l2, l3) = (u(4), u(8), u(12), u(16));
         let scale = f32::from_le_bytes(bytes[20..24].try_into().unwrap());
-        if features != FEATURES {
-            return Err(format!(
-                "network has {features} features, expected {FEATURES}"
-            ));
-        }
-        if l1 > MAX_L1 || l2 > MAX_L || l3 > MAX_L {
-            return Err("network layers too large".into());
-        }
+        check_layers(features, l1, l2, l3)?;
         let total = features * l1 + l1 + l2 * 2 * l1 + l2 + l3 * l2 + l3 + l3 + 1;
         if bytes.len() != 24 + 4 * total {
             return Err(format!(
@@ -152,49 +224,189 @@ impl QNnue {
         let h2_b = take(l3);
         let out_w = take(l3);
         let out_b = take(1)[0];
-        let mut h1_wt = vec![0f32; 2 * l1 * l2];
-        for j in 0..l2 {
-            for i in 0..2 * l1 {
-                h1_wt[i * l2 + j] = h1_w[j * 2 * l1 + i];
+
+        let shifts = [
+            FT_SHIFT,
+            layer_shift(&h1_w),
+            layer_shift(&h2_w),
+            layer_shift(&out_w),
+        ];
+        let ft_scale = f64::from(127u32 << FT_SHIFT);
+        let ft = |v: &[f32]| -> Vec<i16> {
+            v.iter()
+                .map(|&x| quantize(x, ft_scale, 32767.) as i16)
+                .collect()
+        };
+        // Weights scaled by 1 << shift, biases by 127 << shift (activations
+        // are 0..=127 for 1.0); rows padded with zeros.
+        let layer = |w: &[f32], b: &[f32], inputs: usize, shift: u8| -> (Vec<i8>, Vec<i32>) {
+            let ws = f64::from(1u32 << shift);
+            let mut q = vec![0i8; b.len() * padded(inputs)];
+            for (row, out) in w
+                .chunks_exact(inputs)
+                .zip(q.chunks_exact_mut(padded(inputs)))
+            {
+                for (d, &x) in out.iter_mut().zip(row) {
+                    *d = quantize(x, ws, 127.) as i8;
+                }
             }
-        }
+            let bq = b
+                .iter()
+                .map(|&x| quantize(x, ws * 127., 1e9) as i32)
+                .collect();
+            (q, bq)
+        };
+        let (h1_w, h1_b) = layer(&h1_w, &h1_b, 2 * l1, shifts[1]);
+        let (h2_w, h2_b) = layer(&h2_w, &h2_b, l2, shifts[2]);
+        let (out_w, out_b) = layer(&out_w, &[out_b], l3, shifts[3]);
         Ok(Self {
             residual,
+            source: if residual { "QNR1" } else { "QNN1" },
             l1,
             l2,
             l3,
             scale,
+            shifts,
+            ft_w: ft(&ft_w),
+            ft_b: ft(&ft_b),
+            h1_w,
+            h1_b,
+            h2_w,
+            h2_b,
+            out_w,
+            out_b: out_b[0],
+            kernel: AffineKernel::detected(),
+        })
+    }
+
+    fn from_qnq1(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < QNQ_HEADER {
+            return Err("truncated network header".into());
+        }
+        let u = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as usize;
+        let (flags, features, l1, l2, l3) = (u(4), u(8), u(12), u(16), u(20));
+        let scale = f32::from_le_bytes(bytes[24..28].try_into().unwrap());
+        let shifts: [u8; 4] = bytes[28..32].try_into().unwrap();
+        check_layers(features, l1, l2, l3)?;
+        if shifts.iter().any(|&s| s > 14) {
+            return Err("network shift out of range".into());
+        }
+        let total = 2 * (l1 + features * l1)
+            + 4 * l2
+            + l2 * padded(2 * l1)
+            + 4 * l3
+            + l3 * padded(l2)
+            + 4
+            + padded(l3);
+        if bytes.len() != QNQ_HEADER + total {
+            return Err(format!(
+                "network size {} does not match its header ({})",
+                bytes.len(),
+                QNQ_HEADER + total
+            ));
+        }
+        let mut rest = &bytes[QNQ_HEADER..];
+        let mut take = |n: usize| -> &[u8] {
+            let (head, tail) = rest.split_at(n);
+            rest = tail;
+            head
+        };
+        let i16s = |b: &[u8]| -> Vec<i16> {
+            b.chunks_exact(2)
+                .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                .collect()
+        };
+        let i32s = |b: &[u8]| -> Vec<i32> {
+            b.chunks_exact(4)
+                .map(|c| i32::from_le_bytes(c.try_into().unwrap()))
+                .collect()
+        };
+        let i8s = |b: &[u8]| -> Vec<i8> { b.iter().map(|&x| x as i8).collect() };
+        let ft_b = i16s(take(2 * l1));
+        let ft_w = i16s(take(2 * features * l1));
+        let h1_b = i32s(take(4 * l2));
+        let h1_w = i8s(take(l2 * padded(2 * l1)));
+        let h2_b = i32s(take(4 * l3));
+        let h2_w = i8s(take(l3 * padded(l2)));
+        let out_b = i32s(take(4))[0];
+        let out_w = i8s(take(padded(l3)));
+        Ok(Self {
+            residual: flags & 1 != 0,
+            source: "QNQ1",
+            l1,
+            l2,
+            l3,
+            scale,
+            shifts,
             ft_w,
             ft_b,
-            h1_wt,
+            h1_w,
             h1_b,
             h2_w,
             h2_b,
             out_w,
             out_b,
+            kernel: AffineKernel::detected(),
         })
     }
+
+    /// The network in the quantized `QNQ1` format (half the size of `QNN1`;
+    /// it evaluates exactly like the network it was written from).
+    pub fn to_qnq1(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"QNQ1");
+        for v in [
+            u32::from(self.residual),
+            FEATURES as u32,
+            self.l1 as u32,
+            self.l2 as u32,
+            self.l3 as u32,
+        ] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&self.scale.to_le_bytes());
+        out.extend_from_slice(&self.shifts);
+        self.ft_b
+            .iter()
+            .chain(&self.ft_w)
+            .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+        for (b, w) in [(&self.h1_b, &self.h1_w), (&self.h2_b, &self.h2_w)] {
+            b.iter()
+                .for_each(|v| out.extend_from_slice(&v.to_le_bytes()));
+            out.extend(w.iter().map(|&x| x as u8));
+        }
+        out.extend_from_slice(&self.out_b.to_le_bytes());
+        out.extend(self.out_w.iter().map(|&x| x as u8));
+        out
+    }
+
     /// Score in centipawn-like units from the side to move's perspective.
     pub fn evaluate(&self, p: &QPosition) -> i32 {
         let mut st = NnueState::default();
         self.refresh(p, &mut st);
         self.output(&st, p.side) + if self.residual { p.evaluate() } else { 0 }
     }
-    /// Width, format and layer sizes, e.g.
+    /// Width, source format and layer sizes, e.g.
     /// `king-free L1=128 quantum QNN1 8102-128x2-32-32-1`.
     pub fn description(&self) -> String {
         format!(
             "king-free L1={} quantum {} {FEATURES}-{}x2-{}-{}-1",
-            self.l1,
-            if self.residual { "QNR1" } else { "QNN1" },
-            self.l1,
-            self.l2,
-            self.l3
+            self.l1, self.source, self.l1, self.l2, self.l3
         )
     }
     /// Whether the network output is a correction to the handcrafted evaluation.
     pub fn residual(&self) -> bool {
         self.residual
+    }
+    /// The same network on the scalar kernel (the reference for the SIMD ones).
+    #[cfg(test)]
+    pub(crate) fn with_scalar_kernel(mut self) -> Self {
+        self.kernel = AffineKernel::scalar();
+        self
+    }
+    /// Name of the affine kernel in use (`avx2`, `neon`, `wasm-simd128`, `scalar`).
+    pub fn kernel_name(&self) -> &'static str {
+        self.kernel.name()
     }
     /// Recomputes both accumulators of `p` from scratch.
     pub fn refresh(&self, p: &QPosition, st: &mut NnueState) {
@@ -206,8 +418,10 @@ impl QNnue {
             acc.clear();
             acc.extend_from_slice(&self.ft_b);
             for &f in &st.feats[persp] {
-                let row = &self.ft_w[f as usize * l1..(f as usize + 1) * l1];
-                acc.iter_mut().zip(row).for_each(|(a, w)| *a += w);
+                let row = &self.ft_w[f as usize * l1..][..l1];
+                acc.iter_mut()
+                    .zip(row)
+                    .for_each(|(a, &w)| *a = a.wrapping_add(w));
             }
         }
     }
@@ -215,7 +429,8 @@ impl QNnue {
     /// only the features that differ (a move changes a few pieces, a
     /// collapse a few masks, so most features are shared). `scratch` is a
     /// zeroed [`FEATURES`]-long buffer and is left zeroed; feature lists have
-    /// no duplicates.
+    /// no duplicates. i16 wrapping sums do not depend on the order, so the
+    /// result equals a refresh.
     pub fn update(
         &self,
         parent: &NnueState,
@@ -225,77 +440,102 @@ impl QNnue {
     ) {
         let l1 = self.l1;
         st.key = p.key;
+        let mut removed = [0u16; MAX_ACTIVE];
+        let mut added = [0u16; MAX_ACTIVE];
         for persp in 0..2 {
             features(p, persp as u8, &mut st.feats[persp]);
-            let acc = &mut st.acc[persp];
-            acc.clear();
-            acc.extend_from_slice(&parent.acc[persp]);
             let (old, new) = (&parent.feats[persp], &st.feats[persp]);
             old.iter().for_each(|&f| scratch[f as usize] -= 1);
             new.iter().for_each(|&f| scratch[f as usize] += 1);
+            let (mut nr, mut na) = (0, 0);
             for &f in old {
                 if scratch[f as usize] < 0 {
-                    let row = &self.ft_w[f as usize * l1..(f as usize + 1) * l1];
-                    acc.iter_mut().zip(row).for_each(|(a, w)| *a -= w);
+                    removed[nr] = f;
+                    nr += 1;
                 }
                 scratch[f as usize] = 0;
             }
             for &f in new {
                 if scratch[f as usize] > 0 {
-                    let row = &self.ft_w[f as usize * l1..(f as usize + 1) * l1];
-                    acc.iter_mut().zip(row).for_each(|(a, w)| *a += w);
+                    added[na] = f;
+                    na += 1;
                 }
                 scratch[f as usize] = 0;
+            }
+            let acc = &mut st.acc[persp];
+            acc.clear();
+            acc.extend_from_slice(&parent.acc[persp]);
+            for start in (0..l1).step_by(CHUNK) {
+                let mut chunk: [i16; CHUNK] = acc[start..start + CHUNK].try_into().unwrap();
+                for &f in &removed[..nr] {
+                    let row = &self.ft_w[f as usize * l1 + start..][..CHUNK];
+                    chunk
+                        .iter_mut()
+                        .zip(row)
+                        .for_each(|(a, &w)| *a = a.wrapping_sub(w));
+                }
+                for &f in &added[..na] {
+                    let row = &self.ft_w[f as usize * l1 + start..][..CHUNK];
+                    chunk
+                        .iter_mut()
+                        .zip(row)
+                        .for_each(|(a, &w)| *a = a.wrapping_add(w));
+                }
+                acc[start..start + CHUNK].copy_from_slice(&chunk);
             }
         }
     }
     /// Network output for the side to move `side` from both accumulators
     /// (without the handcrafted part of a residual network).
     pub fn output(&self, st: &NnueState, side: u8) -> i32 {
-        let l1 = self.l1;
-        let mut x = [0f32; 2 * MAX_L1];
+        let (l1, l2, l3) = (self.l1, self.l2, self.l3);
+        let mut x = [0u8; 2 * MAX_L1];
         for (half, persp) in [side, side ^ 1].into_iter().enumerate() {
-            for (d, a) in x[half * l1..(half + 1) * l1]
+            for (d, &a) in x[half * l1..(half + 1) * l1]
                 .iter_mut()
                 .zip(&st.acc[persp as usize])
             {
-                *d = a.clamp(0., 1.);
+                *d = (a >> self.shifts[0]).clamp(0, 127) as u8;
             }
         }
-        let x = &x[..2 * l1];
-        let l2 = self.l2;
-        let mut h1 = [0f32; MAX_L];
-        h1[..l2].copy_from_slice(&self.h1_b);
-        for (i, &v) in x.iter().enumerate() {
-            if v != 0. {
-                let col = &self.h1_wt[i * l2..(i + 1) * l2];
-                h1[..l2].iter_mut().zip(col).for_each(|(h, w)| *h += v * w);
-            }
+        let mut sums = [0i32; MAX_L];
+        let mut h1 = [0u8; MAX_L];
+        let mut h2 = [0u8; MAX_L];
+        self.kernel.forward_into(
+            &x[..2 * l1],
+            &self.h1_w,
+            &self.h1_b,
+            2 * l1,
+            &mut sums[..l2],
+        );
+        for (d, &v) in h1.iter_mut().zip(&sums[..l2]) {
+            *d = (v >> self.shifts[1]).clamp(0, 127) as u8;
         }
-        h1[..l2].iter_mut().for_each(|h| *h = h.clamp(0., 1.));
-        let mut h2 = [0f32; MAX_L];
-        for (j, h) in h2[..self.l3].iter_mut().enumerate() {
-            let w = &self.h2_w[j * self.l2..(j + 1) * self.l2];
-            let s: f32 = w.iter().zip(&h1[..self.l2]).map(|(a, b)| a * b).sum();
-            *h = (s + self.h2_b[j]).clamp(0., 1.);
+        self.kernel.forward_into(
+            &h1[..padded(l2)],
+            &self.h2_w,
+            &self.h2_b,
+            padded(l2),
+            &mut sums[..l3],
+        );
+        for (d, &v) in h2.iter_mut().zip(&sums[..l3]) {
+            *d = (v >> self.shifts[2]).clamp(0, 127) as u8;
         }
-        let o: f32 = self
-            .out_w
-            .iter()
-            .zip(&h2[..self.l3])
-            .map(|(a, b)| a * b)
-            .sum();
-        ((o + self.out_b) * self.scale) as i32
+        let o = self
+            .kernel
+            .forward_single(&h2[..padded(l3)], &self.out_w, self.out_b);
+        // o is the output in units of 1 / (127 << shift).
+        (i64::from(o) * self.scale.round() as i64 / (127i64 << self.shifts[3])) as i32
     }
 }
 
-/// Per-position accumulators (absolute perspectives 0 and 1) and the sorted
+/// Per-position accumulators (absolute perspectives 0 and 1) and the
 /// feature lists they were built from.
 #[derive(Clone, Default)]
 pub struct NnueState {
     pub key: u64,
     pub feats: [Vec<u16>; 2],
-    pub acc: [Vec<f32>; 2],
+    pub acc: [Vec<i16>; 2],
 }
 
 // --------------------------------------------------------------- records

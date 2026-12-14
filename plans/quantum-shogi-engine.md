@@ -51,7 +51,7 @@
 
 ## NNUE（king-free）の実装と第1世代（12-10〜11）
 
-- `haitaka/src/extended/quantum/nnue.rs`: 特徴量・QNN1 推論（差分更新）・生データ形式・自己対局。CLI は `haitaka_cli json {datagen,annotate,features,match}`（feature `quantum`）。学習は `scripts/quantum_nnue_train.py`。
+- `haitaka/src/extended/quantum/nnue.rs`: 特徴量・推論（差分更新。12-14 に整数化）・生データ形式・自己対局。CLI は `haitaka_cli json {datagen,annotate,features,match}`（feature `quantum`）。学習は `scripts/quantum_nnue_train.py`。
 - 特徴量（1視点 8,102、盤は白視点で180度回転、持ち主と世界は視点からの相対）:
   - 盤上の駒: (持ち主, 世界, 成, 駒種, マス) を候補の駒種の数だけ立てる（multi-hot）＋候補数バケット (持ち主, 世界, 5段階, マス)。
   - 持ち駒: (持ち主, 世界, 駒種) ごとに「その駒種でありうる枚数」と「その駒種に確定した枚数」。
@@ -82,6 +82,19 @@
   - 手作り評価 1秒/手 対 JS 1秒/手: 20戦全勝（平均 35 手）。
   - 全勝なので差は下限しか言えない（40戦全勝で約 +450、20戦全勝で約 +320 以上）。マッチングのレートは 108 で NNUE ボット +450、手作りボット +300（`BOT_RATING_ADJUSTMENTS`）。
 - 小さな新オラクル（`quantumWirePosition` を共用、60局面 12,373 遷移）も 0 failures。
+
+## 整数化と共通カーネル（12-14）
+
+- 他の Haitaka NNUE と同じ量子化（i16 の積算、0..127 の u8 活性、i8 の重み、i32 のバイアス）にし、2層目以降は共通の `AffineKernel`（AVX2・NEON・Wasm simd128）で計算する。カーネルは `haitaka_wasm` から `haitaka::nnue_kernels` に移した（`haitaka_wasm::nnue_kernels` は再公開なので既存の呼び出しはそのまま）。
+- 特徴抽出と差分の取り方は量子将棋専用のまま。差分更新は既存と同じく 32 要素の塊ごとに i16 の wrapping 加減算。
+- 倍率: 1層目は 127<<1（シフト1。特徴が平均100、最大350と多いので丸め誤差を半分に。自己対局データでの最大の積算は 8.5k で i16 に余裕）。2層目以降は重みが小さい（|w| < 0.3）ので、既存の固定倍率 64 では刻みが粗く浮動小数版との差が平均 27 点になる。層ごとに最大の重みから 2 の冪の倍率を選ぶ（kf3 は 256, 256, 128）と平均 6.6 点（p99 26 点）。ネット自体の誤差（MAE 147）に比べて無視できる。丸めを四捨五入にしても変わらない。
+- ファイル: QNN1/QNR1（f32）は読み込み時に量子化する（説明文字列は変えないので Shogitter の v1.3 はそのまま動く）。`haitaka_cli json quantize` が量子化済みの QNQ1（2.08 MB、QNN1 の半分）を書く。QNN1 と、そこから作った QNQ1 の評価は完全に一致する。
+- 検算: `quantum_nnue_train.py --check F.jsonl --intref X.qnq` の整数リファレンスが Rust と 1万局面で 0 不一致。単体テストで差分更新＝全再計算、SIMD＝スカラー。
+- 速度（ubuntu、負荷あり、手作りとの比）: f32 の NNUE は手作りの 0.79 倍、整数化後は 1.08 倍。
+- 強さ（mba、108、100 ms/手、seed 13 と 14 で各200局、1200手打ち切りは除外）: 整数版 kf3 対 手作り **+288 [245, 340]**（330-63）、f32 版 kf3 対 手作り **+287 [244, 338]**（333-64）。同じ強さ。seed 13 だけだと整数版 +241、f32 版 +291 だったが、seed 14 では整数版 +344、f32 版 +282 で、差は誤差。
+- mba の nps: 整数版の NNUE 73〜75 万（手作りの 0.98〜1.01 倍）、f32 版 38 万（0.74 倍）。NNUE の探索がほぼ2倍速になった。
+- mba の Rust（1.96）は NEON の dotprod 命令が使えず、今の main（8250926 以降）もビルドできない。mbp（1.100）でビルドしたバイナリを使う。
+- Shogitter: QNQ1 にした kf3 を v2.3（`quantum-v2.3-aecdcd867e2d`、2.08 MB）として差し替え、Wasm も作り直した。
 
 ## 次の手順
 

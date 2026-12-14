@@ -44,7 +44,7 @@ pub struct DatagenArgs {
     /// Rule ids with weights, e.g. "108:1" (only 108 is supported).
     #[arg(long, default_value = "108:1")]
     rules: String,
-    /// Second engine for `match`: a QNN1 file; handcrafted when absent.
+    /// Second engine for `match`: a QNN1/QNQ1 file; handcrafted when absent.
     #[arg(long)]
     nnue_b: Option<std::path::PathBuf>,
 }
@@ -184,6 +184,23 @@ pub fn features(args: &DatagenArgs, net: Option<&Path>) -> Result<()> {
                 "handcrafted": p.evaluate(), "nnue": net.as_ref().map(|n| n.evaluate(&p))})
         );
     }
+    Ok(())
+}
+
+pub fn quantize(args: &DatagenArgs, net: Option<&Path>) -> Result<()> {
+    let net = load(net.ok_or_else(|| anyhow!("quantize needs --nnue"))?)?;
+    let out = args
+        .out
+        .as_ref()
+        .ok_or_else(|| anyhow!("quantize needs --out"))?;
+    let bytes = net.to_qnq1();
+    std::fs::write(out, &bytes).with_context(|| format!("write {}", out.display()))?;
+    eprintln!(
+        "{} ({} bytes, kernel {})",
+        net.description(),
+        bytes.len(),
+        net.kernel_name()
+    );
     Ok(())
 }
 

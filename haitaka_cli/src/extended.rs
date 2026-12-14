@@ -24,6 +24,9 @@ enum Action {
     /// Write the handcrafted evaluation of each raw row to <input>.hc (i16).
     #[cfg(feature = "quantum")]
     Annotate,
+    /// Write --nnue as a quantized QNQ1 network to --out.
+    #[cfg(feature = "quantum")]
+    Quantize,
 }
 #[derive(Debug, Parser)]
 pub struct JsonArgs {
@@ -38,8 +41,8 @@ pub struct JsonArgs {
     nodes: u32,
     #[arg(long)]
     r#move: Option<String>,
-    /// Minase MNUE evaluation file for Chu shogi search, or a QNN1 network
-    /// for quantum shogi.
+    /// Minase MNUE evaluation file for Chu shogi search, or a quantum shogi
+    /// network (QNN1, QNR1 or QNQ1).
     #[cfg(any(feature = "chushogi", feature = "quantum"))]
     #[arg(long)]
     nnue: Option<std::path::PathBuf>,
@@ -66,6 +69,9 @@ pub fn run(args: JsonArgs) -> Result<()> {
             return crate::extended_quantum::features(&args.datagen, args.nnue.as_deref());
         }
         Action::Annotate => return crate::extended_quantum::annotate(&args.datagen),
+        Action::Quantize => {
+            return crate::extended_quantum::quantize(&args.datagen, args.nnue.as_deref());
+        }
         Action::Match => {
             return crate::extended_quantum::play_match(
                 &args.datagen,

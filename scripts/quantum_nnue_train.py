@@ -6,7 +6,11 @@ each, see haitaka/src/extended/quantum/nnue.rs. Features are computed here in
 torch and must match `nnue::features` exactly; `--check FEATURES_JSONL`
 compares them with `haitaka_cli json features` output.
 
-Export format QNN1 (float32) is read by `QNnue::from_bytes`.
+Export format QNN1 (float32) is read by `QNnue::from_bytes`, which quantizes
+it on load; `haitaka_cli json quantize --nnue x.qnn --out x.qnq` writes the
+quantized QNQ1 file (half the size) that is shipped. `--intref X.qnq` with
+`--check FEATURES_JSONL` evaluates the QNQ1 file with a bit-exact integer
+reference and compares it with the Rust evaluation in the JSONL.
 """
 import argparse
 import json
@@ -223,7 +227,68 @@ def check(args):
         with torch.no_grad():
             pred = model(*inp) + hc
         diffs = [abs(float(pred[i]) - line["nnue"]) for i, line in enumerate(lines)]
-        print("max |torch - rust| eval", max(diffs))
+        # Rust evaluates the quantized network; the difference is rounding.
+        print(f"|torch - rust| eval: mean {sum(diffs) / len(diffs):.2f} max {max(diffs):.1f}")
+
+
+def read_qnq1(path):
+    data = open(path, "rb").read()
+    assert data[:4] == b"QNQ1", "not a QNQ1 network"
+    flags, feats, l1, l2, l3 = struct.unpack_from("<5I", data, 4)
+    (scale,) = struct.unpack_from("<f", data, 24)
+    shifts = list(data[28:32])
+    assert feats == FEATURES
+    off = 32
+
+    def take(dtype, count):
+        nonlocal off
+        arr = np.frombuffer(data, dtype=dtype, count=count, offset=off)
+        off += arr.nbytes
+        return arr.astype(np.int64)
+
+    pad = lambda n: (n + 31) // 32 * 32
+    net = {"residual": bool(flags & 1), "scale": scale, "shifts": shifts, "l1": l1}
+    net["ft_b"] = take("<i2", l1)
+    net["ft_w"] = take("<i2", feats * l1).reshape(feats, l1)
+    net["h1_b"] = take("<i4", l2)
+    net["h1_w"] = take("i1", l2 * pad(2 * l1)).reshape(l2, pad(2 * l1))[:, : 2 * l1]
+    net["h2_b"] = take("<i4", l3)
+    net["h2_w"] = take("i1", l3 * pad(l2)).reshape(l3, pad(l2))[:, :l2]
+    net["out_b"] = int(take("<i4", 1)[0])
+    net["out_w"] = take("i1", pad(l3))[:l3]
+    assert off == len(data)
+    return net
+
+
+def int_eval(net, us, them):
+    """Integer evaluation (without the handcrafted part) from the side to
+    move's and the opponent's feature lists, as `QNnue::output` computes it.
+    i16 accumulators wrap in Rust; they stay far from the limits here."""
+    s0, s1, s2, s3 = net["shifts"]
+    acc = [net["ft_b"] + net["ft_w"][np.asarray(f, dtype=np.int64)].sum(0) for f in (us, them)]
+    assert all(np.abs(a).max() <= 32767 for a in acc), "accumulator out of i16 range"
+    x = np.concatenate([np.clip(a >> s0, 0, 127) for a in acc])
+    h1 = np.clip((net["h1_w"] @ x + net["h1_b"]) >> s1, 0, 127)
+    h2 = np.clip((net["h2_w"] @ h1 + net["h2_b"]) >> s2, 0, 127)
+    o = int(net["out_w"] @ h2 + net["out_b"])
+    num, den = o * int(round(net["scale"])), 127 << s3
+    q = abs(num) // den
+    return -q if num < 0 else q
+
+
+def intref(args):
+    net = read_qnq1(args.intref)
+    bad = n = 0
+    for line in open(args.check):
+        r = json.loads(line)
+        want = r["nnue"] - (r["handcrafted"] if net["residual"] else 0)
+        got = int_eval(net, r["us"], r["them"])
+        n += 1
+        if got != want:
+            bad += 1
+            if bad < 5:
+                print("mismatch", n, got, want)
+    print(f"intref: {n} rows, {bad} mismatches")
 
 
 def train(args):
@@ -322,8 +387,11 @@ def main():
     ap.add_argument("--residual", action="store_true", help="learn a correction to the handcrafted eval (needs .hc files)")
     ap.add_argument("--init", help="state dict to start from (or to compare in --check)")
     ap.add_argument("--check", help="features JSONL from haitaka_cli json features")
+    ap.add_argument("--intref", help="QNQ1 network to evaluate bit-exactly against --check")
     args = ap.parse_args()
-    if args.check:
+    if args.intref:
+        intref(args)
+    elif args.check:
         check(args)
     else:
         train(args)
