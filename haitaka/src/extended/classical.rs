@@ -343,10 +343,14 @@ pub struct Request<R: ClassicalRule> {
     pub history: Option<History<R>>,
     pub pending: Option<Prefix>,
 }
-#[cfg(test)]
 thread_local! {
-    /// Lets tests compare searches with and without `Position::mop_up`.
+    /// Lets matches compare searches with and without `Position::mop_up`.
     static MOP_UP_OFF: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+/// Turn the decided-endgame score off (or back on) for searches on this
+/// thread. For experiments only; it is on by default.
+pub fn set_mop_up_enabled(enabled: bool) {
+    MOP_UP_OFF.with(|c| c.set(!enabled));
 }
 #[cfg(test)]
 thread_local! {
@@ -405,10 +409,7 @@ impl<R: ClassicalRule> Position<R> {
     /// has drops or the endgame is not decided; callers then use their own
     /// evaluation (handcrafted or NNUE).
     pub fn decided_evaluate(&self) -> Option<i32> {
-        #[cfg(test)]
         let enabled = R::MOP_UP && !MOP_UP_OFF.with(|c| c.get());
-        #[cfg(not(test))]
-        let enabled = R::MOP_UP;
         let bonus = enabled.then(|| self.mop_up()).flatten()?;
         Some((self.evaluate() + bonus).clamp(-MATE + 1000, MATE - 1000))
     }
