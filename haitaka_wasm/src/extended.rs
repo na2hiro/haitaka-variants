@@ -5,6 +5,10 @@ use haitaka::extended::compiled as core;
 use std::sync::{Arc, RwLock};
 use wasm_bindgen::prelude::*;
 
+#[cfg(feature = "quantum")]
+use std::sync::{Arc, RwLock};
+#[cfg(feature = "quantum")]
+static QUANTUM_NNUE: RwLock<Option<Arc<core::QNnue>>> = RwLock::new(None);
 #[cfg(feature = "chushogi")]
 static MINASE_NNUE: RwLock<Option<Arc<core::MinaseNnue>>> = RwLock::new(None);
 
@@ -54,6 +58,18 @@ pub fn search_json(
             &model,
         ));
     }
+    #[cfg(feature = "quantum")]
+    let model = QUANTUM_NNUE.read().unwrap().clone();
+    #[cfg(feature = "quantum")]
+    if let Some(model) = model {
+        return js(core::search_json_with_nnue(
+            position,
+            max_depth,
+            timeout_ms,
+            node_budget,
+            &model,
+        ));
+    }
     js(core::search_json(
         position,
         max_depth,
@@ -70,7 +86,17 @@ pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     Ok(format.into())
 }
 
-#[cfg(not(feature = "chushogi"))]
+/// Loads a quantum QNN1/QNR1 network and returns its description.
+#[cfg(feature = "quantum")]
+#[wasm_bindgen]
+pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
+    let model = core::QNnue::from_bytes(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let description = model.description();
+    *QUANTUM_NNUE.write().unwrap() = Some(Arc::new(model));
+    Ok(description)
+}
+
+#[cfg(not(any(feature = "chushogi", feature = "quantum")))]
 #[wasm_bindgen(js_name=load_nnue)]
 pub fn reject_nnue(_bytes: &[u8]) -> Result<String, JsValue> {
     Err(JsValue::from_str(

@@ -83,6 +83,7 @@ heian-9x9 = ["heian", "haitaka/heian-9x9"]
 extended-json = ["haitaka/extended-rules"]
 shoshogi = ["extended-json", "haitaka/shoshogi"]
 chushogi = ["extended-json", "haitaka/chushogi"]
+quantum = ["extended-json", "haitaka/quantum"]
 
 torishogi = ["extended-json", "haitaka/torishogi"]
 

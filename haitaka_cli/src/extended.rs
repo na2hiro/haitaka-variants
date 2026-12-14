@@ -12,6 +12,21 @@ enum Action {
     Perft,
     Search,
     Oracle,
+    /// Quantum self-play training rows (see quantum::nnue).
+    #[cfg(feature = "quantum")]
+    Datagen,
+    /// Print features (and the --nnue evaluation) of raw training rows.
+    #[cfg(feature = "quantum")]
+    Features,
+    /// Paired-opening match: --nnue against --nnue-b (handcrafted if absent).
+    #[cfg(feature = "quantum")]
+    Match,
+    /// Write the handcrafted evaluation of each raw row to <input>.hc (i16).
+    #[cfg(feature = "quantum")]
+    Annotate,
+    /// Write --nnue as a quantized QNQ1 network to --out.
+    #[cfg(feature = "quantum")]
+    Quantize,
 }
 #[derive(Debug, Parser)]
 pub struct JsonArgs {
@@ -26,10 +41,14 @@ pub struct JsonArgs {
     nodes: u32,
     #[arg(long)]
     r#move: Option<String>,
-    /// Minase MNUE evaluation file for Chu shogi search.
-    #[cfg(feature = "chushogi")]
+    /// Minase MNUE evaluation file for Chu shogi search, or a quantum shogi
+    /// network (QNN1, QNR1 or QNQ1).
+    #[cfg(any(feature = "chushogi", feature = "quantum"))]
     #[arg(long)]
     nnue: Option<std::path::PathBuf>,
+    #[cfg(feature = "quantum")]
+    #[command(flatten)]
+    datagen: crate::extended_quantum::DatagenArgs,
 }
 pub fn run(args: JsonArgs) -> Result<()> {
     #[cfg(feature = "chushogi")]
@@ -37,6 +56,45 @@ pub fn run(args: JsonArgs) -> Result<()> {
         args.nnue.is_none() || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
+    #[cfg(feature = "quantum")]
+    match args.action {
+        Action::Datagen => {
+            return crate::extended_quantum::datagen(
+                &args.datagen,
+                args.nodes,
+                args.nnue.as_deref(),
+            );
+        }
+        Action::Features => {
+            return crate::extended_quantum::features(&args.datagen, args.nnue.as_deref());
+        }
+        Action::Annotate => return crate::extended_quantum::annotate(&args.datagen),
+        Action::Quantize => {
+            return crate::extended_quantum::quantize(&args.datagen, args.nnue.as_deref());
+        }
+        Action::Match => {
+            return crate::extended_quantum::play_match(
+                &args.datagen,
+                args.nodes,
+                args.timeout_ms,
+                args.nnue.as_deref(),
+            );
+        }
+        Action::Search if args.nnue.is_some() => {
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input)?;
+            let result = crate::extended_quantum::search(
+                &input,
+                args.depth,
+                args.timeout_ms,
+                args.nodes,
+                args.nnue.as_deref().unwrap(),
+            )?;
+            println!("{result}");
+            return Ok(());
+        }
+        _ => {}
+    }
     if matches!(args.action, Action::Startpos) {
         println!("{}", start_position_json());
         return Ok(());

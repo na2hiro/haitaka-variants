@@ -1,7 +1,7 @@
 mod movepick;
 mod nnue;
 #[doc(hidden)]
-pub mod nnue_kernels;
+pub use haitaka::nnue_kernels;
 /// SFNN model and incremental position state used by the search runtime.
 pub mod sfnn;
 #[cfg(feature = "sfnn-diagnostics")]
