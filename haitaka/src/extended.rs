@@ -92,6 +92,10 @@ pub trait PositionState:
     fn set_senjishi(&mut self, value: bool) {
         debug_assert!(!value);
     }
+    fn last_destination(&self) -> Option<[u16; 2]> {
+        None
+    }
+    fn set_last_destination(&mut self, _at: [u16; 2]) {}
 }
 impl PositionState for RuleState {
     fn hash_bytes(&self, _add: &mut impl FnMut(u8)) {}
@@ -196,6 +200,8 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     /// Build the neighbor, edge and promotion masks used by classical move effects.
     const PREPARE_EFFECT_MASKS: bool = false;
     const CACHE_ROYALS: bool = false;
+    /// The royal's steps wrap from the first file to the last, and vice versa.
+    const WRAP_ROYAL_FILES: bool = false;
     /// Conversion rules conserve piece counts, but not each base species.
     const CONVERTS_INVENTORY: bool = false;
     /// Two symmetric starting armies by default; asymmetric games use global totals.
@@ -217,6 +223,15 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     /// Precomputed movement tables; `None` walks squares one by one.
     fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
         None
+    }
+
+    fn step_destination(piece: PieceId, from: usize, dx: isize, dy: isize) -> Option<usize> {
+        if Self::WRAP_ROYAL_FILES && Self::PIECES[piece.0 as usize].royal {
+            let (file, rank) = Self::Geometry::coordinates(from)?;
+            let file = (file as isize + dx).rem_euclid(Self::Geometry::WIDTH as isize);
+            return Self::Geometry::index(file as usize, rank.checked_add_signed(dy)?);
+        }
+        Self::Geometry::offset(from, dx, dy)
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -493,6 +508,11 @@ impl<R: CaptureRoyalRule> Position<R> {
                 }),
             );
         }
+        if let Some(at) = pos.state.last_destination()
+            && pos.cells[Self::index(at)?].is_none_or(|cell| cell.color == pos.side)
+        {
+            return Err("lastDestination must contain a piece of the previous mover".into());
+        }
         for color in 0..2u8 {
             for (species, &amount) in &wire.hands[color as usize] {
                 let id = R::PIECES
@@ -704,7 +724,7 @@ impl<R: CaptureRoyalRule> Position<R> {
         let sign = if cell.color == 0 { 1 } else { -1 };
         let def = Self::def(cell);
         for &(x, y) in def.steps {
-            if let Some(to) = R::Geometry::offset(from, x * sign, y * sign)
+            if let Some(to) = R::step_destination(cell.piece, from, x * sign, y * sign)
                 && (include_friendly || self.cells[to].is_none_or(|c| c.color != cell.color))
             {
                 out.push(to);
@@ -1209,6 +1229,10 @@ pub mod classical;
     feature = "nuclear",
     feature = "epoxy",
     feature = "atomic",
+    feature = "gyaku",
+    feature = "footwork",
+    feature = "doukin",
+    feature = "shishi",
 ))]
 pub use classical::compiled;
 
