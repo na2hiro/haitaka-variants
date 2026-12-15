@@ -986,6 +986,10 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "tenjiku" => 56,
         "tenjiku-mate" => 176,
         "anki" => 94,
+        "gyaku" => 175,
+        "footwork" => 38,
+        "doukin" => 145,
+        "shishi" => 127,
         _ => 0,
     }
 }
@@ -1041,6 +1045,10 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "tenjiku" => Some("tenjiku"),
         "tenjiku-mate" => Some("tenjiku-mate"),
         "anki" => Some("anki"),
+        "gyaku" => Some("gyaku"),
+        "footwork" => Some("footwork"),
+        "doukin" => Some("doukin"),
+        "shishi" => Some("shishi"),
         _ => None,
     }
 }

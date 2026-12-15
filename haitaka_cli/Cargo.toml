@@ -142,3 +142,9 @@ underwater = ["extended-json", "haitaka/underwater", "haitaka_wasm/underwater"]
 nuclear = ["extended-json", "haitaka/nuclear", "haitaka_wasm/nuclear"]
 epoxy = ["extended-json", "haitaka/epoxy", "haitaka_wasm/epoxy"]
 atomic = ["extended-json", "haitaka/atomic", "haitaka_wasm/atomic"]
+
+# Shogitter 9×9 variants.
+gyaku = ["extended-json", "haitaka/gyaku", "haitaka_wasm/gyaku"]
+footwork = ["extended-json", "haitaka/footwork", "haitaka_wasm/footwork"]
+doukin = ["extended-json", "haitaka/doukin", "haitaka_wasm/doukin"]
+shishi = ["extended-json", "haitaka/shishi", "haitaka_wasm/shishi"]
