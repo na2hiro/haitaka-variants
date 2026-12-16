@@ -35,15 +35,28 @@ impl HistoryAdjudication {
     }
 }
 
+fn tt_value(board: &Board) -> u64 {
+    let checked = u64::from(!board.checkers().is_empty());
+    let side = u64::from(board.side_to_move() == Color::White);
+    board.hash() ^ checked.rotate_left(17) ^ side.rotate_left(41)
+}
+
 /// An ordered, inclusive sequence of positions. The final position is current.
 #[derive(Debug, Clone)]
 pub struct PositionHistory {
     positions: Vec<Board>,
+    /// `Board::hash` of each position, kept dense so the per-node repetition
+    /// scan does not walk the (large) boards.
+    hashes: Vec<u64>,
+    /// Per-position input of `tt_key`, computed once on push.
+    tt_values: Vec<u64>,
 }
 
 impl PositionHistory {
     pub fn new(root: Board) -> Self {
         Self {
+            hashes: vec![root.hash()],
+            tt_values: vec![tt_value(&root)],
             positions: vec![root],
         }
     }
@@ -52,11 +65,22 @@ impl PositionHistory {
         if positions.is_empty() {
             return Err("position history must not be empty");
         }
-        Ok(Self { positions })
+        let hashes = positions.iter().map(Board::hash).collect();
+        let tt_values = positions.iter().map(tt_value).collect();
+        Ok(Self {
+            positions,
+            hashes,
+            tt_values,
+        })
     }
 
     pub fn positions(&self) -> &[Board] {
         &self.positions
+    }
+
+    /// `Board::hash` of every position, oldest first.
+    pub fn hashes(&self) -> &[u64] {
+        &self.hashes
     }
 
     pub fn current(&self) -> &Board {
@@ -74,12 +98,18 @@ impl PositionHistory {
     }
 
     pub fn push(&mut self, board: Board) {
+        self.hashes.push(board.hash());
+        self.tt_values.push(tt_value(&board));
         self.positions.push(board);
     }
 
     pub fn pop(&mut self) -> Option<Board> {
         (self.positions.len() > 1)
-            .then(|| self.positions.pop())
+            .then(|| {
+                self.hashes.pop();
+                self.tt_values.pop();
+                self.positions.pop()
+            })
             .flatten()
     }
 
@@ -94,6 +124,18 @@ impl PositionHistory {
             return HistoryAdjudication::Ongoing;
         }
         let current = self.current();
+        let current_hash = current.hash();
+        // Cheap pre-check on the dense hashes: fewer than four equal hashes
+        // means fewer than four equal positions.
+        if self
+            .hashes
+            .iter()
+            .filter(|hash| **hash == current_hash)
+            .count()
+            < 4
+        {
+            return HistoryAdjudication::Ongoing;
+        }
         let occurrences = self
             .positions
             .iter()
@@ -141,10 +183,7 @@ impl PositionHistory {
         const SEED: u64 = 0x6a09_e667_f3bc_c909;
         const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
         let mut key = SEED ^ (self.positions.len() as u64).wrapping_mul(STEP);
-        for board in &self.positions {
-            let checked = u64::from(!board.checkers().is_empty());
-            let side = u64::from(board.side_to_move() == Color::White);
-            let value = board.hash() ^ checked.rotate_left(17) ^ side.rotate_left(41);
+        for &value in &self.tt_values {
             key ^= value
                 .wrapping_add(STEP)
                 .wrapping_add(key << 6)
