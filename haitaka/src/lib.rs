@@ -314,7 +314,15 @@ const _: () = assert!(
         + cfg!(feature = "gyaku") as u8
         + cfg!(feature = "footwork") as u8
         + cfg!(feature = "doukin") as u8
-        + cfg!(feature = "shishi") as u8)
+        + cfg!(feature = "shishi") as u8
+        + cfg!(feature = "kanashibari") as u8
+        + cfg!(feature = "madrasi") as u8
+        + cfg!(feature = "cylinder") as u8
+        + cfg!(feature = "reflect") as u8
+        + cfg!(feature = "donut") as u8
+        + cfg!(feature = "diamond") as u8
+        + cfg!(feature = "rensa") as u8
+        + cfg!(feature = "checker-shogi") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );
