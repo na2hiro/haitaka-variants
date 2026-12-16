@@ -190,6 +190,7 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     }
     /// 1 requires friendly geometric support for capture; -1 forbids it.
     const CAPTURE_SUPPORT: i8 = 0;
+    const TOPOLOGY: atoms::Topology = atoms::Topology::Flat;
     fn captured_reserve(piece: PieceId, _victim_color: u8) -> Option<PieceId> {
         Self::capture_return(piece)
     }
@@ -689,12 +690,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             return self.geometric_targets_walk(from, cell, include_friendly, out);
         };
         let start = out.len();
-        let mut set = atoms.attacks(
-            cell.piece,
-            cell.color,
-            from,
-            self.occupied[0].union(self.occupied[1]),
-        );
+        let mut set = self.geometric_attacks(atoms, from, cell);
         if !include_friendly {
             set = set.intersection(self.occupied[cell.color as usize].complement());
         }
@@ -703,7 +699,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             out.push(to);
         }
         #[cfg(test)]
-        {
+        if R::TOPOLOGY == atoms::Topology::Flat {
             let mut walk = Vec::new();
             self.geometric_targets_walk(from, cell, include_friendly, &mut walk);
             walk.sort_unstable();
@@ -712,6 +708,20 @@ impl<R: CaptureRoyalRule> Position<R> {
         }
         #[cfg(not(test))]
         let _ = start;
+    }
+    #[inline]
+    fn geometric_attacks(
+        &self,
+        atoms: &atoms::Atoms<R::Geometry>,
+        from: usize,
+        cell: Cell,
+    ) -> <R::Geometry as BoardGeometry>::Bits {
+        let occupied = self.occupied[0].union(self.occupied[1]);
+        if R::TOPOLOGY == atoms::Topology::Flat {
+            atoms.attacks(cell.piece, cell.color, from, occupied)
+        } else {
+            atoms.topology_attacks(cell.piece, cell.color, from, occupied)
+        }
     }
     /// The square-by-square walk over `steps` and `rays`.
     fn geometric_targets_walk(
@@ -1233,6 +1243,14 @@ pub mod classical;
     feature = "footwork",
     feature = "doukin",
     feature = "shishi",
+    feature = "kanashibari",
+    feature = "madrasi",
+    feature = "cylinder",
+    feature = "reflect",
+    feature = "donut",
+    feature = "diamond",
+    feature = "rensa",
+    feature = "checker-shogi",
 ))]
 pub use classical::compiled;
 

@@ -176,3 +176,13 @@ gyaku = ["additional-rules"]
 footwork = ["additional-rules"]
 doukin = ["additional-rules"]
 shishi = ["additional-rules"]
+
+# Movement variants with the extended JSON protocol.
+kanashibari = ["classical-rules"]
+madrasi = ["classical-rules"]
+cylinder = ["classical-rules"]
+reflect = ["classical-rules"]
+donut = ["classical-rules"]
+diamond = ["classical-rules"]
+rensa = ["classical-rules"]
+checker-shogi = ["classical-rules"]

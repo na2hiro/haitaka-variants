@@ -296,6 +296,7 @@ pub(super) trait SearchGame {
     /// An available capture must be played, so quiescence cannot stand pat
     /// while one exists.
     const FORCES_CAPTURE: bool = false;
+    const MAY_FORCE_TACTICS: bool = false;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
@@ -311,6 +312,9 @@ pub(super) trait SearchGame {
         let mut moves = self.moves(usize::MAX, stop)?;
         moves.retain(|&m| self.capture_value(m) != 0 || Self::promotion(m));
         Some(moves)
+    }
+    fn requires_tactical_move(&self) -> bool {
+        false
     }
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
         false
@@ -643,7 +647,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             generated = Some(moves);
         }
         let mut window = QuiescenceWindow::new(alpha, beta, false);
-        if let Some(score) = window.stand_pat(self.eval(g)) {
+        let stand_pat = self.eval(g);
+        // If the static score cannot raise alpha, the obligation does not
+        // affect the window and the normal tactical generation suffices.
+        let forced =
+            G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
+        if !forced && let Some(score) = window.stand_pat(stand_pat) {
             return score;
         }
         if left == 0 {
