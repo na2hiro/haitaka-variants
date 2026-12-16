@@ -166,6 +166,12 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         };
         match mv {
             ClassicalMove::Drop { to, .. } => board(Position::<R>::idx(to)),
+            // A checker capture removes the jumped pieces, which are not on the path.
+            ClassicalMove::Move { .. } if R::CHECKER => {
+                for square in 0..after.cells.len() {
+                    board(square);
+                }
+            }
             ClassicalMove::Move { from, path, .. } => {
                 board(Position::<R>::idx(from));
                 for (i, &at) in path.iter().enumerate() {
