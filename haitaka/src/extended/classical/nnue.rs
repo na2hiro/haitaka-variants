@@ -331,15 +331,6 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         self.side()
     }
 
-    pub fn search(
-        &mut self,
-        max_depth: u8,
-        timeout_ms: u32,
-        node_budget: u32,
-    ) -> Result<SearchResult<ClassicalMove<R>>, String> {
-        search::search_position(self, max_depth, timeout_ms, node_budget, None)
-    }
-
     pub fn search_with_nnue<N: Network<R>>(
         &mut self,
         max_depth: u8,
