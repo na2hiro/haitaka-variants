@@ -38,16 +38,20 @@ pub struct JsonPruning {
     pub lmr: bool,
     /// Reverse futility pruning (static null move) near the leaves.
     pub rfp: bool,
+    /// Null move pruning where the game supports a null move. Not in `all`
+    /// (the bundle screened first); name it to add it.
+    pub nmp: bool,
 }
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 5] = ["poskey", "keeptt", "order", "lmr", "rfp"];
+    pub const NAMES: [&'static str; 6] = ["poskey", "keeptt", "order", "lmr", "rfp", "nmp"];
     pub const ALL: Self = Self {
         poskey: true,
         keeptt: true,
         order: true,
         lmr: true,
         rfp: true,
+        nmp: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -56,6 +60,7 @@ impl JsonPruning {
             "order" => &mut self.order,
             "lmr" => &mut self.lmr,
             "rfp" => &mut self.rfp,
+            "nmp" => &mut self.nmp,
             _ => return None,
         })
     }
@@ -238,6 +243,12 @@ pub(super) trait SearchGame {
     fn reducible(&self, mv: Self::Move) -> bool {
         self.quiet_for_reduction(mv)
     }
+    /// Pass the turn for null move pruning; `false` (the default) when the
+    /// game has no sound null move here. `pop_null` undoes a `true`.
+    fn push_null(&mut self) -> bool {
+        false
+    }
+    fn pop_null(&mut self) {}
 }
 
 /// Mix a position key with its repetition count (0..=3).
@@ -312,6 +323,7 @@ pub struct SearchStats {
     pub pvs_researches: u64,
     pub lmr_reductions: u64,
     pub lmr_researches: u64,
+    pub nmp_cuts: u64,
 }
 
 const PVS: bool = cfg!(all(
@@ -369,6 +381,8 @@ struct Search<'a, M> {
     pruning: JsonPruning,
     killers: Vec<[Option<M>; 2]>,
     history: HashMap<u32, i32>,
+    /// `null_plies[ply]`: the move into `ply` was a null move.
+    null_plies: Vec<bool>,
 }
 
 fn new_search<M>(
@@ -391,6 +405,7 @@ fn new_search<M>(
         pruning,
         killers: Vec::new(),
         history: HashMap::new(),
+        null_plies: Vec::new(),
     }
 }
 
@@ -606,19 +621,51 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         let side = g.side();
         let pv_node = beta > alpha + 1;
-        let in_check = (pruning.rfp || pruning.lmr) && g.royal_threatened(side);
-        if pruning.rfp
-            && !pv_node
+        let in_check = (pruning.rfp || pruning.lmr || pruning.nmp) && g.royal_threatened(side);
+        let prunable = !pv_node
             && !in_check
             && !G::FORCES_CAPTURE
             && ply > 0
-            && depth <= 6
             && !is_mate_score(alpha)
-            && !is_mate_score(beta)
+            && !is_mate_score(beta);
+        let static_eval = (prunable
+            && ((pruning.rfp && depth <= 6) || (pruning.nmp && depth >= 3)))
+            .then(|| self.eval(g))
+            .filter(|eval| !is_mate_score(*eval));
+        if pruning.rfp
+            && depth <= 6
+            && let Some(eval) = static_eval
+            && eval - 120 * i32::from(depth) >= beta
         {
-            let eval = self.eval(g);
-            if !is_mate_score(eval) && eval - 120 * i32::from(depth) >= beta {
-                return (eval, None);
+            return (eval, None);
+        }
+        if pruning.nmp
+            && depth >= 3
+            && let Some(eval) = static_eval
+            && eval >= beta
+            && !self.null_plies.get(ply as usize).copied().unwrap_or(false)
+            && g.push_null()
+        {
+            let reduction = 3 + i32::from(depth) / 4 + ((eval - beta) / 200).clamp(0, 3);
+            let null_depth = (i32::from(depth) - 1 - reduction).max(0) as u8;
+            let child = ply as usize + 1;
+            if self.null_plies.len() <= child {
+                self.null_plies.resize(child + 1, false);
+            }
+            self.null_plies[child] = true;
+            let score = if null_depth == 0 {
+                -self.qsearch(g, -beta, -beta + 1, 4, ply + 1)
+            } else {
+                -self.negamax(g, null_depth, -beta, -beta + 1, ply + 1).0
+            };
+            self.null_plies[child] = false;
+            g.pop_null();
+            if self.stopped {
+                return (0, None);
+            }
+            self.stats.nmp_cuts += u64::from(score >= beta);
+            if score >= beta {
+                return (if is_mate_score(score) { beta } else { score }, None);
             }
         }
         let Some(moves) = self.ordered(g, entry.and_then(|e| e.best), ply) else {

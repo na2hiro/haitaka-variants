@@ -1374,6 +1374,25 @@ impl SearchGame for LargeGame {
     fn key(&self) -> u64 {
         self.context_key()
     }
+    fn position_key(&self) -> u64 {
+        let current = self.timeline.last().unwrap();
+        let earlier = self.timeline[..self.timeline.len() - 1]
+            .iter()
+            .filter(|t| t.key == current.key && t.side == current.side)
+            .count();
+        super::search::repetition_key(self.with_pending_hash(current.key), earlier)
+    }
+    fn history_key(&self, mv: LargeMove) -> Option<u32> {
+        let from = Pos::index(mv.from).ok()?;
+        let to = Pos::index(*mv.path.last()?).ok()?;
+        Some((from * Geometry::SQUARES + to) as u32)
+    }
+    fn reducible(&self, mv: LargeMove) -> bool {
+        self.prefix().is_none() && !mv.promotion && self.capture_value(mv) == 0
+    }
+    fn royal_threatened(&self, side: u8) -> bool {
+        attacked(&self.position, side)
+    }
     fn capture_value(&self, m: LargeMove) -> i32 {
         let p = &self.position;
         let from = Pos::index(m.from).unwrap();

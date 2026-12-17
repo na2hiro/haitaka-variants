@@ -2044,6 +2044,30 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             }
         }
     }
+    fn push_null(&mut self) -> bool {
+        // A try win makes a quiet king move decisive; forced captures make
+        // passing unsound. A pending prefix must be completed.
+        if R::TRY || R::FORCE_CAPTURE || self.pending().is_some() {
+            return false;
+        }
+        let mut next = self.spare.0.pop().unwrap_or_else(|| self.current().clone());
+        next.clone_from(self.current());
+        next.side ^= 1;
+        if self.contexts.len() == self.history.len() {
+            let last = *self.contexts.last().unwrap();
+            self.contexts.push(fold_context(last, next.search_key()));
+        }
+        self.history.push(next);
+        true
+    }
+    fn pop_null(&mut self) {
+        if let Some(p) = self.history.pop() {
+            self.spare.0.push(p);
+        }
+        if self.contexts.len() > self.history.len() {
+            self.contexts.truncate(self.history.len());
+        }
+    }
     fn reducible(&self, mv: Self::Move) -> bool {
         // A move to an empty square is not quiet under a try win or forced captures.
         !R::TRY
