@@ -262,7 +262,53 @@ pub const fn recommended_spec() -> &'static str {
     RECOMMENDED_SPEC
 }
 
-const RECOMMENDED_SPEC: &str = "none";
+const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
+    // poskey,lmr measured +100, the full bundle +66.
+    "poskey,lmr"
+} else if cfg!(any(
+    feature = "yokoneko",
+    feature = "tenjiku-mate",
+    feature = "nakamaware"
+)) {
+    // The bundle measured at or below zero here; keep only the position-keyed TT.
+    "poskey"
+} else if cfg!(any(
+    feature = "annan",
+    feature = "anhoku",
+    feature = "antouzai",
+    feature = "haimen",
+    feature = "neko",
+    feature = "nekoneko",
+    feature = "yokonekoneko",
+    feature = "tenkyo",
+    feature = "tenjiku",
+    feature = "anki",
+    feature = "oute",
+    feature = "sanmaime",
+    feature = "inochinotokin",
+    feature = "shihonkangen",
+    feature = "igyoku",
+    feature = "hitomasuou",
+    feature = "minishogi",
+    feature = "judkins",
+    feature = "gorogoro",
+    feature = "gorogoro-plus",
+    feature = "minishogi-kingin",
+    feature = "heian-8x8",
+    feature = "heian-9x8",
+    feature = "heian-9x9",
+    feature = "fushiyo",
+    feature = "share",
+    feature = "babanuki",
+    feature = "tensuu",
+    feature = "suika",
+)) {
+    "poskey,lmr,nmp,rfp"
+} else {
+    // Standard shogi, Board rules without a measurement, and 対面将棋
+    // (taimen), where every measured bundle stayed at or below zero.
+    "none"
+};
 
 fn initial_pruning() -> SearchPruning {
     std::env::var("HAITAKA_PRUNING")
