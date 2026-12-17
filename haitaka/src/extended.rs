@@ -190,6 +190,11 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
         Self::capture_return(piece)
     }
     const ALLOW_NO_ROYALS: bool = false;
+    /// A neutral, immobile board piece. The wire color is 9; internally it
+    /// shares color 0's storage and the rule handles its movement interactions.
+    const NEUTRAL_PIECE: Option<PieceId> = None;
+    /// Build the neighbor, edge and promotion masks used by classical move effects.
+    const PREPARE_EFFECT_MASKS: bool = false;
     const CACHE_ROYALS: bool = false;
     /// Conversion rules conserve piece counts, but not each base species.
     const CONVERTS_INVENTORY: bool = false;
@@ -453,14 +458,22 @@ impl<R: CaptureRoyalRule> Position<R> {
         let mut count = vec![vec![0; R::INVENTORY.len()]; 2];
         for p in &wire.pieces {
             let (at, piece, color, origin) = (p.at(), p.piece(), p.color(), p.origin());
-            if color > 1 {
-                return Err("piece color must be 0 or 1".into());
-            }
             let id = R::PIECES
                 .iter()
                 .enumerate()
                 .position(|(i, d)| d.id == piece && R::origin(PieceId(i as u16)) == origin)
                 .ok_or_else(|| format!("unknown piece ID or origin: {piece} {origin:?}"))?;
+            let color = if R::NEUTRAL_PIECE == Some(PieceId(id as u16)) {
+                if color != 9 {
+                    return Err("neutral piece color must be 9".into());
+                }
+                0
+            } else {
+                if color > 1 {
+                    return Err("piece color must be 0 or 1".into());
+                }
+                color
+            };
             let i = Self::index(at)?;
             if pos.cells[i].is_some() {
                 return Err("duplicate square".into());
@@ -530,7 +543,7 @@ impl<R: CaptureRoyalRule> Position<R> {
                         R::Placement::make(
                             Self::at(i),
                             Self::def(c).id,
-                            c.color,
+                            if R::NEUTRAL_PIECE == Some(c.piece) { 9 } else { c.color },
                             R::origin(c.piece),
                         )
                     })
@@ -881,7 +894,7 @@ impl<R: CaptureRoyalRule> Position<R> {
     #[inline]
     fn cell_score(&self, square: usize, c: Cell) -> i32 {
         let d = Self::def(c);
-        if d.royal {
+        if d.royal || R::NEUTRAL_PIECE == Some(c.piece) {
             d.value
         } else {
             d.value + (R::Geometry::HEIGHT - 1 - self.relative_rank(square, c.color)) as i32 * 2
@@ -1174,7 +1187,17 @@ pub mod classical;
     feature = "lortap",
     feature = "shishio",
     feature = "hono-shishi",
-    feature = "nigyoku"
+    feature = "nigyoku",
+    feature = "gravity",
+    feature = "coin",
+    feature = "kiruke",
+    feature = "reversi",
+    feature = "anti-kiruke",
+    feature = "donden-gaeshi",
+    feature = "underwater",
+    feature = "nuclear",
+    feature = "epoxy",
+    feature = "atomic",
 ))]
 pub use classical::compiled;
 
