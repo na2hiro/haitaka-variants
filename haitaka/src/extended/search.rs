@@ -93,8 +93,11 @@ impl JsonPruning {
     /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
-        if RECOMMENDED_ALL.contains(&rule) {
-            Self::ALL
+        if RECOMMENDED.contains(&rule) {
+            Self {
+                partial: true,
+                ..Self::ALL
+            }
         } else {
             Self::default()
         }
@@ -135,10 +138,48 @@ impl JsonPruning {
     }
 }
 
-/// Rules where `all` measured not significantly worse than `none` (paired
-/// self-play, 100 ms per move, 200 ms for chushogi); see
-/// plans/search-pruning/json.md.
-const RECOMMENDED_ALL: &[&str] = &["ai-torazu-gin", "chushogi", "nifu-ari"];
+/// Rules where `all` measured not significantly worse than `none` and
+/// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
+/// 200 ms for chushogi; see plans/search-pruning/json.md). They get
+/// `all,partial`.
+const RECOMMENDED: &[&str] = &[
+    "ai-happokei",
+    "ai-torazu-gin",
+    "chushogi",
+    "dobutsu",
+    "heian-dai",
+    "hiroi",
+    "hisha",
+    "hono-shishi",
+    "kaku",
+    "kinkei-mai",
+    "kyo-left",
+    "kyo-right",
+    "kyoto",
+    "kyoto-minishogi",
+    "lortap",
+    "microshogi",
+    "nakodo",
+    "narazu",
+    "nifu-ari",
+    "nigyoku",
+    "patrol",
+    "queen-king",
+    "seireigi",
+    "semai",
+    "semmai",
+    "shishio",
+    "sho-kyo-left",
+    "sho-kyo-right",
+    "shoshogi",
+    "torazu-gin",
+    "torishogi",
+    "toruichi",
+    "totsugeki",
+    "washogi",
+    "zarikani",
+    "zarikani-tonbo",
+];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
