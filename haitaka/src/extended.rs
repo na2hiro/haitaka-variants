@@ -340,7 +340,9 @@ fn mix64(mut x: u64) -> u64 {
 #[inline]
 fn cell_key(square: usize, cell: Option<Cell>) -> u64 {
     cell.map_or(0, |c| {
-        mix64((1 << 62) | ((square as u64) << 24) | (u64::from(c.piece.0) << 1) | u64::from(c.color))
+        mix64(
+            (1 << 62) | ((square as u64) << 24) | (u64::from(c.piece.0) << 1) | u64::from(c.color),
+        )
     })
 }
 #[inline]
@@ -743,12 +745,22 @@ impl<R: CaptureRoyalRule> Position<R> {
         }
     }
     fn capture_allowed_at(&self, from: usize, to: usize) -> bool {
-        let Some(victim) = self.cells[to] else { return true; };
+        let Some(victim) = self.cells[to] else {
+            return true;
+        };
         let mover = self.cells[from].unwrap();
-        if !R::capture_allowed(mover.piece, victim.piece, victim.color) { return false; }
-        if R::CAPTURE_SUPPORT == 0 { return true; }
-        let supported = self.cells.iter().enumerate().any(|(i, c)| i != from && c.is_some_and(|c|
-            c.color == mover.color && self.geometric_targets(i, c, true).contains(&from)));
+        if !R::capture_allowed(mover.piece, victim.piece, victim.color) {
+            return false;
+        }
+        if R::CAPTURE_SUPPORT == 0 {
+            return true;
+        }
+        let supported = self.cells.iter().enumerate().any(|(i, c)| {
+            i != from
+                && c.is_some_and(|c| {
+                    c.color == mover.color && self.geometric_targets(i, c, true).contains(&from)
+                })
+        });
         supported == (R::CAPTURE_SUPPORT > 0)
     }
     /// Any royal attacked, as in Shogitter's checkOuteByDirection. This is used
@@ -759,9 +771,7 @@ impl<R: CaptureRoyalRule> Position<R> {
                 c.color != color
                     && self.targets(i, c).iter().any(|&j| {
                         self.cells[j].is_some_and(|v| {
-                            v.color == color
-                                && Self::def(v).royal
-                                && self.capture_allowed_at(i, j)
+                            v.color == color && Self::def(v).royal && self.capture_allowed_at(i, j)
                         })
                     })
             })
@@ -812,7 +822,8 @@ impl<R: CaptureRoyalRule> Position<R> {
             self.hands.set(color, piece, count);
             return;
         }
-        self.key ^= hand_key(color, piece, self.hands.count(color, piece)) ^ hand_key(color, piece, count);
+        self.key ^=
+            hand_key(color, piece, self.hands.count(color, piece)) ^ hand_key(color, piece, count);
         self.material[color as usize] += (i32::from(count)
             - i32::from(self.hands.count(color, piece)))
             * R::PIECES[piece.0 as usize].value;
@@ -905,7 +916,8 @@ impl<R: CaptureRoyalRule> Position<R> {
             return self.evaluate_full();
         }
         let side = self.side as usize;
-        let score = (self.material[side] - self.material[side ^ 1]).clamp(-MATE + 1000, MATE - 1000);
+        let score =
+            (self.material[side] - self.material[side ^ 1]).clamp(-MATE + 1000, MATE - 1000);
         #[cfg(test)]
         assert_eq!(score, self.evaluate_full());
         score
@@ -1026,9 +1038,7 @@ impl<R: CaptureRoyalRule<State = RuleState, Placement = PlacedPiece>> Game<R> {
             .iter()
             .enumerate()
             // Compare boards only on key matches; the last entry is `current`.
-            .filter(|&(i, p)| {
-                p.key == current.key && (i + 1 == self.history.len() || p == current)
-            })
+            .filter(|&(i, p)| p.key == current.key && (i + 1 == self.history.len() || p == current))
             .map(|(i, _)| i)
             .collect();
         if matches.len() < 4 {
@@ -1129,6 +1139,7 @@ pub mod atoms;
 pub mod path;
 mod search;
 pub use search::set_iteration_stop_factor;
+pub use search::{JsonPruning, json_pruning, put_kept_table, set_json_pruning, take_kept_table};
 pub use search::{SearchResult, SearchStats};
 pub fn search_json(
     json: &str,

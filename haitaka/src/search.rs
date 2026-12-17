@@ -125,6 +125,10 @@ pub enum ChildTrial {
     None,
     Pvs,
     Lmr,
+    /// Zero-window search reduced by the given plies; a fail high re-searches
+    /// at full depth (zero window, then the full window in PV nodes). A fail
+    /// low is accepted as the move's score.
+    Reduced(u8),
 }
 
 impl ChildTrial {
@@ -174,6 +178,26 @@ pub fn search_child<E>(
         ChildTrial::None => return Ok(Some(-search(depth, (-beta, -alpha), Full)?.score())),
         ChildTrial::Pvs => (depth, alpha + 1),
         ChildTrial::Lmr => (depth - 1, beta),
+        ChildTrial::Reduced(reduction) => {
+            let zero_window = (-(alpha + 1), -alpha);
+            let fails_low = |result: ChildResult| match result {
+                ChildResult::Score(value) => {
+                    let score = -value;
+                    (score <= alpha && !is_mate_score(score)).then_some(score)
+                }
+                ChildResult::ReplayAfterCap => None,
+            };
+            let reduced = depth.saturating_sub(reduction);
+            if let Some(score) = fails_low(search(reduced, zero_window, Trial)?) {
+                return Ok(Some(score));
+            }
+            if alpha + 1 < beta {
+                if let Some(score) = fails_low(search(depth, zero_window, Trial)?) {
+                    return Ok(Some(score));
+                }
+            }
+            return Ok(Some(-search(depth, (-beta, -alpha), Research)?.score()));
+        }
     };
     if let ChildResult::Score(value) = search(trial_depth, (-trial_beta, -alpha), Trial)? {
         let score = -value;

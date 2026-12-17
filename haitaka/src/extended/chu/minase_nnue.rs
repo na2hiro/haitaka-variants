@@ -376,6 +376,15 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     fn key(&self) -> u64 {
         self.game.key()
     }
+    fn position_key(&self) -> u64 {
+        self.game.position_key()
+    }
+    fn history_key(&self, mv: PathMove) -> Option<u32> {
+        self.game.history_key(mv)
+    }
+    fn reducible(&self, mv: PathMove) -> bool {
+        self.game.reducible(mv)
+    }
 
     fn capture_value(&self, mv: PathMove) -> i32 {
         self.game.capture_value(mv)
