@@ -1,11 +1,11 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
+use haitaka::extended::classical::ClassicalRule;
 use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
 #[cfg(feature = "shoshogi")]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
 use haitaka::extended::compiled::{CompiledGame, Selected, start_position_json};
-use haitaka::extended::classical::ClassicalRule;
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
@@ -50,6 +50,11 @@ pub struct GenerateArgs {
     /// `set_iteration_stop_factor`; Board datagen uses 2). 0 searches to the budget.
     #[arg(long, default_value_t = 0)]
     iteration_stop_factor: u32,
+    /// JSON search options for the self-play searches (`none`, `recommended`,
+    /// or a list; see plans/search-pruning/json.md). Set explicitly on every
+    /// worker, so `HAITAKA_JSON_PRUNING` never changes labels by accident.
+    #[arg(long, default_value = "none")]
+    pruning: String,
 }
 
 #[derive(Args, Debug)]
@@ -221,6 +226,11 @@ fn generate_game(
     out: &mut impl Write,
 ) -> Result<()> {
     haitaka::extended::set_iteration_stop_factor(args.iteration_stop_factor);
+    set_json_pruning(
+        JsonPruning::parse_for(&args.pruning, Some(Selected::NAME)).map_err(|e| anyhow!(e))?,
+    );
+    // Each game starts with an empty table, so chunks stay reproducible.
+    put_kept_table(None);
     let mut rng = if args.board_compatible {
         StdRng::seed_from_u64(args.seed ^ u64::from(index).wrapping_mul(0x9e37_79b9_7f4a_7c15))
     } else {
@@ -303,6 +313,12 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     }
     if args.adjudicate_score != 3000 {
         settings["adjudicateScore"] = json!(args.adjudicate_score);
+    }
+    // Absent when `none`, so runs written before the option keep matching.
+    let pruning =
+        JsonPruning::parse_for(&args.pruning, Some(Selected::NAME)).map_err(|e| anyhow!(e))?;
+    if pruning != JsonPruning::default() {
+        settings["pruning"] = json!(pruning.to_string());
     }
     let _lock = run_directory(&args.output, &settings)?;
     let initial = CompiledGame::parse(&start_position_json()).map_err(|e| anyhow!(e))?;
