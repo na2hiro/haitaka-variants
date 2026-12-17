@@ -8,7 +8,27 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use instant::Instant;
 use serde::Serialize;
 use std::cell::Cell;
-use std::collections::HashMap;
+
+/// Search tables key by hashes or small indices; SipHash is wasted work there.
+#[derive(Clone, Copy, Default)]
+struct MixHasher(u64);
+impl core::hash::Hasher for MixHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+type HashMap<K, V> = std::collections::HashMap<K, V, core::hash::BuildHasherDefault<MixHasher>>;
 
 thread_local! {
     static ITERATION_STOP_FACTOR: Cell<u32> = const { Cell::new(0) };
@@ -409,10 +429,10 @@ fn new_search<M>(
         polls: 0,
         cancel,
         stats: SearchStats::default(),
-        tt: HashMap::new(),
+        tt: HashMap::default(),
         pruning,
         killers: Vec::new(),
-        history: HashMap::new(),
+        history: HashMap::default(),
         null_plies: Vec::new(),
         root_partial: None,
     }
