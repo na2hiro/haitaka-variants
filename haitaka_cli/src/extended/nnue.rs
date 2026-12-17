@@ -5,6 +5,7 @@ use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
 use haitaka::extended::compiled::{CompiledGame, Selected, start_position_json};
+use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,13 @@ pub struct MatchArgs {
     /// Search the candidate without the decided-endgame score (experiments).
     #[arg(long)]
     candidate_no_mop_up: bool,
+    /// JSON search options for the candidate (`none`, `all`, or a list such as
+    /// `poskey,order,lmr`).
+    #[arg(long, default_value = "none")]
+    candidate_pruning: String,
+    /// JSON search options for the opponent.
+    #[arg(long, default_value = "none")]
+    opponent_pruning: String,
 }
 
 pub fn layout() -> Result<()> {
@@ -370,8 +378,17 @@ fn timed_game(
 ) -> Result<MatchGame> {
     let mut plies = 6;
     let mut search: [MatchSearch; 2] = Default::default();
+    let pruning = [
+        JsonPruning::parse(&args.candidate_pruning).map_err(|e| anyhow!(e))?,
+        JsonPruning::parse(&args.opponent_pruning).map_err(|e| anyhow!(e))?,
+    ];
+    // Each player keeps its own table between its moves (`keeptt`).
+    let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
     while plies < args.max_plies {
         let is_candidate = game.side_to_move() == candidate_side;
+        let seat = usize::from(!is_candidate);
+        set_json_pruning(pruning[seat]);
+        put_kept_table(tables[seat].take());
         let model = if is_candidate {
             Some(candidate)
         } else {
@@ -393,6 +410,7 @@ fn timed_game(
             game.search(100, timeout, nodes)
         }
         .map_err(|e| anyhow!(e))?;
+        tables[seat] = take_kept_table();
         let Some(mv) = result.best_move else { break };
         let counters = &mut search[usize::from(!is_candidate)];
         counters.moves += 1;
@@ -422,6 +440,15 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     });
     if args.nodes_per_move > 0 {
         settings["nodesPerMove"] = args.nodes_per_move.into();
+    }
+    for (name, spec) in [
+        ("candidatePruning", &args.candidate_pruning),
+        ("opponentPruning", &args.opponent_pruning),
+    ] {
+        let spec = JsonPruning::parse(spec).map_err(|e| anyhow!(e))?;
+        if spec != JsonPruning::default() {
+            settings[name] = spec.to_string().into();
+        }
     }
     let _lock = run_directory(&args.output, &settings)?;
     let initial = CompiledGame::parse(&start_position_json()).map_err(|e| anyhow!(e))?;
