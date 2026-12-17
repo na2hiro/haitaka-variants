@@ -5,6 +5,7 @@ use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
 use haitaka::extended::compiled::{CompiledGame, Selected, start_position_json};
+use haitaka::extended::classical::ClassicalRule;
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
