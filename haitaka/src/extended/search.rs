@@ -41,10 +41,14 @@ pub struct JsonPruning {
     /// Null move pruning where the game supports a null move. Not in `all`
     /// (the bundle screened first); name it to add it.
     pub nmp: bool,
+    /// Play a root move that beat the first move in an interrupted
+    /// iteration instead of the last completed iteration's move. Not in `all`.
+    pub partial: bool,
 }
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 6] = ["poskey", "keeptt", "order", "lmr", "rfp", "nmp"];
+    pub const NAMES: [&'static str; 7] =
+        ["poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial"];
     pub const ALL: Self = Self {
         poskey: true,
         keeptt: true,
@@ -52,6 +56,7 @@ impl JsonPruning {
         lmr: true,
         rfp: true,
         nmp: false,
+        partial: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -61,6 +66,7 @@ impl JsonPruning {
             "lmr" => &mut self.lmr,
             "rfp" => &mut self.rfp,
             "nmp" => &mut self.nmp,
+            "partial" => &mut self.partial,
             _ => return None,
         })
     }
@@ -383,6 +389,8 @@ struct Search<'a, M> {
     history: HashMap<u32, i32>,
     /// `null_plies[ply]`: the move into `ply` was a null move.
     null_plies: Vec<bool>,
+    /// With `partial`: the root move that beat the first one in this iteration.
+    root_partial: Option<M>,
 }
 
 fn new_search<M>(
@@ -406,6 +414,7 @@ fn new_search<M>(
         killers: Vec::new(),
         history: HashMap::new(),
         null_plies: Vec::new(),
+        root_partial: None,
     }
 }
 
@@ -751,7 +760,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 g.pop();
                 result
             },
-            |_, _, _| Ok(()),
+            |search, mv, update| {
+                if ply == 0 && pruning.partial && update.improved && update.number > 1 {
+                    search.root_partial = Some(mv);
+                }
+                Ok(())
+            },
         );
         let Ok(result) = result else {
             return (0, None);
@@ -849,8 +863,12 @@ pub(super) fn search_position<G: SearchGame>(
             {
                 break;
             }
+            search.root_partial = None;
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
+                if let Some(mv) = search.root_partial {
+                    completed_move = Some(mv);
+                }
                 break;
             }
             score = v;
