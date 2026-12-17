@@ -4,6 +4,13 @@ use super::search::SearchGame;
 use super::*;
 use serde::{Deserializer, Serializer};
 
+mod move_effects;
+pub use move_effects::{EffectNifu, MoveEffect};
+#[cfg(feature = "side-effect-rules")]
+mod side_effect_rules;
+#[cfg(feature = "side-effect-rules")]
+pub use side_effect_rules::*;
+
 pub const PROTOCOL: &str = "haitaka-json-v3";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +68,15 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const INITIAL_SIDE: u8 = 0;
     const TRY: bool = false;
     const FORCE_CAPTURE: bool = false;
+    /// Effects execute in declaration order within each move phase. They use
+    /// standard 9×9 shogi piece IDs, atoms and tracked piece bitboards.
+    const MOVE_EFFECTS: &'static [MoveEffect] = &[];
+    const EFFECT_NIFU: EffectNifu = EffectNifu::Destination;
+    const ALLOW_DEAD_DROPS: bool = false;
+    fn effect_loser(_state: &Self::State) -> Option<u8> {
+        None
+    }
+    fn set_effect_loser(_state: &mut Self::State, _loser: Option<u8>) {}
     /// Canonical physical reserve consumed when either face is dropped.
     fn drop_hand(id: PieceId) -> PieceId {
         id
@@ -341,6 +357,9 @@ struct Scratch<R: CaptureRoyalRule> {
     /// The royal source square and `classical_royal_map` result.
     royal_map: Option<(usize, <R::Geometry as BoardGeometry>::Bits)>,
     targets: Vec<usize>,
+    has_nifu: Option<bool>,
+    /// Epoxy membership is shared by all destinations from the current source.
+    epoxy_group: Option<<R::Geometry as BoardGeometry>::Bits>,
 }
 /// Whether the side to move has a royal attacked, ignoring capture support,
 /// and its pin candidates.
@@ -473,6 +492,11 @@ impl<R: ClassicalRule> Position<R> {
     }
     /// Apply `mv` to this position in place.
     fn classical_play(&mut self, mv: ClassicalMove<R>) {
+        if !R::MOVE_EFFECTS.is_empty() {
+            let legal = self.play_with_effects::<true>(mv, None);
+            debug_assert!(legal);
+            return;
+        }
         let next = self;
         match mv {
             ClassicalMove::Move {
@@ -672,6 +696,9 @@ impl<R: ClassicalRule> Position<R> {
         false
     }
     fn classical_attacked(&self, color: u8) -> bool {
+        if R::NEUTRAL_PIECE.is_some() || R::MOVE_EFFECTS.contains(&MoveEffect::Epoxy) {
+            return self.effect_attacked(color);
+        }
         let attacked = self.classical_attacked_direct(color);
         #[cfg(test)]
         assert_eq!(attacked, self.attacked(color));
@@ -858,6 +885,8 @@ impl<R: ClassicalRule> Position<R> {
                 board: None,
                 royal_map: None,
                 targets: Vec::new(),
+                has_nifu: None,
+                epoxy_group: None,
             },
             stop,
         )
@@ -870,6 +899,9 @@ impl<R: ClassicalRule> Position<R> {
         scratch: &mut Scratch<R>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<bool> {
+        if !R::MOVE_EFFECTS.is_empty() {
+            return Some(self.effect_move_legal(mv, scratch));
+        }
         // Callers poll `stop` per piece; candidates are cheap to validate.
         // For check-free rules, legal generation has already validated every
         // hop/capture. Own file counts change only at the mover's start/end.
@@ -1152,6 +1184,7 @@ impl<R: ClassicalRule> Position<R> {
             board,
             royal_map,
             targets,
+            ..
         } = scratch;
         let next = board.get_or_insert_with(|| self.clone());
         let map = if R::CHECK
@@ -1284,7 +1317,7 @@ impl<R: ClassicalRule> Position<R> {
         keep: Option<&dyn Fn(ClassicalMove<R>) -> bool>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
-        if self.capture_outcome() != Outcome::ONGOING || limit == 0 {
+        if self.classical_capture_outcome() != Outcome::ONGOING || limit == 0 {
             return Some(vec![]);
         }
         let mut out = Vec::with_capacity(limit.min(64));
@@ -1301,6 +1334,8 @@ impl<R: ClassicalRule> Position<R> {
             board: None,
             royal_map: None,
             targets: Vec::new(),
+            has_nifu: None,
+            epoxy_group: None,
         };
         let mut pieces = self.occupied[self.side as usize];
         let mut targets = Vec::with_capacity(32);
@@ -1315,7 +1350,13 @@ impl<R: ClassicalRule> Position<R> {
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
             targets.clear();
-            self.geometric_targets_into(from, c, false, &mut targets);
+            if !R::MOVE_EFFECTS.is_empty() {
+                scratch.epoxy_group = matches!(R::MOVE_EFFECTS, [MoveEffect::Epoxy])
+                    .then(|| self.epoxied(from));
+                self.effect_targets::<TACTICAL>(from, c, scratch.epoxy_group, &mut targets);
+            } else {
+                self.geometric_targets_into(from, c, false, &mut targets);
+            }
             if TACTICAL && !R::LION && Self::def(c).promotion.is_none() {
                 // Only captures can pass `keep` for a piece that never promotes.
                 targets.retain(|&to| self.cells[to].is_some());
@@ -1323,7 +1364,8 @@ impl<R: ClassicalRule> Position<R> {
             // `stop` is polled once per piece; node counts cannot change mid-generation.
             for &to in &targets {
                 if (must_capture && self.cells[to].is_none())
-                    || !self.classical_capture_allowed(self, from, to, None)
+                    || (R::MOVE_EFFECTS.is_empty()
+                        && !self.classical_capture_allowed(self, from, to, None))
                 {
                     continue;
                 }
@@ -1425,6 +1467,7 @@ impl<R: ClassicalRule> Position<R> {
             }
         }
         if R::Hands::ENABLED && !must_capture && !TACTICAL {
+            scratch.epoxy_group = None;
             for id in 0..R::PIECES.len() {
                 let id = PieceId(id as u16);
                 if !R::droppable(id) || self.hands.count(self.side, R::drop_hand(id)) == 0 {
@@ -1437,7 +1480,7 @@ impl<R: ClassicalRule> Position<R> {
                 let mut empty = self.occupied[0].union(self.occupied[1]).complement();
                 while let Some(to) = empty.first() {
                     empty = empty.without(to);
-                    if self.relative_rank(to, self.side) < def.dead_ranks {
+                    if !R::ALLOW_DEAD_DROPS && self.relative_rank(to, self.side) < def.dead_ranks {
                         continue;
                     }
                     if self.classical_append(
@@ -1454,9 +1497,14 @@ impl<R: ClassicalRule> Position<R> {
                 }
             }
         }
-        // Equal moves are identical, so an unstable sort gives the same list.
-        out.sort_unstable();
-        out.dedup();
+        // Effect rules only emit single hops from increasing sources to
+        // increasing destinations, then drops in piece ID and square order.
+        if R::MOVE_EFFECTS.is_empty() {
+            out.sort_unstable();
+            out.dedup();
+        } else {
+            debug_assert!(out.windows(2).all(|pair| pair[0] < pair[1]));
+        }
         Some(out)
     }
 }
@@ -1589,7 +1637,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
     }
     fn basic_outcome(&self) -> Outcome {
         let p = self.current();
-        let captured = p.capture_outcome();
+        let captured = p.classical_capture_outcome();
         if captured != Outcome::ONGOING {
             return captured;
         }
@@ -1775,7 +1823,11 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let keep = |m: ClassicalMove<R>| self.capture_value(m) != 0 || m.promotes();
         let moves = self
             .current()
-            .classical_moves_where::<true>(usize::MAX, Some(&keep), stop)?;
+            .classical_moves_where::<true>(
+                usize::MAX,
+                R::MOVE_EFFECTS.is_empty().then_some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+                stop,
+            )?;
         #[cfg(test)]
         {
             let mut all = self.paths(usize::MAX, &mut || false).unwrap();
@@ -1856,7 +1908,17 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "lortap",
     feature = "shishio",
     feature = "hono-shishi",
-    feature = "nigyoku"
+    feature = "nigyoku",
+    feature = "gravity",
+    feature = "coin",
+    feature = "kiruke",
+    feature = "reversi",
+    feature = "anti-kiruke",
+    feature = "donden-gaeshi",
+    feature = "underwater",
+    feature = "nuclear",
+    feature = "epoxy",
+    feature = "atomic",
 ))]
 pub mod compiled {
     use super::*;
@@ -1941,6 +2003,27 @@ pub mod compiled {
     pub type Selected = HonoShishi;
     #[cfg(feature = "nigyoku")]
     pub type Selected = Nigyoku;
+
+    #[cfg(feature = "gravity")]
+    pub type Selected = Gravity;
+    #[cfg(feature = "coin")]
+    pub type Selected = Coin;
+    #[cfg(feature = "kiruke")]
+    pub type Selected = Kiruke;
+    #[cfg(feature = "reversi")]
+    pub type Selected = Reversi;
+    #[cfg(feature = "anti-kiruke")]
+    pub type Selected = AntiKiruke;
+    #[cfg(feature = "donden-gaeshi")]
+    pub type Selected = DondenGaeshi;
+    #[cfg(feature = "underwater")]
+    pub type Selected = Underwater;
+    #[cfg(feature = "nuclear")]
+    pub type Selected = Nuclear;
+    #[cfg(feature = "epoxy")]
+    pub type Selected = Epoxy;
+    #[cfg(feature = "atomic")]
+    pub type Selected = Atomic;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;

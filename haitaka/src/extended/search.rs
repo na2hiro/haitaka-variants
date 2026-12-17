@@ -12,29 +12,34 @@ use std::collections::HashMap;
 /// `moves` stably sorted by descending priority: the hash move, then
 /// captures by value, then promotions. Most moves score zero, so only the
 /// scored ones are sorted and the rest keep their generated order.
-fn by_priority<G: SearchGame>(g: &G, moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
+fn by_priority<G: SearchGame>(g: &G, mut moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
     let mut scored = Vec::new();
-    let mut zero = Vec::with_capacity(moves.len());
-    for m in moves {
+    let mut zeros = 0;
+    for i in 0..moves.len() {
+        let m = moves[i];
         let priority = if Some(m) == best { 100000 } else { 0 }
             + g.capture_value(m) * 10
             + if G::promotion(m) { 500 } else { 0 };
         if priority == 0 {
-            zero.push(m);
+            moves[zeros] = m;
+            zeros += 1;
         } else {
             scored.push((priority, m));
         }
     }
-    if scored.is_empty() {
-        return zero;
-    }
     scored.sort_by_key(|&(priority, _)| core::cmp::Reverse(priority));
-    let negative = scored.partition_point(|&(priority, _)| priority > 0);
-    let mut out = Vec::with_capacity(scored.len() + zero.len());
-    out.extend(scored[..negative].iter().map(|&(_, m)| m));
-    out.extend(zero);
-    out.extend(scored[negative..].iter().map(|&(_, m)| m));
-    out
+    let positives = scored.partition_point(|&(priority, _)| priority > 0);
+    if positives != 0 {
+        moves.copy_within(..zeros, positives);
+    }
+    let (before, after) = scored.split_at(positives);
+    for (slot, &(_, mv)) in moves[..positives].iter_mut().zip(before) {
+        *slot = mv;
+    }
+    for (slot, &(_, mv)) in moves[positives + zeros..].iter_mut().zip(after) {
+        *slot = mv;
+    }
+    moves
 }
 pub(super) trait SearchGame {
     type Move: Copy + Eq + Serialize;
@@ -236,9 +241,6 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return 0;
         };
         for mv in by_priority(g, moves, None) {
-            if g.capture_value(mv) == 0 && !G::promotion(mv) {
-                continue;
-            }
             g.push(mv);
             let (child_alpha, child_beta) = window.child_window();
             let v = -self.qsearch(g, child_alpha, child_beta, left - 1, ply + 1);

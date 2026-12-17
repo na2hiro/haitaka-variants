@@ -300,7 +300,17 @@ const _: () = assert!(
         + cfg!(feature = "lortap") as u8
         + cfg!(feature = "shishio") as u8
         + cfg!(feature = "hono-shishi") as u8
-        + cfg!(feature = "nigyoku") as u8)
+        + cfg!(feature = "nigyoku") as u8
+        + cfg!(feature = "gravity") as u8
+        + cfg!(feature = "coin") as u8
+        + cfg!(feature = "kiruke") as u8
+        + cfg!(feature = "reversi") as u8
+        + cfg!(feature = "anti-kiruke") as u8
+        + cfg!(feature = "donden-gaeshi") as u8
+        + cfg!(feature = "underwater") as u8
+        + cfg!(feature = "nuclear") as u8
+        + cfg!(feature = "epoxy") as u8
+        + cfg!(feature = "atomic") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );
