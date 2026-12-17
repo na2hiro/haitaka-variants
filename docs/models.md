@@ -120,6 +120,9 @@ the rule feature plus `classical-nnue`, for example
 carries a hash of the rule's feature layout, so a net only loads into its own rule.
 These rules had only the handcrafted evaluation before, so the net becomes Shogitter's
 default. The training record is [nnue-json-rules-results.md](nnue-json-rules-results.md).
+Shoshogi now runs on the same engine (its Shogitter API stays JSON v1). Rules without
+drops (Shoshogi, Washogi, Heian-dai) judge decided endgames with a mop-up score for both
+evaluators; Kaku opts out because its colour-bound bishops make a piece lead indecisive.
 
 | Rule | Version | Model | Training run | Bytes | SHA-256 | vs handcrafted (100 ms/move, 1,024-ply cap) |
 |---|---|---|---|---:|---|---:|
@@ -129,6 +132,7 @@ default. The training record is [nnue-json-rules-results.md](nnue-json-rules-res
 | 取る一手将棋 (`toruichi`, 28) | v1.3 | `toruichi-v1.3` | kf3 | 1,351,260 | `ecf1d63b66aa6782a511a6be9d8b7ef2aec4dd0ffd755f88eb560e8b7c2ee38c` | +93 |
 | 取らず銀 (`torazu-gin`, 30) | v1.3 | `torazu-gin-v1.3` | kf3 | 1,520,990 | `b8865e52f4d47cd99fe6fe938c0d7c7c24153eb88af1801792e6c6f756e43aee` | +358 |
 | 相取らず銀 (`ai-torazu-gin`, 31) | v1.4 | `ai-torazu-gin-v1.4` | kf4 | 1,351,265 | `93cc152660608f79a1362979a5ea04915fb7a7dc0d2329a77e2a7bcd7fce6184` | +552 |
+| 小将棋 (`shoshogi`, 43) | v1.3 | `shoshogi-v1.3` | kf3 | 1,486,172 | `c579bb931430ebb1b0ca81d1ba31cc929a56baf818e9ff3b89cfc1bd53ec0967` | +280 |
 | 京将棋(左京配置) (`kyo-left`, 44) | v1.3 | `kyo-left-v1.3` | kf3 | 2,082,396 | `69fc789578a379f245f350d940d5a4b32eff71cfb51ba60a0fbe43b7e5637df1` | +249 |
 | 京将棋(右京配置) (`kyo-right`, 45) | v1.3 | `kyo-right-v1.3` | kf3 | 2,082,397 | `853a0525c4e27e36cbbbba38af4ec6131ff11710587077a07ece7516729ed8fe` | +212 |
 | 小京将棋(左京配置) (`sho-kyo-left`, 46) | v1.3 | `sho-kyo-left-v1.3` | kf3 | 1,527,520 | `ceb2669198a91582bc7f0bd51ab84b9748cca62f990cc720adf4e4164a7f6ffb` | +304 |
