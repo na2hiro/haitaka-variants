@@ -2,6 +2,7 @@
 
 2026-12-17 に、JSON 系エンジン（`haitaka/src/extended/search.rs` の共通探索。v1 小将棋、v2 中将棋、v3 古典系、v4/v5 大型）に
 Board 系と同じ方向の枝刈りを入れ、ルールごとに強さを測った。Board 系の結果は `README.md`（Board 系ブランチ）にある。
+新しいルールや追加学習のときの手順は [training-guide.md](training-guide.md)。
 
 ## 結論
 
