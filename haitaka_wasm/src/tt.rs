@@ -104,7 +104,7 @@ pub struct TtData {
     pub best_move: Option<Move>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 struct TtEntry {
     key16: u16,
@@ -199,7 +199,7 @@ impl Default for TtEntry {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(C, align(32))]
 struct Cluster {
     entries: [TtEntry; CLUSTER_SIZE],
@@ -234,6 +234,9 @@ pub struct TtProbe {
 pub struct TranspositionTable {
     clusters: Vec<Cluster>,
     generation: u8,
+    /// Clusters changed since the last `clear`, so a clear after a small
+    /// search resets only those. `None` once too many to list: clear all.
+    touched: Option<Vec<u32>>,
 }
 
 impl TranspositionTable {
@@ -241,6 +244,7 @@ impl TranspositionTable {
         let mut table = Self {
             clusters: Vec::new(),
             generation: 0,
+            touched: Some(Vec::new()),
         };
         table.resize(size_mb.max(MIN_HASH_MB).min(MAX_HASH_MB));
         table
@@ -252,11 +256,38 @@ impl TranspositionTable {
         let cluster_count = (bytes / std::mem::size_of::<Cluster>()).max(2) & !1;
         self.clusters = vec![Cluster::empty(); cluster_count.max(2)];
         self.generation = 0;
+        self.touched = Some(Vec::new());
     }
 
     pub fn clear(&mut self) {
-        self.clusters.fill(Cluster::empty());
+        match self.touched.take() {
+            Some(mut touched) => {
+                for &index in &touched {
+                    self.clusters[index as usize] = Cluster::empty();
+                }
+                touched.clear();
+                self.touched = Some(touched);
+            }
+            None => {
+                self.clusters.fill(Cluster::empty());
+                self.touched = Some(Vec::new());
+            }
+        }
         self.generation = 0;
+        #[cfg(test)]
+        assert!(self.clusters.iter().all(|c| *c == Cluster::empty()));
+    }
+
+    /// Record that cluster `index` may differ from `Cluster::empty()`.
+    #[inline]
+    fn touch(&mut self, index: usize) {
+        if let Some(touched) = &mut self.touched {
+            if touched.len() >= self.clusters.len() / 16 {
+                self.touched = None;
+            } else {
+                touched.push(index as u32);
+            }
+        }
     }
 
     pub fn new_search(&mut self) {
@@ -272,6 +303,8 @@ impl TranspositionTable {
             let entry = &mut cluster.entries[slot];
             if entry.key16 == key16 {
                 entry.gen_bound8 = self.generation | (entry.gen_bound8 & (GENERATION_DELTA - 1));
+                let entry = *entry;
+                self.touch(index);
                 return TtProbe {
                     found: entry.is_occupied(),
                     data: entry.is_occupied().then(|| entry.read()),
@@ -311,6 +344,7 @@ impl TranspositionTable {
         best_move: Option<Move>,
         eval: i32,
     ) -> (bool, bool) {
+        self.touch(probe.index);
         let entry = &mut self.clusters[probe.index].entries[probe.slot];
         let collision = entry.is_occupied() && entry.key16 != key as u16;
         let stored = entry.save(

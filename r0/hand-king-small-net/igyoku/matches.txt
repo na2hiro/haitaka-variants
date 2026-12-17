@@ -1,0 +1,10 @@
+igyoku hc-vs-sfnn games 512 A score 0.3203 W-L-D 164 348 0 pairedElo -130.7 [-160.8, -100.6] fallbacks A/B 0 0 nps A/B 406292/148957 depth A/B 10 9
+igyoku kf1-vs-hc games 512 A score 0.6797 W-L-D 348 164 0 pairedElo 130.7 [98.8, 162.6] fallbacks A/B 0 0 nps A/B 595041/493549 depth A/B 12 11
+igyoku kf2-vs-hc games 512 A score 0.7070 W-L-D 362 150 0 pairedElo 153.0 [121.2, 184.9] fallbacks A/B 0 0 nps A/B 653352/465594 depth A/B 9 9
+igyoku kf2-vs-kf1 games 512 A score 0.6797 W-L-D 348 164 0 pairedElo 130.7 [100.6, 160.8] fallbacks A/B 0 0 nps A/B 705512/604174 depth A/B 27 26
+igyoku kf3-vs-hc games 512 A score 0.8242 W-L-D 422 90 0 pairedElo 268.4 [228.8, 308.1] fallbacks A/B 0 0 nps A/B 664079/477066 depth A/B 9 10
+igyoku kf3-vs-kf2 games 512 A score 0.6211 W-L-D 317 193 2 pairedElo 85.9 [56.4, 115.3] fallbacks A/B 0 0 nps A/B 652621/649036 depth A/B 11 11
+igyoku kf4-vs-hc games 512 A score 0.8213 W-L-D 420 91 1 pairedElo 264.9 [227.4, 302.5] fallbacks A/B 0 0 nps A/B 691471/471950 depth A/B 9 9
+igyoku kf4-vs-kf3 games 512 A score 0.5850 W-L-D 299 212 1 pairedElo 59.6 [30.3, 88.9] fallbacks A/B 0 0 nps A/B 691420/655125 depth A/B 8 9
+igyoku kf4-vs-sfnn games 512 A score 0.7129 W-L-D 365 147 0 pairedElo 158.0 [126.0, 190.0] fallbacks A/B 0 0 nps A/B 634697/252402 depth A/B 9 9
+igyoku kf4-vs-sfnn-x1.73 games 512 A score 0.6270 W-L-D 321 191 0 pairedElo 90.2 [59.4, 120.9] fallbacks A/B 0 0 nps A/B 604559/239229 depth A/B 9 9

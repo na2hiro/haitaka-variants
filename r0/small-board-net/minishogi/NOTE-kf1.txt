@@ -1,0 +1,1 @@
+kf1 retrained at L1=128 on ubuntu from feat/g1.feat (same settings; the earlier L1=256 kf1 is kf1-l256, the teacher of g2)

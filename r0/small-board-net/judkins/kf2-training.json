@@ -1,0 +1,93 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf2",
+  "l1": 128,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "judkins",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 17408,
+  "max_steps": 17408,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 16384,
+ "bestValLoss": 0.0008687132561883642,
+ "nnueBytes": 343791,
+ "trainRows": 10805145,
+ "valRows": 51222,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.0017888480667862681,
+   "valMae": 511.62664480106207
+  },
+  {
+   "epoch": 7,
+   "step": 4096,
+   "trainLoss": 0.0012677041161026636,
+   "valLoss": 0.0009380321285519858,
+   "valMae": 385.9289270235446,
+   "lr": 0.00131508386847041,
+   "elapsedSec": 116.76587677001953
+  },
+  {
+   "epoch": 13,
+   "step": 8192,
+   "trainLoss": 0.0009707604670552428,
+   "valLoss": 0.0008941716027929844,
+   "valMae": 374.6393932294717,
+   "lr": 0.0008463012614866996,
+   "elapsedSec": 234.7347116470337
+  },
+  {
+   "epoch": 19,
+   "step": 12288,
+   "trainLoss": 0.0009289963167589121,
+   "valLoss": 0.0008720316917350115,
+   "valMae": 368.1192358752099,
+   "lr": 0.00034002508528170296,
+   "elapsedSec": 352.7182037830353
+  },
+  {
+   "epoch": 25,
+   "step": 16384,
+   "trainLoss": 0.0009116962726665179,
+   "valLoss": 0.0008687132561883642,
+   "valMae": 366.56177033306,
+   "lr": 6.23859411511272e-05,
+   "elapsedSec": 470.5526828765869
+  },
+  {
+   "epoch": 27,
+   "step": 17408,
+   "trainLoss": 0.0009070865225453417,
+   "valLoss": 0.0008690438876138888,
+   "valMae": 367.070282300574,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 500.03034591674805
+  }
+ ]
+}

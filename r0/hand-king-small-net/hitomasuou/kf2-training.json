@@ -1,0 +1,84 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf2",
+  "l1": 256,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "hitomasuou",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 16384,
+  "max_steps": 16384,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 12288,
+ "bestValLoss": 0.0004600397330290355,
+ "nnueBytes": 1133679,
+ "trainRows": 10090339,
+ "valRows": 89632,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.0009452825248108758,
+   "valMae": 313.04747188504103
+  },
+  {
+   "epoch": 7,
+   "step": 4096,
+   "trainLoss": 0.0005220430144561305,
+   "valLoss": 0.00047995346272563757,
+   "valMae": 238.32112415208854,
+   "lr": 0.001292360202202381,
+   "elapsedSec": 739.2740700244904
+  },
+  {
+   "epoch": 14,
+   "step": 8192,
+   "trainLoss": 0.00033894212955232206,
+   "valLoss": 0.0004648137801905023,
+   "valMae": 230.93344452873973,
+   "lr": 0.0007794411153113167,
+   "elapsedSec": 1653.2215838432312
+  },
+  {
+   "epoch": 20,
+   "step": 12288,
+   "trainLoss": 0.00030477886536317556,
+   "valLoss": 0.0004600397330290355,
+   "valMae": 226.94899143163155,
+   "lr": 0.0002638863553543706,
+   "elapsedSec": 2321.9446852207184
+  },
+  {
+   "epoch": 27,
+   "step": 16384,
+   "trainLoss": 0.00028866266355720427,
+   "valLoss": 0.0004610276782851279,
+   "valMae": 226.1905178953945,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 2872.4045979976654
+  }
+ ]
+}

@@ -1,0 +1,8 @@
+# kf1 width comparison on ubuntu (Intel, 4 threads), same g1 data and training settings.
+# 100 ms/move, startpos + 6 random plies, both colors. A = the net, B = handcrafted.
+L1=256 seed23 games 512 W-L-D 307 203 2 pairedElo 71.6 [52.9, 90.2] nps A/B 213955/317305
+L1=128 seed23 games 512 W-L-D 317 193 2 pairedElo 85.9 [66.1, 105.6] nps A/B 257247/320468
+L1=128 seed24 games 1024 W-L-D 644 380 0 pairedElo 91.6 [76.7, 106.6] nps A/B 255144/317096
+L1=256 seed24 games 1024 W-L-D 630 393 1 pairedElo 81.9 [67.9, 95.9] nps A/B 212700/314327
+# kf2 trained with a WDL target (score weight 0.7) vs the adopted Huber kf2, on ubuntu, seed 23:
+kf2-wdl-vs-kf2 games 512 W-L-D 266 246 0 pairedElo 13.6 [-3.6, 30.8]

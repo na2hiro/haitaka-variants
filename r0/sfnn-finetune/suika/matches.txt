@@ -1,0 +1,4 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+sk-sk1-s1024-vs-sfnn rules/suika/runs/sk1/step001024 sfnn games 512 A score 0.6846 W-L-D 346 157 9 pairedElo 134.6 [103.5, 165.7] fallbacks A/B 0 0 nps A/B 42676/37443 depth A/B 64 64
+sk-sk1-s1024-vs-kf4 rules/suika/runs/sk1/step001024 kf4 games 512 A score 0.8340 W-L-D 427 85 0 pairedElo 280.4 [241.1, 319.7] fallbacks A/B 0 0 nps A/B 45172/391402 depth A/B 64 255
+sk-sk1-s1024-vs-hc rules/suika/runs/sk1/step001024 hc games 512 A score 0.8633 W-L-D 442 70 0 pairedElo 320.1 [276.8, 363.4] fallbacks A/B 0 0 nps A/B 45258/252478 depth A/B 64 145

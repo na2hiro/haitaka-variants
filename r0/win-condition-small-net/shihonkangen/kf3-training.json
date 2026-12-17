@@ -1,0 +1,111 @@
+{
+ "args": {
+  "cmd": "train",
+  "train": "feat/g1.feat,feat/g2.feat,feat/g3.feat",
+  "val": "feat/val.feat",
+  "out": "runs/kf3",
+  "l1": 256,
+  "epochs": 40,
+  "batch": 16384,
+  "lr": 0.0015,
+  "lr_floor": 0.0333,
+  "k": 1000.0,
+  "loss": "huber",
+  "wdl_lambda": 1.0,
+  "result_ignore": "",
+  "family": "king-free",
+  "rule": "shihonkangen",
+  "init": "nnue",
+  "init_checkpoint": null,
+  "optimizer": "ranger",
+  "ranger_dir": "/Users/na2hiro/smallnet",
+  "output_lr_mult": 0.1,
+  "warmup": 64,
+  "horizon": 25600,
+  "max_steps": 25600,
+  "eval_every": 4096,
+  "keep_every": 0,
+  "select_cap": 0,
+  "seed": 1,
+  "threads": 8,
+  "patience": 0,
+  "max_ply": null,
+  "max_abs_score": null
+ },
+ "bestStep": 20480,
+ "bestValLoss": 0.00046756057247612526,
+ "nnueBytes": 1133679,
+ "trainRows": 16659914,
+ "valRows": 88983,
+ "log": [
+  {
+   "epoch": 0,
+   "step": 0,
+   "valLoss": 0.00100863103747738,
+   "valMae": 318.85500039333357
+  },
+  {
+   "epoch": 5,
+   "step": 4096,
+   "trainLoss": 0.0005788903972572257,
+   "valLoss": 0.0005014841213406685,
+   "valMae": 241.57325556566985,
+   "lr": 0.0014126154564684849,
+   "elapsedSec": 469.2410418987274
+  },
+  {
+   "epoch": 9,
+   "step": 8192,
+   "trainLoss": 0.0003769586967123928,
+   "valLoss": 0.0004797212047473752,
+   "valMae": 233.5201442972253,
+   "lr": 0.0011667347934064837,
+   "elapsedSec": 938.246994972229
+  },
+  {
+   "epoch": 13,
+   "step": 12288,
+   "trainLoss": 0.00034598225154525153,
+   "valLoss": 0.00046984312014302287,
+   "valMae": 230.25191890585842,
+   "lr": 0.0008234619233295998,
+   "elapsedSec": 1407.0874528884888
+  },
+  {
+   "epoch": 17,
+   "step": 16384,
+   "trainLoss": 0.00032883802776240145,
+   "valLoss": 0.0004754459664244041,
+   "valMae": 230.34296438645583,
+   "lr": 0.00046813511470693086,
+   "elapsedSec": 1833.572590827942
+  },
+  {
+   "epoch": 21,
+   "step": 20480,
+   "trainLoss": 0.00031732570521114667,
+   "valLoss": 0.00046756057247612526,
+   "valMae": 228.52518458581977,
+   "lr": 0.00018908926735656533,
+   "elapsedSec": 2245.3644938468933
+  },
+  {
+   "epoch": 25,
+   "step": 24576,
+   "trainLoss": 0.00031041229049577623,
+   "valLoss": 0.0004704430409607312,
+   "valMae": 229.58577481091893,
+   "lr": 5.569569346824562e-05,
+   "elapsedSec": 2657.5476248264313
+  },
+  {
+   "epoch": 26,
+   "step": 25600,
+   "trainLoss": 0.0003084281119640764,
+   "valLoss": 0.0004684750080446254,
+   "valMae": 228.61376892215367,
+   "lr": 4.995000000000001e-05,
+   "elapsedSec": 2760.338896751404
+  }
+ ]
+}

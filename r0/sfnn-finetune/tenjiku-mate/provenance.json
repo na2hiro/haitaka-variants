@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "id": "tenjiku-mate-sfnn-v1.2",
+  "version": "1.2",
+  "rule": "tenjiku-mate",
+  "ruleId": 176,
+  "name": "つようら王11micro 追加学習（天竺将棋）",
+  "arch": "SFNN_ka2_2048_8_64_progress8",
+  "fvScale": 24,
+  "license": "MIT",
+  "base": {
+    "id": "tuyouraou11micro-20261001-epoch0010-7f9545dbf73b-a2d18f056463",
+    "nnSha256": "7f9545dbf73b87acf312146daabf59c4f17d0845c87d587fa19caed51707dddb",
+    "license": "MIT",
+    "sourcePageUrl": "https://yaneurao.fanbox.cc/posts/12761272",
+    "author": "やねうら王プロジェクト"
+  },
+  "training": {
+    "repository": "https://github.com/na2hiro/haitaka-variants",
+    "commit": "09e8efe",
+    "script": "scripts/sfnn_finetune.py train",
+    "run": "g2",
+    "step": 6144,
+    "args": {
+      "nn": "model/nn.bin",
+      "train": "feat/s1.sfeat,feat/s2.sfeat",
+      "val": "feat/val.sfeat",
+      "out": "runs/g2",
+      "steps": 6144,
+      "batch": 16384,
+      "lr": 0.0001,
+      "ft_lr": 3e-5,
+      "lr_floor": 0.05,
+      "warmup": 64,
+      "k": 600.0,
+      "lam": 1.0,
+      "anchor": 0.0,
+      "max_abs_score": null,
+      "eval_every": 1024,
+      "keep": [2048, 4096],
+      "seed": 1,
+      "threads": 8
+    },
+    "trainRows": 13068497,
+    "valRows": 159302,
+    "valLossStart": 0.005258969255712641,
+    "valLoss": 0.0034243266186865812,
+    "data": [
+      {
+        "name": "val",
+        "games": 1600,
+        "seed": 8888,
+        "positions": 159302,
+        "teacher": "tuyouraou11micro",
+        "teacherSha256": "sfnn:7f9545dbf73b87acf312146daabf59c4f17d0845c87d587fa19caed51707dddb:a2d18f0564639c945b5d6469e9b437cd64a526ad4fbcef02ab1d8f547d08e5f1"
+      },
+      {
+        "name": "s1",
+        "games": 64000,
+        "seed": 1001,
+        "positions": 6404119,
+        "teacher": "tuyouraou11micro",
+        "teacherSha256": "sfnn:7f9545dbf73b87acf312146daabf59c4f17d0845c87d587fa19caed51707dddb:a2d18f0564639c945b5d6469e9b437cd64a526ad4fbcef02ab1d8f547d08e5f1"
+      },
+      {
+        "name": "s2",
+        "games": 64000,
+        "seed": 2002,
+        "positions": 6664378,
+        "teacher": "previous fine-tuned net",
+        "teacherSha256": "sfnn:8e3d734cf6feec3925d578391862381474dd2fbdde8a75390da61d084da202da:a2d18f0564639c945b5d6469e9b437cd64a526ad4fbcef02ab1d8f547d08e5f1"
+      }
+    ]
+  },
+  "evaluation": {
+    "conditions": "512 games, 100 ms/move, 6 random opening plies, max 256 plies",
+    "vsSfnnMicro": {
+      "games": 512,
+      "wins": 322,
+      "losses": 186,
+      "draws": 4,
+      "pairedElo": 94.6,
+      "pairedElo95Ci": [63.8, 125.3]
+    },
+    "vsHandcrafted": {
+      "games": 512,
+      "wins": 504,
+      "losses": 8,
+      "draws": 0,
+      "pairedElo": 719.7,
+      "pairedElo95Ci": [599.1, 840.3]
+    },
+    "vsSmallNnueV1_4": {
+      "games": 512,
+      "wins": 496,
+      "losses": 16,
+      "draws": 0,
+      "pairedElo": 596.5,
+      "pairedElo95Ci": [500.6, 692.5]
+    }
+  },
+  "files": {
+    "nn": {
+      "path": "nn.bin",
+      "bytes": 3864625,
+      "sha256": "67f571005594d658be90d344052250d58b1a803d049ebb4d6e158df834e2139c"
+    },
+    "progress": {
+      "url": "/engines/haitaka/tuyouraou11micro/tuyouraou11micro-20261001-epoch0010-7f9545dbf73b-a2d18f056463/progress.bin",
+      "bytes": 1003104,
+      "sha256": "a2d18f0564639c945b5d6469e9b437cd64a526ad4fbcef02ab1d8f547d08e5f1"
+    }
+  }
+}

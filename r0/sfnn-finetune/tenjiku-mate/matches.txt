@@ -1,0 +1,5 @@
+# 512 games, 100 ms/move, 4 threads, seed 23, 6 random opening plies, max 256 plies (mba)
+g2-s6144-vs-sfnn runs/g2/step006144 sfnn games 512 A score 0.6328 W-L-D 322 186 4 pairedElo 94.6 [63.8, 125.3] fallbacks A/B 0 0 nps A/B 132486/111680 depth A/B 6 6
+g2-s6144-vs-f4 runs/g2/step006144 runs/f4/step004096 games 512 A score 0.5156 W-L-D 260 244 8 pairedElo 10.9 [-17.6, 39.3] fallbacks A/B 0 0 nps A/B 128260/128534 depth A/B 6 6
+g2-s6144-vs-hc runs/g2/step006144 hc games 512 A score 0.9844 W-L-D 504 8 0 pairedElo 719.7 [599.1, 840.3] fallbacks A/B 0 0 nps A/B 134588/260300 depth A/B 5 6
+g2-s6144-vs-kf4 runs/g2/step006144 kf4 games 512 A score 0.9688 W-L-D 496 16 0 pairedElo 596.5 [500.6, 692.5] fallbacks A/B 0 0 nps A/B 95055/214700 depth A/B 5 6

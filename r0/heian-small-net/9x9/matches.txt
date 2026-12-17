@@ -1,0 +1,12 @@
+# 100 ms/move, startpos + 6 random plies, both colors (seed 23), mba (M4)
+# max 256 plies, 512 games, before the mop-up term
+heian-9x9 kf1-vs-hc games 512 A score 0.5000 W-L-D 56 56 400 pairedElo 0.0 [-14.6, 14.6] fallbacks A/B 0 0 nps A/B 742744/774566 depth A/B 10 10
+# max 1024 plies, 256 games, before the mop-up term
+heian-9x9 kf2-vs-hc games 256 A score 0.6270 W-L-D 86 21 149 pairedElo 90.2 [62.5, 117.9] fallbacks A/B 0 0 nps A/B 472827/497168 depth A/B 11 11
+heian-9x9 kf3-vs-hc games 256 A score 0.6562 W-L-D 91 11 154 pairedElo 112.3 [87.2, 137.4] fallbacks A/B 0 0 nps A/B 517016/544429 depth A/B 255 11
+# max 1024 plies, 256 games, mop-up v1 (334a220: score + bonus)
+heian-9x9 kf3-vs-hc games 256 A score 0.6719 W-L-D 99 11 146 pairedElo 124.5 [100.4, 148.6] fallbacks A/B 0 0 nps A/B 507874/522467 depth A/B 11 12
+# max 1024 plies, 256 games, mop-up v2 (49cce17: decided endgames judged by material + mop-up), adopted
+heian-9x9 kf3-vs-hc games 256 A score 0.8984 W-L-D 224 20 12 pairedElo 378.7 [317.1, 440.3] fallbacks A/B 0 0 nps A/B 653307/681106 depth A/B 11 11
+# handcrafted with mop-up v2 (A) vs handcrafted at e4c5666 (B, external USI), max 1024 plies, 256 games
+heian-9x9 hcnew-vs-hcold games 256 A 69 - B 57 - draws 130 pairedElo 16.3 [-9.8, 42.4]

@@ -33,14 +33,14 @@ use movepick::{
 };
 pub use nnue::{
     DonorReceiverPairV2QuantizedRows, DonorReceiverPairV2Row, DonorReceiverPairV2Stats,
-    KING_FREE_A_BASE_FEATURES, KING_FREE_A_DONOR_SINGLE_FEATURE_NAME, KING_FREE_BUILD_FEATURES,
-    KING_FREE_BUILD_SUPPORTED, king_free_active_feature_indices,
-    KING_FREE_A_DONOR_SINGLE_FEATURES, KING_ZONE9_A_DONOR_SINGLE_FEATURE_NAME,
-    KING_ZONE9_A_DONOR_SINGLE_FEATURES, NNUE_OUTPUT_LAYER_HASH, NNUE_TRANSFORMER_OUTPUT_WIDTH,
-    NNUE_TRANSFORMER_WIDTH, NnueModel, NnuePositionState, R1_HALFKAV2_BASE_FEATURES,
-    R1_SENTINEL_CONSTRUCTION, R1ActiveFeatureIndices, R1InferenceTrace, R1SentinelNetwork,
-    collapse_donor_receiver_pair_v2, donor_receiver_pair_v2_active_rows,
-    donor_receiver_pair_v2_quantized_rows, donor_receiver_pair_v2_stats,
+    KING_FREE_A_BASE_FEATURES, KING_FREE_A_DONOR_SINGLE_FEATURE_NAME,
+    KING_FREE_A_DONOR_SINGLE_FEATURES, KING_FREE_BUILD_FEATURES, KING_FREE_BUILD_SUPPORTED,
+    KING_ZONE9_A_DONOR_SINGLE_FEATURE_NAME, KING_ZONE9_A_DONOR_SINGLE_FEATURES, NNUE_MAX_PIECES,
+    NNUE_OUTPUT_LAYER_HASH, NNUE_TRANSFORMER_OUTPUT_WIDTH, NNUE_TRANSFORMER_WIDTH, NnueModel,
+    NnuePositionState, R1_HALFKAV2_BASE_FEATURES, R1_SENTINEL_CONSTRUCTION, R1ActiveFeatureIndices,
+    R1InferenceTrace, R1SentinelNetwork, collapse_donor_receiver_pair_v2,
+    donor_receiver_pair_v2_active_rows, donor_receiver_pair_v2_quantized_rows,
+    donor_receiver_pair_v2_stats, king_free_active_feature_indices,
     king_free_donor_single_active_feature_indices, king_zone9_donor_single_active_feature_indices,
     migrate_donor_single_to_receiver_pair_v2, r1_donor_single_active_feature_indices,
 };
@@ -327,6 +327,7 @@ pub enum SearchEvalMode {
 pub struct SearchWorkspace {
     tt: TranspositionTable,
     ordering: SearchOrdering,
+    iteration_stop_factor: Option<u32>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -335,7 +336,18 @@ impl SearchWorkspace {
         Self {
             tt: TranspositionTable::default(),
             ordering: SearchOrdering::default(),
+            iteration_stop_factor: None,
         }
+    }
+
+    /// Node-budget searches in this workspace stop before an iteration that is
+    /// unlikely to finish: after depth `d` completes, depth `d + 1` starts only if
+    /// the nodes used so far plus `factor` times the nodes depth `d` took fit in
+    /// the budget. An unfinished iteration only changes the played move, never the
+    /// score, so self-play generation spends those nodes on a larger budget instead.
+    /// `None` (the default) searches until the budget runs out.
+    pub fn set_iteration_stop_factor(&mut self, factor: Option<u32>) {
+        self.iteration_stop_factor = factor;
     }
 }
 
@@ -1712,6 +1724,7 @@ fn search_board_with_node_budget_in_tt(
     tt: &mut TranspositionTable,
     ordering: &mut SearchOrdering,
     collect_training_trace: bool,
+    iteration_stop_factor: Option<u32>,
 ) -> Result<(NodeBudgetSearchSummary, Option<SearchTrainingTrace>), String> {
     let history = PositionHistory::new(board.clone());
     search_board_with_node_budget_in_tt_and_history(
@@ -1723,6 +1736,7 @@ fn search_board_with_node_budget_in_tt(
         tt,
         ordering,
         collect_training_trace,
+        iteration_stop_factor,
     )
 }
 
@@ -1736,6 +1750,7 @@ fn search_board_with_node_budget_in_tt_and_history(
     tt: &mut TranspositionTable,
     ordering: &mut SearchOrdering,
     collect_training_trace: bool,
+    iteration_stop_factor: Option<u32>,
 ) -> Result<(NodeBudgetSearchSummary, Option<SearchTrainingTrace>), String> {
     if max_nodes == 0 {
         return Err("node budget must be at least 1".to_string());
@@ -1798,10 +1813,19 @@ fn search_board_with_node_budget_in_tt_and_history(
         ));
     }
 
+    // Nodes used after the previous completed iteration and that iteration's cost.
+    let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     for depth in 1..=max_depth {
         if budget.counts().2 == max_nodes {
             interruption_reason = SearchInterruptionReason::NodeBudget;
             break;
+        }
+        if let Some(factor) = iteration_stop_factor {
+            let projected = u128::from(used_after_completed)
+                + u128::from(last_iteration_nodes) * u128::from(factor);
+            if completed_depth > 0 && projected > u128::from(max_nodes) {
+                break;
+            }
         }
         let execution =
             search_board_with_strategy_tt_ordering_qsearch_limits_node_budget_and_history(
@@ -1825,6 +1849,9 @@ fn search_board_with_node_budget_in_tt_and_history(
             best_score = execution.summary.best_score;
             completed_depth = depth;
             training_trace = execution.training_trace;
+            let used = budget.counts().2;
+            last_iteration_nodes = used - used_after_completed;
+            used_after_completed = used;
         } else {
             interruption_reason = execution.interruption_reason;
             completed_root_moves = execution.completed_root_moves;
@@ -1889,6 +1916,7 @@ fn search_board_with_node_budget_in_workspace(
         &mut workspace.tt,
         &mut workspace.ordering,
         collect_training_trace,
+        workspace.iteration_stop_factor,
     )
 }
 
@@ -2279,6 +2307,7 @@ impl UsiSession {
             &mut self.tt,
             &mut ordering,
             false,
+            None,
         );
         let Ok((summary, _)) = result else {
             return vec![
@@ -3181,6 +3210,7 @@ pub fn search_board_impl_handcrafted_with_node_budget_and_history_in_workspace(
         &mut workspace.tt,
         &mut workspace.ordering,
         false,
+        workspace.iteration_stop_factor,
     )
     .map(|(summary, _)| summary)
 }
@@ -3229,6 +3259,7 @@ pub fn search_board_impl_with_eval_mode_and_node_budget_and_history_in_workspace
         &mut workspace.tt,
         &mut workspace.ordering,
         false,
+        workspace.iteration_stop_factor,
     )
     .map(|(summary, _)| summary)
 }
@@ -3269,6 +3300,28 @@ pub fn search_board_impl_with_eval_mode_and_node_budget_and_training_trace_in_wo
         workspace,
         true,
     )
+}
+
+/// Fixed-node SFNN search, for self-play generation.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn search_board_impl_sfnn_with_node_budget_in_workspace(
+    board: &Board,
+    max_nodes: u64,
+    max_depth: u8,
+    model: Arc<SfnnModel>,
+    mode: SearchEvalMode,
+    workspace: &mut SearchWorkspace,
+) -> Result<NodeBudgetSearchSummary, String> {
+    search_board_with_node_budget_in_workspace(
+        board,
+        max_nodes,
+        max_depth,
+        EvaluationStrategy::Sfnn { model, mode },
+        workspace,
+        false,
+    )
+    .map(|(summary, _)| summary)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -3416,6 +3469,7 @@ pub fn r1d1_forced_interruption_observations() -> Result<Vec<R1d1FixtureObservat
             &mut tt,
             &mut ordering,
             true,
+            None,
         )?;
         observations.push(R1d1FixtureObservation {
             id,
@@ -4461,13 +4515,33 @@ fn evaluate_or_mate(
     if let Some(terminal) = search_terminal_score(board, ply, ctx) {
         return terminal;
     }
-    let our_mobility = count_legal_moves(board) as i32;
+    // Only the handcrafted evaluation needs the count; the others only need
+    // to know whether a legal move exists.
+    let our_mobility = match &ctx.evaluation {
+        EvaluationStrategy::Handcrafted => count_legal_moves(board),
+        _ => usize::from(has_legal_move(board)),
+    };
     if our_mobility == 0 {
         return no_legal_moves_terminal_score(board, ply);
     }
 
+    // Decided Heian endgames: the nets saw few of them and shuffle there, so
+    // every evaluator judges them by material and mobility plus the mop-up term.
+    #[cfg(feature = "heian")]
+    if let Some(mop_up) = heian_mop_up(board) {
+        let base = match &ctx.evaluation {
+            EvaluationStrategy::Handcrafted => {
+                handcrafted_static_eval_with_mobility(board, our_mobility)
+            }
+            _ => handcrafted_static_eval(board),
+        };
+        return (base + mop_up).clamp(-MATE_TT_THRESHOLD + 1, MATE_TT_THRESHOLD - 1);
+    }
+
     match &ctx.evaluation {
-        EvaluationStrategy::Handcrafted => handcrafted_static_eval(board),
+        EvaluationStrategy::Handcrafted => {
+            handcrafted_static_eval_with_mobility(board, our_mobility)
+        }
         EvaluationStrategy::Nnue {
             model,
             mode: SearchEvalMode::FullRefresh,
@@ -4499,6 +4573,48 @@ fn evaluate_or_mate(
             score.clamp(-MATE_TT_THRESHOLD + 1, MATE_TT_THRESHOLD - 1)
         }
     }
+}
+
+/// Heian endgames: without drops, the pieces run out, and a side far ahead
+/// would shuffle forever (King vs King is only a draw). When the weaker side
+/// has at most two pieces besides its King and the stronger side has more
+/// (two more, unless the weaker King is bare), the game is decided: return a
+/// bonus for the stronger side (so it heads for such endgames), plus rewards for
+/// driving the weaker King to the edge and bringing the stronger King and pieces
+/// next to it. Side to move's view; `None` when the endgame is not decided.
+#[cfg(feature = "heian")]
+fn heian_mop_up(board: &Board) -> Option<i32> {
+    use haitaka::{BOARD_HEIGHT, BOARD_WIDTH};
+    const DECIDED: i32 = 1000;
+    const EDGE: i32 = 10;
+    const KING_NEAR: i32 = 15;
+    const PIECE_NEAR: i32 = 4;
+    let pieces = |color: Color| (board.colors(color).len() - 1) as i32;
+    let us = board.side_to_move();
+    let (ours, theirs) = (pieces(us), pieces(!us));
+    let (strong, weak_count, strong_count) = if ours > theirs {
+        (us, theirs, ours)
+    } else if theirs > ours {
+        (!us, ours, theirs)
+    } else {
+        return None;
+    };
+    if weak_count > 2 || (weak_count > 0 && strong_count < weak_count + 2) {
+        return None;
+    }
+    let (w, h) = (BOARD_WIDTH as i32, BOARD_HEIGHT as i32);
+    let xy = |sq: haitaka::Square| (sq.file() as i32, sq.rank() as i32);
+    let chebyshev =
+        |(ax, ay): (i32, i32), (bx, by): (i32, i32)| (ax - bx).abs().max((ay - by).abs());
+    let far = w.max(h) - 1;
+    let weak_king = xy(board.king(!strong));
+    // Twice the Manhattan distance from the centre: 0 there, w + h - 2 in a corner.
+    let edge = (2 * weak_king.0 - (w - 1)).abs() + (2 * weak_king.1 - (h - 1)).abs();
+    let mut bonus = DECIDED + EDGE * edge + KING_NEAR * (far - chebyshev(xy(board.king(strong)), weak_king));
+    for sq in board.colors(strong) & !board.pieces(Piece::King) {
+        bonus += PIECE_NEAR * (far - chebyshev(xy(sq), weak_king));
+    }
+    Some(if strong == us { bonus } else { -bonus })
 }
 
 fn has_both_kings(board: &Board) -> bool {
@@ -4570,6 +4686,14 @@ fn opponent_mobility(board: &Board) -> usize {
         .unwrap_or(0)
 }
 
+/// Whether the side to move has a legal move; stops at the first one.
+fn has_legal_move(board: &Board) -> bool {
+    let found = board.generate_moves(|moves| !moves.is_empty());
+    #[cfg(test)]
+    assert_eq!(found, count_legal_moves(board) > 0);
+    found
+}
+
 fn count_legal_moves(board: &Board) -> usize {
     let mut count = 0;
     board.generate_moves(|moves| {
@@ -4594,11 +4718,15 @@ fn count_legal_moves(board: &Board) -> usize {
 /// to handle missing kings, mate-distance scores, and no-move terminals before
 /// calling this ordinary-position evaluator.
 pub fn handcrafted_static_eval(board: &Board) -> i32 {
+    handcrafted_static_eval_with_mobility(board, count_legal_moves(board))
+}
+
+/// `handcrafted_static_eval` with the side to move's legal move count known.
+fn handcrafted_static_eval_with_mobility(board: &Board, our_mobility: usize) -> i32 {
     let us = board.side_to_move();
     let them = !us;
     (material_score(board, us) - material_score(board, them)
-        + i64::from(MOBILITY_WEIGHT)
-            * (count_legal_moves(board) as i64 - opponent_mobility(board) as i64))
+        + i64::from(MOBILITY_WEIGHT) * (our_mobility as i64 - opponent_mobility(board) as i64))
         .clamp(-28_000, 28_000) as i32
 }
 
@@ -5421,6 +5549,41 @@ mod tests {
         assert_eq!(first.total_nodes, first.node_limit);
         assert!(first.cap_hits > 0);
         assert_eq!(first.incomplete_iterations, 1);
+    }
+
+    #[test]
+    fn iteration_stop_factor_returns_the_last_completed_iteration_unchanged() {
+        let board = Board::startpos();
+        let search = |max_depth: u8, factor: Option<u32>| {
+            let mut workspace = SearchWorkspace::default();
+            workspace.set_iteration_stop_factor(factor);
+            search_board_impl_handcrafted_with_node_budget_in_workspace(
+                &board,
+                20_000,
+                max_depth,
+                &mut workspace,
+            )
+            .unwrap()
+        };
+        let plain = search(64, None);
+        for factor in [2, 5, u32::MAX] {
+            let stopped = search(64, Some(factor));
+            assert!(stopped.completed_depth >= 1);
+            assert!(stopped.completed_depth <= plain.completed_depth);
+            assert!(stopped.total_nodes <= 20_000);
+            if stopped.incomplete_iterations == 0 {
+                // Stopping early is the same as capping the depth at the last
+                // completed iteration: same move, score and nodes.
+                let capped = search(stopped.completed_depth, None);
+                assert!(!stopped.exhausted);
+                assert_eq!(stopped.best_move, capped.best_move);
+                assert_eq!(stopped.best_score, capped.best_score);
+                assert_eq!(stopped.total_nodes, capped.total_nodes);
+            }
+        }
+        let first_only = search(64, Some(u32::MAX));
+        assert_eq!(first_only.completed_depth, 1);
+        assert_eq!(first_only.incomplete_iterations, 0);
     }
 
     #[test]

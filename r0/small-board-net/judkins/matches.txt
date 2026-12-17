@@ -1,0 +1,10 @@
+judkins hc-vs-fsf games 512 A score 0.2754 W-L-D 141 371 0 pairedElo -168.1 [-194.6, -141.5] fallbacks A/B 0 0 nps A/B 408126/1545278 depth A/B 9 245
+judkins kf1-vs-hc games 512 A score 0.6152 W-L-D 315 197 0 pairedElo 81.5 [60.2, 102.9] fallbacks A/B 0 0 nps A/B 392442/406556 depth A/B 9 9
+judkins kf1-vs-fsf games 512 A score 0.3027 W-L-D 155 357 0 pairedElo -144.9 [-169.6, -120.2] fallbacks A/B 0 0 nps A/B 383625/1566424 depth A/B 10 245
+judkins kf2-vs-hc games 512 A score 0.6133 W-L-D 313 197 2 pairedElo 80.1 [59.4, 100.8] fallbacks A/B 0 0 nps A/B 384758/411131 depth A/B 9 10
+judkins kf2-vs-kf1 games 512 A score 0.5225 W-L-D 267 244 1 pairedElo 15.6 [-0.6, 31.8] fallbacks A/B 0 0 nps A/B 378659/382609 depth A/B 8 9
+judkins kf3-vs-hc games 512 A score 0.6494 W-L-D 332 179 1 pairedElo 107.1 [84.5, 129.6] fallbacks A/B 0 0 nps A/B 410400/419147 depth A/B 9 8
+judkins kf3-vs-kf2 games 512 A score 0.5000 W-L-D 256 256 0 pairedElo 0.0 [-16.4, 16.4] fallbacks A/B 0 0 nps A/B 389007/374758 depth A/B 10 9
+judkins kf4-vs-hc games 512 A score 0.6504 W-L-D 333 179 0 pairedElo 107.8 [85.2, 130.5] fallbacks A/B 1 1 nps A/B 333681/342432 depth A/B 255 255
+judkins kf4-vs-fsf games 512 A score 0.3213 W-L-D 164 347 1 pairedElo -129.9 [-153.3, -106.5] fallbacks A/B 0 0 nps A/B 334328/1346596 depth A/B 8 245
+judkins kf4-vs-kf3 games 512 A score 0.5420 W-L-D 277 234 1 pairedElo 29.2 [12.4, 46.1] fallbacks A/B 0 0 nps A/B 299585/299185 depth A/B 9 9

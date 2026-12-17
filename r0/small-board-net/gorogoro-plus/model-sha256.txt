@@ -1,0 +1,4 @@
+56b358dfee7edea79a9a70318af2d32ba49a03a8a753c23848e1ef55a4ecd652  models/kf1.nnue
+55b5b66652bc086fe0cdbc2719c58839dcdbf8640794aab67e6dda52398fb650  models/kf2.nnue
+3bc61d7c11ebad6a4c9974c2cba508e1ca9b3fa486ac65651c80d05d597fecd7  models/kf3.nnue
+002dea7b14c4af1a9b6bf88c6a1201eebd31882b58a6de1b3f770886482cba87  models/kf4.nnue

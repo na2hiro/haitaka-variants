@@ -1,0 +1,1 @@
+655178235140a62d88ddccb07b5b3b349274abdde0fcc4f642d47c4d7594815a  hitomasuou-sfnn-v1.1.nn.bin (hm1 step 1024, 3864613 bytes)

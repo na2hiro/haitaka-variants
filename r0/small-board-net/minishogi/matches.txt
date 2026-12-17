@@ -1,0 +1,16 @@
+minishogi hc-vs-fsf games 512 A score 0.3164 W-L-D 162 350 0 pairedElo -133.8 [-157.6, -110.1] fallbacks A/B 0 0 nps A/B 605429/1999665 depth A/B 10 245
+minishogi-l256 kf1-vs-hc games 512 A score 0.5938 W-L-D 304 208 0 pairedElo 65.9 [47.0, 84.9] fallbacks A/B 0 0 nps A/B 374046/590495 depth A/B 9 10
+minishogi-l256 kf1-vs-fsf games 512 A score 0.3535 W-L-D 179 329 4 pairedElo -104.9 [-126.3, -83.4] fallbacks A/B 0 0 nps A/B 361854/1893994 depth A/B 10 245
+minishogi-l256 kf1-1m-vs-hc games 512 A score 0.5938 W-L-D 304 208 0 pairedElo 65.9 [47.4, 84.5] fallbacks A/B 0 0 nps A/B 348149/563823 depth A/B 255 10
+minishogi kf1-vs-hc games 512 A score 0.6055 W-L-D 310 202 0 pairedElo 74.4 [56.2, 92.6] fallbacks A/B 0 0 nps A/B 508237/584531 depth A/B 9 10
+minishogi kf2-vs-hc games 512 A score 0.6191 W-L-D 317 195 0 pairedElo 84.4 [63.9, 104.9] fallbacks A/B 0 0 nps A/B 506568/575816 depth A/B 10 10
+minishogi kf2-vs-kf1 games 512 A score 0.5391 W-L-D 276 236 0 pairedElo 27.2 [11.0, 43.4] fallbacks A/B 0 0 nps A/B 492190/480740 depth A/B 10 255
+minishogi kf1-vs-fsf games 512 A score 0.3506 W-L-D 179 332 1 pairedElo -107.1 [-128.5, -85.7] fallbacks A/B 0 0 nps A/B 476361/1834733 depth A/B 10 245
+minishogi kf3-vs-hc games 512 A score 0.6445 W-L-D 330 182 0 pairedElo 103.4 [81.9, 124.9] fallbacks A/B 0 0 nps A/B 501311/567881 depth A/B 9 10
+minishogi kf3-vs-kf2 games 512 A score 0.5391 W-L-D 276 236 0 pairedElo 27.2 [11.9, 42.5] fallbacks A/B 0 0 nps A/B 492876/486506 depth A/B 10 9
+minishogi kf3-deep-vs-hc games 512 A score 0.6299 W-L-D 322 189 1 pairedElo 92.4 [71.6, 113.2] fallbacks A/B 0 0 nps A/B 522309/596157 depth A/B 10 11
+minishogi kf3-deep-vs-kf2 games 512 A score 0.5049 W-L-D 258 253 1 pairedElo 3.4 [-10.8, 17.6] fallbacks A/B 0 0 nps A/B 492334/490750 depth A/B 11 10
+minishogi kf3-deep-vs-kf3 games 512 A score 0.4688 W-L-D 239 271 2 pairedElo -21.7 [-35.8, -7.7] fallbacks A/B 0 0 nps A/B 489011/488435 depth A/B 11 12
+minishogi kf4-vs-hc games 512 A score 0.6465 W-L-D 331 181 0 pairedElo 104.9 [83.2, 126.5] fallbacks A/B 0 0 nps A/B 495763/564650 depth A/B 255 255
+minishogi kf4-vs-kf3 games 512 A score 0.5127 W-L-D 262 249 1 pairedElo 8.8 [-5.8, 23.5] fallbacks A/B 0 0 nps A/B 496535/495381 depth A/B 10 10
+minishogi kf4-vs-fsf games 512 A score 0.3877 W-L-D 196 311 5 pairedElo -79.4 [-98.3, -60.5] fallbacks A/B 0 0 nps A/B 492963/1830867 depth A/B 10 245

@@ -96,18 +96,18 @@ The `neko` family is also a "donor" family — a piece adopts only its partner's
 
 `tenkyo`, `tenjiku`, and `anki` also use correctness-first replay filtering for legal move generation because a move can change donor relationships outside ordinary pin and interposition masks.
 
-`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi` and `tenjiku-mate`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows.
+`haitaka_learn` covers NNUE data generation, training orchestration, export, and verification for the rule modes above except `tesushogi` and `tenjiku-mate`. Tesu Shogi currently uses handcrafted evaluation and does not enable a learning workflow. Use the matching Cargo feature for variant workflows. The small-net commands (`small-net-generate`, `small-net-export-features`) and `scripts/small_net_train.py` do cover `tenjiku-mate`, with a plain KingFreeA net (no donor block).
 
 Minishogi and historical shogi use handcrafted evaluation; dedicated NNUE training is a later step.
 
 ## Tenjiku Shogi
 
 `tenjiku-mate` implements [Shogitter rule 176](https://github.com/na2hiro/shogitter/pull/958)
-on the standard 9×9 starting position. While in check, the king adds the
-movement of every checking piece, including its promoted movement, using the
-king's own orientation. The king keeps its identity and loses the added
-movement after the check is resolved. King safety and checkmate use the full
-post-move attack map.
+on the standard 9×9 starting position. While in check, the king moves only
+as the checking pieces, including their promoted movement, using the king's
+own orientation. The king keeps its identity and resumes its usual movement
+after the check is resolved. King safety and checkmate use the full post-move
+attack map.
 
 ```sh
 cargo run -p haitaka_cli --features tenjiku-mate -- usi
