@@ -172,15 +172,6 @@ impl<G: BoardGeometry> Atoms<G> {
                     .collect()
             })
             .collect();
-        let files = (0..G::WIDTH)
-            .map(|file| {
-                let mut set = G::Bits::EMPTY;
-                for rank in 0..G::HEIGHT {
-                    set.insert(G::index(file, rank).unwrap());
-                }
-                set
-            })
-            .collect();
         let mut orthogonal = Vec::new();
         let mut edge = G::Bits::EMPTY;
         let mut promotion_zone = [G::Bits::EMPTY; 2];
@@ -204,6 +195,11 @@ impl<G: BoardGeometry> Atoms<G> {
                     }
                 }
             }
+        }
+        let file_count = G::WIDTH + if R::DIAGONAL_FILES { G::HEIGHT - 1 } else { 0 };
+        let mut files = vec![G::Bits::EMPTY; file_count];
+        for square in 0..squares {
+            files[R::file_index(square)].insert(square);
         }
         // Every ray occurs for both colors, reversed, so reverses exist.
         let opposite = vectors
@@ -536,6 +532,47 @@ impl<G: BoardGeometry> Atoms<G> {
             set = set.union(self.slide(ray, from, occupied));
         }
         set
+    }
+
+    /// Cannon rays share the ordinary first-blocker lookup. The first
+    /// blocker is the screen, and the second is the only possible capture.
+    pub(super) fn cannon_targets(
+        &self,
+        piece: PieceId,
+        color: u8,
+        from: usize,
+        occupied: G::Bits,
+        quiet_before: bool,
+        quiet_after: bool,
+    ) -> G::Bits {
+        let slot = Self::slot(piece, color);
+        let mut targets = self.steps[slot * G::SQUARES + from].intersection(occupied.complement());
+        for &ray in &self.rays[slot] {
+            let before = self.slide(ray, from, occupied);
+            if quiet_before {
+                targets = targets.union(before.intersection(occupied.complement()));
+            }
+            if let Some(screen) = before.intersection(occupied).first() {
+                let after = self.slide(ray, screen, occupied);
+                targets = targets.union(if quiet_after {
+                    after
+                } else {
+                    after.intersection(occupied)
+                });
+            }
+        }
+        for &(dx, dy) in &self.vectors {
+            let Some(screen) = G::offset(from, dx, dy) else {
+                continue;
+            };
+            if occupied.contains(screen)
+                && self.steps[slot * G::SQUARES + from].contains(screen)
+                && let Some(to) = G::offset(screen, dx, dy)
+            {
+                targets.insert(to);
+            }
+        }
+        targets
     }
 
     /// `color`'s pieces on `file` with the wire ID of `piece`.

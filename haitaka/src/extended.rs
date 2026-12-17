@@ -96,6 +96,10 @@ pub trait PositionState:
         None
     }
     fn set_last_destination(&mut self, _at: [u16; 2]) {}
+    fn ply(&self) -> u8 {
+        0
+    }
+    fn set_ply(&mut self, _ply: u8) {}
 }
 impl PositionState for RuleState {
     fn hash_bytes(&self, _add: &mut impl FnMut(u8)) {}
@@ -180,6 +184,21 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     }
     fn file_limit(_piece: PieceId) -> usize {
         0
+    }
+    const DIAGONAL_FILES: bool = false;
+    fn file_index(square: usize) -> usize {
+        let (x, y) = Self::Geometry::coordinates(square).unwrap();
+        if Self::DIAGONAL_FILES {
+            x + Self::Geometry::HEIGHT - 1 - y
+        } else {
+            x
+        }
+    }
+    fn validate_position(_position: &Position<Self>) -> Result<(), String>
+    where
+        Self: Sized,
+    {
+        Ok(())
     }
     fn ray_limit(_piece: PieceId, _dx: isize, _dy: isize) -> Option<usize> {
         None
@@ -552,6 +571,7 @@ impl<R: CaptureRoyalRule> Position<R> {
         if !R::ALLOW_NO_ROYALS && pos.royals(0) == 0 && pos.royals(1) == 0 {
             return Err("both sides lack every royal".into());
         }
+        R::validate_position(&pos)?;
         Ok(pos)
     }
     pub fn to_wire(&self) -> WirePosition<R::State, R::Placement> {
@@ -1251,6 +1271,11 @@ pub mod classical;
     feature = "diamond",
     feature = "rensa",
     feature = "checker-shogi",
+    feature = "naname",
+    feature = "rokuroku",
+    feature = "fuseki",
+    feature = "shibori",
+    feature = "taihou",
 ))]
 pub use classical::compiled;
 

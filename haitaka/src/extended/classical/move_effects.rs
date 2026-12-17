@@ -137,7 +137,7 @@ impl<R: ClassicalRule> Position<R> {
         false
     }
 
-    pub(super) fn classical_capture_outcome(&self) -> Outcome {
+    pub(super) fn effect_capture_outcome(&self) -> Outcome {
         if !R::MOVE_EFFECTS.is_empty() {
             let black_missing = self.royals(0) == 0;
             let white_missing = self.royals(1) == 0;
