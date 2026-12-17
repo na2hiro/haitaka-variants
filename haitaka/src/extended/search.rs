@@ -90,12 +90,28 @@ impl JsonPruning {
             _ => return None,
         })
     }
+    /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
+    /// paired self-play; `none` for rules not measured.
+    pub fn recommended(rule: &str) -> Self {
+        if RECOMMENDED_ALL.contains(&rule) {
+            Self::ALL
+        } else {
+            Self::default()
+        }
+    }
     pub fn parse(spec: &str) -> Result<Self, String> {
+        Self::parse_for(spec, None)
+    }
+    /// `parse`, where `recommended` stands for `recommended(rule)`.
+    pub fn parse_for(spec: &str, rule: Option<&str>) -> Result<Self, String> {
         let mut result = Self::default();
         for token in spec.split([',', ' ', '+']).map(str::trim) {
             match token {
                 "" | "none" | "off" => {}
                 "all" => result = Self::ALL,
+                "recommended" => {
+                    result = Self::recommended(rule.ok_or("recommended needs a compiled rule")?)
+                }
                 _ => {
                     let (name, value) = match token.strip_prefix('-') {
                         Some(name) => (name, false),
@@ -118,6 +134,11 @@ impl JsonPruning {
         self.poskey || self.keeptt
     }
 }
+
+/// Rules where `all` measured not significantly worse than `none` (paired
+/// self-play, 100 ms per move, 200 ms for chushogi); see
+/// plans/search-pruning/json.md.
+const RECOMMENDED_ALL: &[&str] = &["ai-torazu-gin", "chushogi", "nifu-ari"];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
