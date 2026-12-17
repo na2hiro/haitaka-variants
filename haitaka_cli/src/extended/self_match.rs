@@ -130,8 +130,8 @@ fn play(
 
 pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
     let pruning = [
-        JsonPruning::parse(&args.candidate_pruning).map_err(|e| anyhow!(e))?,
-        JsonPruning::parse(&args.opponent_pruning).map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.candidate_pruning, Some(NAME)).map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.opponent_pruning, Some(NAME)).map_err(|e| anyhow!(e))?,
     ];
     #[cfg(feature = "chushogi")]
     let model = nnue

@@ -379,8 +379,10 @@ fn timed_game(
     let mut plies = 6;
     let mut search: [MatchSearch; 2] = Default::default();
     let pruning = [
-        JsonPruning::parse(&args.candidate_pruning).map_err(|e| anyhow!(e))?,
-        JsonPruning::parse(&args.opponent_pruning).map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.candidate_pruning, Some(Selected::NAME))
+            .map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.opponent_pruning, Some(Selected::NAME))
+            .map_err(|e| anyhow!(e))?,
     ];
     // Each player keeps its own table between its moves (`keeptt`).
     let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
@@ -445,7 +447,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
         ("candidatePruning", &args.candidate_pruning),
         ("opponentPruning", &args.opponent_pruning),
     ] {
-        let spec = JsonPruning::parse(spec).map_err(|e| anyhow!(e))?;
+        let spec = JsonPruning::parse_for(spec, Some(Selected::NAME)).map_err(|e| anyhow!(e))?;
         if spec != JsonPruning::default() {
             settings[name] = spec.to_string().into();
         }
