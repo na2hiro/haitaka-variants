@@ -73,6 +73,9 @@ pub struct MatchArgs {
     /// Search the opponent without the decided-endgame score (experiments).
     #[arg(long)]
     opponent_no_mop_up: bool,
+    /// Search the candidate without the decided-endgame score (experiments).
+    #[arg(long)]
+    candidate_no_mop_up: bool,
 }
 
 pub fn layout() -> Result<()> {
@@ -379,7 +382,11 @@ fn timed_game(
         } else {
             (args.move_ms, 0)
         };
-        haitaka::extended::classical::set_mop_up_enabled(is_candidate || !args.opponent_no_mop_up);
+        haitaka::extended::classical::set_mop_up_enabled(if is_candidate {
+            !args.candidate_no_mop_up
+        } else {
+            !args.opponent_no_mop_up
+        });
         let result = if let Some(model) = model {
             game.search_with_nnue(100, timeout, nodes, model)
         } else {

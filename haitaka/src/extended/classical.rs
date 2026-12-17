@@ -65,7 +65,10 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const FORCE_CAPTURE: bool = false;
     /// Judge decided endgames with `Position::mop_up`. Without drops the
     /// pieces run out and a side far ahead would otherwise shuffle forever.
-    const MOP_UP: bool = !<Self::Hands as Reserve>::ENABLED;
+    /// Not Kaku (103): its bishops never change square colour, so a lead in
+    /// pieces does not decide the game. At 100 ms mop-up cost its NNUE 23 Elo
+    /// against handcrafted without mop-up (+117 against +140).
+    const MOP_UP: bool = !<Self::Hands as Reserve>::ENABLED && Self::ID != 103;
     /// Canonical physical reserve consumed when either face is dropped.
     fn drop_hand(id: PieceId) -> PieceId {
         id
