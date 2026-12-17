@@ -110,6 +110,50 @@ include. The training record is [nnue-heian-results.md](nnue-heian-results.md).
 | 平安将棋 9×8 (`heian-9x8`, 13) | v1.3 | `heian-9x8-v1.3` | kf3 | KingFreeA (9x8), L1=128 | 551,150 | `470dff45df96a59d89492178a7480d64ced327a11f4d05d1a5c50959f4a17566` | +406 |
 | 平安将棋 9×9 (`heian-9x9`, 14) | v1.3 | `heian-9x9-v1.3` | kf3 | KingFreeA (9x9), L1=128 | 602,990 | `a3b3c75c2efaf9fa118b2ff96fb35260cfa3f097dd854780861557252a7ca0a7` | +379 |
 
+### JSON-rule engines
+
+Rules played by the JSON engine (classical piece tables) use a classical piece-square net:
+one input per piece kind, square and side plus hand counts, sized to the rule's board and
+pieces, with an L1=256 transformer (`ClassicalPieceIds1-L1-256`). Engines are built with
+the rule feature plus `classical-nnue`, for example
+`cargo build -p haitaka_cli --release --features zarikani,classical-nnue`. The header
+carries a hash of the rule's feature layout, so a net only loads into its own rule.
+These rules had only the handcrafted evaluation before, so the net becomes Shogitter's
+default. The training record is [nnue-json-rules-results.md](nnue-json-rules-results.md).
+
+| Rule | Version | Model | Training run | Bytes | SHA-256 | vs handcrafted (100 ms/move, 1,024-ply cap) |
+|---|---|---|---|---:|---|---:|
+| どうぶつしょうぎ (`dobutsu`, 17) | v1.3 | `dobutsu-v1.3` | kf3 | 147,931 | `be69f8db94dc5a854590868f0fb00d27ba6d6461d0c274c9c79c23d37520ea99` | +31 |
+| 京都銀閣将棋 (`kyoto`, 19) | v1.3 | `kyoto-v1.3` | kf3 | 338,329 | `1c2be2add7ff91694b91fca94d3c629d2c36d59bf1180dd47f62a10e33333a86` | +149 |
+| 相八方桂 (`ai-happokei`, 21) | v1.4 | `ai-happokei-v1.4` | kf4 | 1,351,263 | `33aedb61a6888a7af629788bbef012a826721af25c06249bc2da3d8faacb8e7b` | +349 |
+| 取る一手将棋 (`toruichi`, 28) | v1.3 | `toruichi-v1.3` | kf3 | 1,351,260 | `ecf1d63b66aa6782a511a6be9d8b7ef2aec4dd0ffd755f88eb560e8b7c2ee38c` | +93 |
+| 取らず銀 (`torazu-gin`, 30) | v1.3 | `torazu-gin-v1.3` | kf3 | 1,520,990 | `b8865e52f4d47cd99fe6fe938c0d7c7c24153eb88af1801792e6c6f756e43aee` | +358 |
+| 相取らず銀 (`ai-torazu-gin`, 31) | v1.4 | `ai-torazu-gin-v1.4` | kf4 | 1,351,265 | `93cc152660608f79a1362979a5ea04915fb7a7dc0d2329a77e2a7bcd7fce6184` | +552 |
+| 京将棋(左京配置) (`kyo-left`, 44) | v1.3 | `kyo-left-v1.3` | kf3 | 2,082,396 | `69fc789578a379f245f350d940d5a4b32eff71cfb51ba60a0fbe43b7e5637df1` | +249 |
+| 京将棋(右京配置) (`kyo-right`, 45) | v1.3 | `kyo-right-v1.3` | kf3 | 2,082,397 | `853a0525c4e27e36cbbbba38af4ec6131ff11710587077a07ece7516729ed8fe` | +212 |
+| 小京将棋(左京配置) (`sho-kyo-left`, 46) | v1.3 | `sho-kyo-left-v1.3` | kf3 | 1,527,520 | `ceb2669198a91582bc7f0bd51ab84b9748cca62f990cc720adf4e4164a7f6ffb` | +304 |
+| 小京将棋(右京配置) (`sho-kyo-right`, 47) | v1.3 | `sho-kyo-right-v1.3` | kf3 | 1,527,521 | `5c5d0afa114df7b2a55c3ac4e14220b7456fbdf3f80443580774966112fb7bfc` | +256 |
+| 仲人将棋 (`nakodo`, 65) | v1.3 | `nakodo-v1.3` | kf3 | 1,351,258 | `5c6ef235278193ea0ab234065192e2156a36b114f0c855c47f5017f2a3515316` | +341 |
+| 狭い将棋 (`semai`, 79) | v1.3 | `semai-v1.3` | kf3 | 1,077,081 | `06f42b1017ee56bc2cd7b1742711007c99e47c7872595ddf424ce24e0644e2be` | +271 |
+| 突撃将棋 (`totsugeki`, 88) | v1.3 | `totsugeki-v1.3` | kf3 | 1,351,261 | `b991687adf5bb7bbb7ac7ebe566185e787f3c14215e6e6a89cc3330fb66a235f` | +215 |
+| せっまい将棋 (`semmai`, 90) | v1.3 | `semmai-v1.3` | kf3 | 855,130 | `f63dca455e452bf30f31ed9a6730746062941c2b8bb09fd18cc4869ada84c11a` | +298 |
+| 広い将棋 (`hiroi`, 91) | v1.3 | `hiroi-v1.3` | kf3 | 1,969,241 | `39ff3573bdc6d7f586346b9334d5af43356e2d8f37231198372f168943388a98` | +198 |
+| 飛車将棋 (`hisha`, 92) | v1.3 | `hisha-v1.3` | kf3 | 381,849 | `a3d1aa5d092fb4779dc0e44ef291b8a309c968c4ec787c584399b5e17b20cb5d` | +344 |
+| マイクロ将棋 (`microshogi`, 98) | v1.3 | `microshogi-v1.3` | kf3 | 289,374 | `f9633d1520a5743b04a63d26e350eef50ce13498d96f51bec6e824937cacfad5` | +98 |
+| 角将棋 (`kaku`, 103) | v1.3 | `kaku-v1.3` | kf3 | 252,376 | `47802c79e5de9931ba985b14c15ff9eb4d9441402ef47ac0929df78743cfec86` | +140 |
+| 不成将棋 (`narazu`, 111) | v1.4 | `narazu-v1.4` | kf4 | 822,497 | `b18de43b4060b443be9b58209ae452143b3988d061ff204cb47f353b94d154e8` | +354 |
+| Patrol将棋 (`patrol`, 112) | v1.3 | `patrol-v1.3` | kf3 | 1,351,258 | `49e7980e432634043d09725b729de4081bb69293874791b53be3e5891163c10e` | +429 |
+| Lortap将棋 (`lortap`, 113) | v1.3 | `lortap-v1.3` | kf3 | 1,351,258 | `7a6ead443c63639825b9ea8a44ee373ed51cf9c7d9785857a23a2f3c10dedbe5` | +209 |
+| 奔王vs獅子 (`hono-shishi`, 117) | v1.4 | `hono-shishi-v1.4` | kf4 | 1,529,695 | `6fd5d2e874589c6cfa4d702b122d89c1234653bed95d96829b146a04cd8c2520` | +482 |
+| 金桂舞将棋 (`kinkei-mai`, 123) | v1.3 | `kinkei-mai-v1.3` | kf3 | 175,134 | `81934edf11dd42a8a7d3cd81d7d7a8fc8929ef1cc591124d95c8f16e83698e30` | +122 |
+| 京都将棋vs５五将棋 (`kyoto-minishogi`, 125) | v1.3 | `kyoto-minishogi-v1.3` | kf3 | 579,875 | `41aa6d9501d6f185129fffb829bce10e4741f6f3c4e148591b00551aa96bc1e6` | +72 |
+| 二歩あり将棋 (`nifu-ari`, 138) | v1.4 | `nifu-ari-v1.4` | kf4 | 1,351,260 | `7817142e0699c4212040ade008e104a4056f2d284d8fa1f9dec3c0bb2452f7fb` | +344 |
+| クイーン王 (`queen-king`, 147) | v1.4 | `queen-king-v1.4` | kf4 | 1,351,269 | `74fa0b545c3f7f99b9d0c77d3c0feb7c3b1975b1fd697f511c9a9760f926548c` | +273 |
+| ざりかに将棋 (`zarikani`, 153) | v1.4 | `zarikani-v1.4` | kf4 | 226,268 | `4a9a6fc797aa2f7813564fcec1655aa2e9a9356a7d6b64f31eeade170e2189dd` | +219 |
+| 精霊棋 (`seireigi`, 159) | v1.3 | `seireigi-v1.3` | kf3 | 1,439,388 | `8e17397a797d9e62b66d68168d6101a56b9cd9e6eca449bbee50bdc839f807d8` | +326 |
+| 二玉将棋 (`nigyoku`, 163) | v1.3 | `nigyoku-v1.3` | kf3 | 1,349,083 | `b014ffed64b64d824b200b8b5da2c85e50a2864188ec76d9d439f5e1eebfa25f` | +306 |
+| ざりかにとんぼ (`zarikani-tonbo`, 165) | v1.4 | `zarikani-tonbo-v1.4` | kf4 | 271,970 | `cbfd95c7cd7f003da3d952cbe1ef394b6be400b4ed5c414b739d9c4cdfd46398` | +273 |
+
 ### Fine-tuned SFNN micro (the default for six rules)
 
 Where no small NNUE beats SFNN (TuyouraOu11 micro), Shogitter uses SFNN. For these six
