@@ -68,6 +68,19 @@ pub fn search_json(
         node_budget,
     ))
 }
+/// Select the JSON search options (`none`, `all`, or a list such as
+/// `poskey,order,lmr`) for later searches.
+#[wasm_bindgen]
+pub fn set_json_pruning(spec: &str) -> Result<(), JsValue> {
+    let pruning = haitaka::extended::JsonPruning::parse(spec).map_err(|e| JsValue::from_str(&e))?;
+    haitaka::extended::set_json_pruning(pruning);
+    Ok(())
+}
+/// The current JSON search options.
+#[wasm_bindgen]
+pub fn json_pruning() -> String {
+    haitaka::extended::json_pruning().to_string()
+}
 #[cfg(feature = "chushogi")]
 #[wasm_bindgen]
 pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
