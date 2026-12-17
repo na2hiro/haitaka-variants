@@ -7,6 +7,7 @@ pub struct ClassicalNnue {
     layout: FeatureLayout<Selected>,
     transformer: FeatureTransformer,
     buckets: Vec<BucketNetwork>,
+    description: String,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,7 +30,7 @@ impl ClassicalNnue {
             ));
         }
         let description_length = reader.read_u32()? as usize;
-        reader.read_string(description_length)?;
+        let description = reader.read_string(description_length)?;
         reader.read_section_header(transformer_hash)?;
         let transformer = FeatureTransformer::read(&mut reader, WIDTH, layout.material.len())?;
         let buckets = BucketNetwork::read_stacks(&mut reader, WIDTH)?;
@@ -38,7 +39,13 @@ impl ClassicalNnue {
             layout,
             transformer,
             buckets,
+            description,
         })
+    }
+
+    /// The text stored at export, which Shogitter checks against its model manifest.
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     pub fn search_json(

@@ -82,8 +82,9 @@ pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
 pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     let model =
         crate::ClassicalNnue::from_bytes(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let description = model.description().to_string();
     *CLASSICAL_NNUE.write().unwrap() = Some(Arc::new(model));
-    Ok(crate::ClassicalNnue::FORMAT.into())
+    Ok(description)
 }
 
 #[cfg(not(any(feature = "chushogi", feature = "classical-nnue")))]
