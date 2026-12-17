@@ -523,6 +523,20 @@ impl SearchGame for ChuGame {
         self.history.pop();
         self.played.pop();
     }
+    fn push_null(&mut self) -> bool {
+        if self.active_pending().is_some() {
+            return false;
+        }
+        let mut next = self.current().clone();
+        next.side ^= 1;
+        // The lion-trade restriction binds only the turn that was passed.
+        next.state.senjishi = false;
+        self.history.push(next);
+        true
+    }
+    fn pop_null(&mut self) {
+        self.history.pop();
+    }
     fn key(&self) -> u64 {
         self.context_key()
     }
