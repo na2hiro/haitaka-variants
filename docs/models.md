@@ -120,12 +120,15 @@ the rule feature plus `classical-nnue`, for example
 carries a hash of the rule's feature layout, so a net only loads into its own rule.
 These rules had only the handcrafted evaluation before, so the net becomes Shogitter's
 default. The training record is [nnue-json-rules-results.md](nnue-json-rules-results.md).
-Shoshogi now runs on the same engine (its Shogitter API stays JSON v1). Rules without
+Shoshogi now runs on the same engine (its Shogitter API stays JSON v1). The nets for the
+ancient Heian-dai, Torishogi and Washogi stop at the second generation. Rules without
 drops (Shoshogi, Washogi, Heian-dai) judge decided endgames with a mop-up score for both
 evaluators; Kaku opts out because its colour-bound bishops make a piece lead indecisive.
 
 | Rule | Version | Model | Training run | Bytes | SHA-256 | vs handcrafted (100 ms/move, 1,024-ply cap) |
 |---|---|---|---|---:|---|---:|
+| 平安大将棋 (`heian-dai`, 15) | v1.2 | `heian-dai-v1.2` | kf2 | 4,489,053 | `ff57122998187fa0d110dba8e4cf22aea181bb421cc3f13caae5b8cd719fc58a` | +248 |
+| 禽将棋 (`torishogi`, 16) | v1.2 | `torishogi-v1.2` | kf2 | 590,749 | `9f6e22c75f37fd7007e1f99880af8988b3c5b7ea0988a71372fc20ededf2644c` | +280 |
 | どうぶつしょうぎ (`dobutsu`, 17) | v1.3 | `dobutsu-v1.3` | kf3 | 147,931 | `be69f8db94dc5a854590868f0fb00d27ba6d6461d0c274c9c79c23d37520ea99` | +31 |
 | 京都銀閣将棋 (`kyoto`, 19) | v1.3 | `kyoto-v1.3` | kf3 | 338,329 | `1c2be2add7ff91694b91fca94d3c629d2c36d59bf1180dd47f62a10e33333a86` | +149 |
 | 相八方桂 (`ai-happokei`, 21) | v1.4 | `ai-happokei-v1.4` | kf4 | 1,351,263 | `33aedb61a6888a7af629788bbef012a826721af25c06249bc2da3d8faacb8e7b` | +349 |
@@ -137,6 +140,7 @@ evaluators; Kaku opts out because its colour-bound bishops make a piece lead ind
 | 京将棋(右京配置) (`kyo-right`, 45) | v1.3 | `kyo-right-v1.3` | kf3 | 2,082,397 | `853a0525c4e27e36cbbbba38af4ec6131ff11710587077a07ece7516729ed8fe` | +212 |
 | 小京将棋(左京配置) (`sho-kyo-left`, 46) | v1.3 | `sho-kyo-left-v1.3` | kf3 | 1,527,520 | `ceb2669198a91582bc7f0bd51ab84b9748cca62f990cc720adf4e4164a7f6ffb` | +304 |
 | 小京将棋(右京配置) (`sho-kyo-right`, 47) | v1.3 | `sho-kyo-right-v1.3` | kf3 | 1,527,521 | `5c5d0afa114df7b2a55c3ac4e14220b7456fbdf3f80443580774966112fb7bfc` | +256 |
+| 和将棋 (`washogi`, 50) | v1.2 | `washogi-v1.2` | kf2 | 4,157,211 | `6c4dc31a1021a03243f259c0c16ee963a67fb6ac06d926de84ef3833b6174d0a` | +211 |
 | 仲人将棋 (`nakodo`, 65) | v1.3 | `nakodo-v1.3` | kf3 | 1,351,258 | `5c6ef235278193ea0ab234065192e2156a36b114f0c855c47f5017f2a3515316` | +341 |
 | 狭い将棋 (`semai`, 79) | v1.3 | `semai-v1.3` | kf3 | 1,077,081 | `06f42b1017ee56bc2cd7b1742711007c99e47c7872595ddf424ce24e0644e2be` | +271 |
 | 突撃将棋 (`totsugeki`, 88) | v1.3 | `totsugeki-v1.3` | kf3 | 1,351,261 | `b991687adf5bb7bbb7ac7ebe566185e787f3c14215e6e6a89cc3330fb66a235f` | +215 |
