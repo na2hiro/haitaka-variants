@@ -63,3 +63,43 @@ Intel Core i7-6700の論理CPU 7に固定し、ルールごとに12〜15局面�
 66将棋・布石将棋・絞り将棋のJSON v3局面には `state.ply` が必要。初期局面では0で、着手適用のたびに増え、最後にルールが切り替わる手数（66将棋は12、布石将棋は40、絞り将棋は80）を上限とする。棋譜から再開する場合は `history.initial.state.ply` から数えた値を現在の局面にも指定する。絞り将棋は縮小後も元の9×9の座標を使い、消えた外周の駒は `pieces` に含めない。
 
 将棋ったーで指せることを確認した着手と、Haitakaの合法手集合を計890局面・42,070手で照合した。棋譜を再生して着手後の盤面と持ち駒も比較し、配置の終了と50・80手目の縮小を通過する棋譜を含めた。
+
+## シャンチー・はさみ将棋・連続手番の8ルール
+
+| ルール | ID | Cargo feature |
+| --- | ---: | --- |
+| シャンチー | 99 | `xiangqi` |
+| ミニシャンチー1 | 100 | `mini-xiangqi-1` |
+| ミニシャンチー2 | 101 | `mini-xiangqi-2` |
+| ミニシャンチー3 | 102 | `mini-xiangqi-3` |
+| はさみ将棋 | 39 | `hasamishogi` |
+| はさみ天秤端落とし | 105 | `hasami-tenbin-hashiotoshi` |
+| 二手指し将棋 | 25 | `nitesashishogi` |
+| バレーボール | 75 | `volleyball` |
+
+シャンチー系は盤と初期配置に加え、宮の形もルール別に指定する。対面禁を適用し、王手放置と玉の捕獲は将棋ったーに合わせる。はさみ将棋は縦横の挟みと包囲を順に処理する。はさみ天秤端落としでは斜めの挟み、天秤、縦横の端落としを同時に処理する。どちらも駒が4枚以下になると負ける。 [将棋ったーのルール定義](https://github.com/na2hiro/shogitter/tree/4cef36e36e61e7f3723f33e36a66afc17789df35/packages/core/src/db/rules)
+
+二手指しとバレーボールでは、JSON v3の着手と探索の深さを一着手単位で扱う。評価の視点は指す側が替わるところで反転する。局面の `state.phase` は手番配列の0始まりの添字で、二手指しでは `[0,1,1,0]`、バレーボールでは `[0,0,0,1,1,1]` を使う。バレーボールの途中局面では `state.spent` に当該手番の着地先を着手順で指定する。たとえば先手が最初に `[7,6]` へ動くと `{"phase":1,"spent":[[7,6],null]}` になる。打った駒もこの手番の残りでは動かせない。
+
+### 教師データと学習
+
+ルールごとにCLIまたはWASMを一つビルドする。小型NNUEのレイアウトは `json nnue-layout` で出力し、`json nnue-generate` で自己対局から教師データを生成する。連続手番のレイアウトには手番の位置と、バレーボールで着手済みの駒のマスも含める。
+
+```sh
+cargo build --release -p haitaka_cli --features mini-xiangqi-1
+engine=target/release/haitaka_cli
+"$engine" json nnue-layout > layout.json
+"$engine" json nnue-generate --output train --games 64 --nodes-per-move 5000
+"$engine" json nnue-generate --output val --games 16 --nodes-per-move 5000 --seed 217
+python scripts/small_net_train.py train --family classical --json-layout layout.json \
+  --train train/data.feat --val val/data.feat --out net --loss huber
+"$engine" json startpos | "$engine" json search --nnue net/best.nnue --nodes 5000
+```
+
+バレーボールは手番の残りも探索するため、少ないノード予算では探索が深さ1を完了できず、教師データに含まれる局面が減る。生成したデータの手番内の分布を確認する。
+
+### 教師データ生成の計測
+
+改善前は `2d182ad`、改善後は `b5d9c2f`。Intel Core i7-6700の論理CPU 7に固定し、releaseビルド（LTOなし、コード生成単位16）で、1スレッド・8局・シード101・上限48手の `json nnue-generate` を前後交互に各3回実行した。生成局面数をプロセスのCPU時間で割った値の中央値を使う。 `perf record -e cycles:u` で処理箇所を調べ、 `perf stat -e instructions:u` で同じ処理の命令数も比較した。
+
+シャンチー系は宮と河で制限した移動先、馬脚・象眼とそれぞれの移動先の組を事前計算する。はさみ系は方向ごとのマスクで連続する敵駒を調べ、リバーシ将棋も同じ挟み検出を使う。はさみ将棋の静止探索は敵駒に隣接するマスに絞る。8ルールとも生成順を使って合法手の整列を省き、同じ手番位置だけを千日手判定の候補にする。
