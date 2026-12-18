@@ -167,3 +167,13 @@ gyaku = ["extended-json", "haitaka/gyaku"]
 footwork = ["extended-json", "haitaka/footwork"]
 doukin = ["extended-json", "haitaka/doukin"]
 shishi = ["extended-json", "haitaka/shishi"]
+
+# Movement variants with the extended JSON protocol.
+kanashibari = ["extended-json", "haitaka/kanashibari"]
+madrasi = ["extended-json", "haitaka/madrasi"]
+cylinder = ["extended-json", "haitaka/cylinder"]
+reflect = ["extended-json", "haitaka/reflect"]
+donut = ["extended-json", "haitaka/donut"]
+diamond = ["extended-json", "haitaka/diamond"]
+rensa = ["extended-json", "haitaka/rensa"]
+checker-shogi = ["extended-json", "haitaka/checker-shogi"]

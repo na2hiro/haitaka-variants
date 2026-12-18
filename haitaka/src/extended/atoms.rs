@@ -10,6 +10,64 @@ use super::{CaptureRoyalRule, Cell, ORTH, PieceId};
 use haitaka_types::fixed_bitboard::SquareSet;
 use haitaka_types::geometry::BoardGeometry;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topology {
+    Flat,
+    Cylinder,
+    Reflect,
+    Donut,
+    Diamond,
+}
+
+/// A monotone part of an ordered ray. Wraps and bounces split the ray
+/// wherever index order changes.
+struct RaySegment<B> {
+    mask: B,
+    ascending: bool,
+}
+
+struct TopologyTables<B> {
+    diamond: bool,
+    /// Index by the same slot and source square as the ordinary step table.
+    rays: Vec<Vec<Box<[RaySegment<B>]>>>,
+    lower: Vec<B>,
+    upper: Vec<B>,
+    jumps: Vec<Vec<(u8, u8)>>,
+    reverse_steps: Vec<B>,
+    /// Possible ray and jump sources per piece, color and target, before occupancy tests.
+    reverse_paths: Vec<B>,
+}
+
+impl Topology {
+    fn step<G: BoardGeometry>(self, from: usize, dx: &mut isize, dy: &mut isize) -> Option<usize> {
+        let (x, y) = G::coordinates(from).unwrap();
+        let (mut x, mut y) = (x as isize + *dx, y as isize + *dy);
+        let (w, h) = (G::WIDTH as isize, G::HEIGHT as isize);
+        match self {
+            Self::Cylinder => x = x.rem_euclid(w),
+            Self::Donut => {
+                x = x.rem_euclid(w);
+                y = y.rem_euclid(h);
+            }
+            Self::Reflect => {
+                let reflect = |n: &mut isize, delta: &mut isize, size| {
+                    if *n < 0 {
+                        *n = -*n;
+                        *delta = -*delta;
+                    } else if *n >= size {
+                        *n = 2 * (size - 1) - *n;
+                        *delta = -*delta;
+                    }
+                };
+                reflect(&mut x, dx, w);
+                reflect(&mut y, dy, h);
+            }
+            Self::Flat | Self::Diamond => {}
+        }
+        G::index(x as usize, y as usize)
+    }
+}
+
 /// A piece's ray in board orientation: a direction table and a distance limit.
 #[derive(Clone, Copy, Debug)]
 struct Ray {
@@ -49,6 +107,7 @@ pub struct Atoms<G: BoardGeometry> {
     used: Vec<[bool; 2]>,
     /// `super::cell_key` of every piece, color and square, in `steps` order.
     cell_keys: Vec<u64>,
+    topology: Option<Box<TopologyTables<G::Bits>>>,
 }
 
 impl<G: BoardGeometry> Atoms<G> {
@@ -172,7 +231,10 @@ impl<G: BoardGeometry> Atoms<G> {
                 }
             }
         }
+        let topology = (R::TOPOLOGY != Topology::Flat)
+            .then(|| Box::new(Self::build_topology::<R>(&mut steps)));
         Self {
+            topology,
             opposite,
             used,
             cell_keys,
@@ -188,6 +250,216 @@ impl<G: BoardGeometry> Atoms<G> {
             edge,
             promotion_zone,
         }
+    }
+
+    fn build_topology<R: CaptureRoyalRule<Geometry = G>>(
+        steps: &mut [G::Bits],
+    ) -> TopologyTables<G::Bits> {
+        // These topologies use small rectangular boards and standard shogi rays.
+        assert!(G::SQUARES <= 256);
+        let topology = R::TOPOLOGY;
+        let mut rays = Vec::with_capacity(steps.len());
+        let mut jumps = Vec::with_capacity(steps.len());
+        let mut reverse_steps = vec![G::Bits::EMPTY; steps.len()];
+        let mut reverse_paths = vec![G::Bits::EMPTY; steps.len()];
+        for (id, def) in R::PIECES.iter().enumerate() {
+            for color in 0..2u8 {
+                let sign = if color == 0 { 1 } else { -1 };
+                let base = Self::slot(PieceId(id as u16), color) * G::SQUARES;
+                for from in 0..G::SQUARES {
+                    let slot = base + from;
+                    let mut possible = G::Bits::EMPTY;
+                    let mut fixed = G::Bits::EMPTY;
+                    let mut paths = Vec::new();
+                    let mut hops = Vec::new();
+                    for (&(dx, dy), is_ray) in def
+                        .steps
+                        .iter()
+                        .map(|v| (v, false))
+                        .chain(def.rays.iter().map(|v| (v, true)))
+                    {
+                        let (mut dx, mut dy) = (dx * sign, dy * sign);
+                        let Some(first) = topology.step::<G>(from, &mut dx, &mut dy) else {
+                            continue;
+                        };
+                        if first == from {
+                            continue;
+                        }
+                        if topology == Topology::Diamond
+                            && let Some(second) = G::offset(first, dx, dy)
+                        {
+                            hops.push((first as u8, second as u8));
+                            possible.insert(second);
+                        }
+                        if is_ray && topology != Topology::Diamond {
+                            let mut squares = vec![first];
+                            let mut mask = G::Bits::EMPTY.with(first);
+                            let mut at = first;
+                            while let Some(next) = topology.step::<G>(at, &mut dx, &mut dy) {
+                                if next == from {
+                                    break;
+                                }
+                                if !mask.contains(next) {
+                                    squares.push(next);
+                                    mask.insert(next);
+                                }
+                                at = next;
+                            }
+                            possible = possible.union(mask);
+                            paths.push(Self::ray_segments(&squares));
+                        } else if !is_ray {
+                            fixed.insert(first);
+                            reverse_steps[base + first].insert(from);
+                        } else {
+                            let mut at = first;
+                            possible.insert(at);
+                            while let Some(next) = G::offset(at, dx, dy) {
+                                possible.insert(next);
+                                at = next;
+                            }
+                        }
+                    }
+                    steps[slot] = fixed;
+                    while let Some(to) = possible.pop_first() {
+                        reverse_paths[base + to].insert(from);
+                    }
+                    rays.push(paths);
+                    jumps.push(hops);
+                }
+            }
+        }
+        let mut lower = Vec::with_capacity(G::SQUARES);
+        let mut upper = Vec::with_capacity(G::SQUARES);
+        let mut mask = G::Bits::EMPTY;
+        for i in 0..G::SQUARES {
+            upper.push(mask.complement());
+            mask.insert(i);
+            lower.push(mask);
+        }
+        TopologyTables {
+            lower,
+            upper,
+            diamond: topology == Topology::Diamond,
+            rays,
+            jumps,
+            reverse_steps,
+            reverse_paths,
+        }
+    }
+
+    fn ray_segments(squares: &[usize]) -> Box<[RaySegment<G::Bits>]> {
+        let mut segments = Vec::new();
+        let mut rest = squares;
+        while let Some((&first, tail)) = rest.split_first() {
+            let ascending = tail.first().is_none_or(|&next| first < next);
+            let mut mask = G::Bits::EMPTY.with(first);
+            let mut previous = first;
+            rest = tail;
+            while let Some((&next, remaining)) = rest.split_first() {
+                if (previous < next) != ascending {
+                    break;
+                }
+                previous = next;
+                mask.insert(next);
+                rest = remaining;
+            }
+            segments.push(RaySegment { mask, ascending });
+        }
+        segments.into_boxed_slice()
+    }
+
+    /// Movement with edge wrapping, reflection or a first-square hurdle.
+    pub(super) fn topology_attacks(
+        &self,
+        piece: PieceId,
+        color: u8,
+        from: usize,
+        occupied: G::Bits,
+    ) -> G::Bits {
+        let tables = self.topology.as_ref().unwrap();
+        let slot = Self::slot(piece, color) * G::SQUARES + from;
+        let mut targets = self.steps[slot];
+        if tables.diamond {
+            for &ray in &self.rays[Self::slot(piece, color)] {
+                targets = targets.union(self.slide(ray, from, occupied));
+            }
+        }
+        for ray in &tables.rays[slot] {
+            for segment in ray.iter() {
+                let blockers = segment.mask.intersection(occupied);
+                if blockers == G::Bits::EMPTY {
+                    targets = targets.union(segment.mask);
+                } else {
+                    let prefix = if segment.ascending {
+                        tables.lower[blockers.first().unwrap()]
+                    } else {
+                        tables.upper[blockers.last().unwrap()]
+                    };
+                    targets = targets.union(segment.mask.intersection(prefix));
+                    break;
+                }
+            }
+        }
+        for &(first, second) in &tables.jumps[slot] {
+            if occupied.contains(first as usize) {
+                targets.insert(second as usize);
+            }
+        }
+        targets
+    }
+
+    /// The target is a royal, so it is itself a blocker on every ray.
+    pub(super) fn topology_attacked(
+        &self,
+        kinds: &[G::Bits],
+        enemy: u8,
+        to: usize,
+        occupied: G::Bits,
+    ) -> bool {
+        let tables = self.topology.as_ref().unwrap();
+        for slot in (enemy as usize..kinds.len()).step_by(2) {
+            let enemies = kinds[slot];
+            if enemies == G::Bits::EMPTY {
+                continue;
+            }
+            let base = slot * G::SQUARES;
+            if enemies.intersection(tables.reverse_steps[base + to]) != G::Bits::EMPTY {
+                return true;
+            }
+            let mut sources = enemies.intersection(tables.reverse_paths[base + to]);
+            while let Some(from) = sources.pop_first() {
+                let index = base + from;
+                if tables.diamond {
+                    if tables.jumps[index].iter().any(|&(first, second)| {
+                        second as usize == to && occupied.contains(first as usize)
+                    }) || self.rays[slot]
+                        .iter()
+                        .any(|&ray| self.slide(ray, from, occupied).contains(to))
+                    {
+                        return true;
+                    }
+                } else {
+                    for ray in &tables.rays[index] {
+                        for segment in ray.iter() {
+                            let blockers = segment.mask.intersection(occupied);
+                            if blockers == G::Bits::EMPTY {
+                                continue;
+                            }
+                            let first = if segment.ascending {
+                                blockers.first()
+                            } else {
+                                blockers.last()
+                            };
+                            if first == Some(to) {
+                                return true;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     #[cfg(feature = "classical-rules")]
@@ -249,6 +521,12 @@ impl<G: BoardGeometry> Atoms<G> {
         }
     }
 
+    #[cfg(feature = "checker-shogi")]
+    #[inline]
+    pub(super) fn native_steps(&self, piece: PieceId, color: u8, from: usize) -> G::Bits {
+        self.steps[Self::slot(piece, color) * G::SQUARES + from]
+    }
+
     /// Every square `piece` of `color` on `from` reaches, friendly or not.
     #[inline]
     pub fn attacks(&self, piece: PieceId, color: u8, from: usize, occupied: G::Bits) -> G::Bits {
@@ -271,6 +549,19 @@ impl<G: BoardGeometry> Atoms<G> {
                     .count() as usize
             })
             .sum()
+    }
+
+    pub(super) fn attacked_by_kind(
+        &self,
+        kinds: &[G::Bits],
+        piece: PieceId,
+        color: u8,
+        to: usize,
+        occupied: G::Bits,
+    ) -> bool {
+        let enemies = kinds[Self::slot(piece, color ^ 1)];
+        enemies != G::Bits::EMPTY
+            && enemies.intersection(self.attacks(piece, color, to, occupied)) != G::Bits::EMPTY
     }
 
     /// Enemy pieces whose geometric attacks reach `to`, a square of `color`.

@@ -13,6 +13,15 @@ mod side_effect_rules;
 #[cfg(feature = "side-effect-rules")]
 pub use side_effect_rules::*;
 
+#[cfg(feature = "checker-shogi")]
+mod checker;
+#[cfg(feature = "checker-shogi")]
+use checker::CheckerPath;
+#[cfg(feature = "checker-shogi")]
+type TurnPath = CheckerPath;
+#[cfg(not(feature = "checker-shogi"))]
+type TurnPath = Path;
+
 pub const PROTOCOL: &str = "haitaka-json-v3";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,14 +66,22 @@ struct Meta {
     file_limit: usize,
     limits: &'static [(isize, isize, usize)],
 }
-pub trait ClassicalRule:
-    CaptureRoyalRule<Placement = ClassicalPiece> + Copy + Ord + 'static
-{
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Freeze {
+    None,
+    Any,
+    SameKind,
+}
+
+pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + Ord + 'static {
     const NAME: &'static str;
     const FORCED: bool;
     const CHECK: bool;
     const CHECKMATE: bool = Self::CHECK;
     const STALEMATE: bool;
+    /// The side to move loses when it has no legal move at all, in or out of
+    /// check. Shogi-family default; a rule whose stalemate is not a loss opts out.
+    const NO_MOVE_LOSES: bool = true;
     const ONLY_KINGS: bool;
     const LION: bool;
     const LION_CAPTURE_RULES: bool = Self::LION;
@@ -93,6 +110,11 @@ pub trait ClassicalRule:
         None
     }
     fn set_effect_loser(_state: &mut Self::State, _loser: Option<u8>) {}
+    const FREEZE: Freeze = Freeze::None;
+    const RENSA: bool = false;
+    const CHECKER: bool = false;
+    const ROYAL_CAPTURE_PRIORITY: bool = false;
+    const BITBOARD_MOVEGEN: bool = false;
     /// Canonical physical reserve consumed when either face is dropped.
     fn drop_hand(id: PieceId) -> PieceId {
         id
@@ -118,9 +140,16 @@ pub trait ClassicalRule:
 /// `CaptureRoyalRule::atoms` for a concrete geometry, built once per rule.
 macro_rules! atom_tables {
     ($w:literal, $h:literal) => {
-        const TRACK_KINDS: bool = <Self as ClassicalRule>::CHECK
-            || <Self as ClassicalRule>::CHECKMATE
-            || <Self as ClassicalRule>::STALEMATE;
+        atom_tables!(
+            $w,
+            $h,
+            <Self as ClassicalRule>::CHECK
+                || <Self as ClassicalRule>::CHECKMATE
+                || <Self as ClassicalRule>::STALEMATE
+        );
+    };
+    ($w:literal, $h:literal, $track:expr) => {
+        const TRACK_KINDS: bool = $track;
         fn atoms() -> Option<&'static crate::extended::atoms::Atoms<Self::Geometry>> {
             static ATOMS: std::sync::OnceLock<crate::extended::atoms::Atoms<Rect<$w, $h>>> =
                 std::sync::OnceLock::new();
@@ -278,6 +307,17 @@ mod small_flip;
     feature = "kyoto-minishogi"
 ))]
 use small_flip::*;
+#[cfg(any(
+    feature = "kanashibari",
+    feature = "madrasi",
+    feature = "cylinder",
+    feature = "reflect",
+    feature = "donut",
+    feature = "diamond",
+    feature = "rensa",
+    feature = "checker-shogi",
+))]
+pub mod movement;
 /// Only unpromoted, rule-local reserve IDs can appear in a drop command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct DropId<R: ClassicalRule> {
@@ -316,7 +356,7 @@ pub enum ClassicalMove<R: ClassicalRule> {
     Move {
         schema_version: u8,
         from: [u16; 2],
-        path: Path,
+        path: TurnPath,
         promotion: bool,
     },
     Drop {
@@ -327,6 +367,11 @@ pub enum ClassicalMove<R: ClassicalRule> {
 }
 impl<R: ClassicalRule> ClassicalMove<R> {
     pub fn board(from: [u16; 2], path: Path, promotion: bool) -> Self {
+        #[cfg(feature = "checker-shogi")]
+        let path = TurnPath::from_steps(&path).unwrap();
+        Self::board_turn(from, path, promotion)
+    }
+    fn board_turn(from: [u16; 2], path: TurnPath, promotion: bool) -> Self {
         Self::Move {
             schema_version: 3,
             from,
@@ -372,7 +417,58 @@ pub struct Request<R: ClassicalRule> {
     pub rule_id: u32,
     pub position: WirePosition<R::State, ClassicalPiece>,
     pub history: Option<History<R>>,
-    pub pending: Option<Prefix>,
+    pub pending: Option<Pending>,
+}
+
+#[cfg(not(feature = "checker-shogi"))]
+pub type Pending = Prefix;
+
+#[cfg(feature = "checker-shogi")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Pending {
+    Lion(Prefix),
+    Checker(CheckerPrefix),
+}
+
+#[cfg(feature = "checker-shogi")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckerPrefix {
+    pub from: [u16; 2],
+    pub path: CheckerPath,
+}
+
+#[cfg(feature = "checker-shogi")]
+impl Pending {
+    fn lion(self) -> Option<Prefix> {
+        match self {
+            Self::Lion(prefix) => Some(prefix),
+            Self::Checker(_) => None,
+        }
+    }
+
+    fn squares(&self) -> ([u16; 2], &[[u16; 2]]) {
+        match self {
+            Self::Lion(p) => (p.from, core::slice::from_ref(&p.via)),
+            Self::Checker(p) => (p.from, &p.path),
+        }
+    }
+}
+
+fn pending_squares(pending: &Pending) -> ([u16; 2], &[[u16; 2]]) {
+    #[cfg(feature = "checker-shogi")]
+    return pending.squares();
+    #[cfg(not(feature = "checker-shogi"))]
+    return (pending.from, core::slice::from_ref(&pending.via));
+}
+
+fn fold_pending(pending: Pending, mut hash: u64) -> u64 {
+    let (from, path) = pending_squares(&pending);
+    for n in from.into_iter().chain(path.iter().flatten().copied()) {
+        hash = hash.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
+    }
+    hash
 }
 thread_local! {
     /// Lets matches compare searches with and without `Position::mop_up`.
@@ -603,8 +699,17 @@ impl<R: ClassicalRule> Position<R> {
     }
     /// With `KEY` false, `key` goes stale: for a scratch copy only.
     fn classical_hop_with<const KEY: bool>(&mut self, from: usize, to: usize) {
+        self.classical_hop_capture::<KEY>(from, to, to);
+    }
+
+    fn classical_hop_capture<const KEY: bool>(
+        &mut self,
+        from: usize,
+        to: usize,
+        capture_at: usize,
+    ) {
         let mover = self.cells[from].unwrap();
-        let victim = self.cells[to];
+        let victim = self.cells[capture_at];
         if R::LION_CAPTURE_RULES {
             self.state
                 .set_senjishi(victim.is_some_and(lion::<R>) && !lion::<R>(mover));
@@ -626,6 +731,9 @@ impl<R: ClassicalRule> Position<R> {
             }
         }
         if KEY {
+            if capture_at != to {
+                self.set_cell(capture_at, None);
+            }
             self.set_cell(from, None);
             self.set_cell(to, Some(mover));
         } else {
@@ -663,6 +771,14 @@ impl<R: ClassicalRule> Position<R> {
                 let mut from = Self::idx(from);
                 for &to in path.iter() {
                     let to = Self::idx(to);
+                    #[cfg(feature = "checker-shogi")]
+                    if R::CHECKER
+                        && let Some(victim) = next.checker_victim(from, to)
+                    {
+                        next.classical_hop_capture::<true>(from, to, victim);
+                        from = to;
+                        continue;
+                    }
                     next.classical_hop(from, to);
                     from = to;
                 }
@@ -821,10 +937,22 @@ impl<R: ClassicalRule> Position<R> {
                     }
                     continue;
                 }
+                if R::TOPOLOGY != atoms::Topology::Flat {
+                    if atoms.topology_attacked(&self.kinds, color ^ 1, to, occupied) {
+                        return true;
+                    }
+                    continue;
+                }
                 let mut attackers = atoms.attackers(&self.kinds, color, to, occupied);
                 while let Some(from) = attackers.first() {
                     attackers = attackers.without(from);
                     let c = self.cells[from].unwrap();
+                    if R::RENSA
+                        && atoms.attackers(&self.kinds, color, from, occupied)
+                            == <R::Geometry as BoardGeometry>::Bits::EMPTY
+                    {
+                        continue;
+                    }
                     if if SUPPORT {
                         self.capture_allowed_at(from, to)
                     } else {
@@ -837,7 +965,9 @@ impl<R: ClassicalRule> Position<R> {
             }
         }
         #[cfg(test)]
-        assert_eq!(attacked, self.classical_attacked_by_walk::<SUPPORT>(color));
+        if R::TOPOLOGY == atoms::Topology::Flat && !R::RENSA {
+            assert_eq!(attacked, self.classical_attacked_by_walk::<SUPPORT>(color));
+        }
         attacked
     }
     fn classical_attacked_by_walk<const SUPPORT: bool>(&self, color: u8) -> bool {
@@ -868,9 +998,15 @@ impl<R: ClassicalRule> Position<R> {
         if R::NEUTRAL_PIECE.is_some() || R::MOVE_EFFECTS.contains(&MoveEffect::Epoxy) {
             return self.effect_attacked(color);
         }
+        #[cfg(feature = "checker-shogi")]
+        if R::CHECKER {
+            return self.checker_attacked(color);
+        }
         let attacked = self.classical_attacked_direct(color);
         #[cfg(test)]
-        assert_eq!(attacked, self.attacked(color));
+        if R::TOPOLOGY == atoms::Topology::Flat && !R::RENSA && !R::CHECKER {
+            assert_eq!(attacked, self.attacked(color));
+        }
         attacked
     }
     /// Whether `color`'s royals are attacked in this position, reached from
@@ -1102,6 +1238,11 @@ impl<R: ClassicalRule> Position<R> {
             let limit = R::file_limit(piece);
             let legal = if limit == 0 {
                 true
+            } else if R::BITBOARD_MOVEGEN {
+                let from = previous
+                    .filter(|&(_, old)| old == piece)
+                    .map(|(from, _)| from);
+                self.classical_simple_file(from, to, piece)
             } else {
                 let (file, _) = R::Geometry::coordinates(to).unwrap();
                 let start = file * R::Geometry::HEIGHT;
@@ -1179,26 +1320,30 @@ impl<R: ClassicalRule> Position<R> {
         if !R::ALLOW_DEAD_BOARD_PIECES && self.relative_rank(to, self.side) < def.dead_ranks {
             return Some(false);
         }
-        if let Some(atoms) = self.tracked() {
-            let limit = atoms.file_limit[piece.0 as usize];
-            let legal = limit == 0 || {
-                let (file, _) = R::Geometry::coordinates(to).unwrap();
-                let mut count = atoms.file_count(&self.kinds, piece, self.side, file);
-                // The mover leaves its square; it counts only if it was on this file.
-                if let Some(from) = from
-                    && R::Geometry::coordinates(from).unwrap().0 == file
-                    && Self::def(self.cells[from].unwrap()).id == def.id
-                {
-                    count -= 1;
-                }
-                count < limit
-            };
-            #[cfg(test)]
-            assert_eq!(legal, self.classical_simple_file_walk(from, to, piece));
-            return Some(legal);
-        }
-        Some(self.classical_simple_file_walk(from, to, piece))
+        Some(self.classical_simple_file(from, to, piece))
     }
+
+    fn classical_simple_file(&self, from: Option<usize>, to: usize, piece: PieceId) -> bool {
+        let Some(atoms) = self.tracked() else {
+            return self.classical_simple_file_walk(from, to, piece);
+        };
+        let limit = atoms.file_limit[piece.0 as usize];
+        let legal = limit == 0 || {
+            let (file, _) = R::Geometry::coordinates(to).unwrap();
+            let mut count = atoms.file_count(&self.kinds, piece, self.side, file);
+            if let Some(from) = from
+                && R::Geometry::coordinates(from).unwrap().0 == file
+                && Self::def(self.cells[from].unwrap()).id == R::PIECES[piece.0 as usize].id
+            {
+                count -= 1;
+            }
+            count < limit
+        };
+        #[cfg(test)]
+        assert_eq!(legal, self.classical_simple_file_walk(from, to, piece));
+        legal
+    }
+
     fn classical_simple_file_walk(&self, from: Option<usize>, to: usize, piece: PieceId) -> bool {
         let def = &R::PIECES[piece.0 as usize];
         let limit = R::file_limit(piece);
@@ -1240,7 +1385,7 @@ impl<R: ClassicalRule> Position<R> {
         }
         if let ClassicalMove::Drop { piece, .. } = mv {
             if Some(piece.id) == R::UCHIFU
-                && next.attacked(next.side)
+                && next.classical_attacked(next.side)
                 && !next.classical_has_check_escape(stop)?
             {
                 return Some(false);
@@ -1482,6 +1627,34 @@ impl<R: ClassicalRule> Position<R> {
         }
         Some(out.len() >= limit)
     }
+    fn native_attack_union(&self, color: u8) -> <R::Geometry as BoardGeometry>::Bits {
+        let atoms = R::atoms().unwrap();
+        let mut squares = self.occupied[color as usize];
+        let mut targets = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        while let Some(from) = squares.pop_first() {
+            targets = targets.union(self.geometric_attacks(atoms, from, self.cells[from].unwrap()));
+        }
+        targets
+    }
+
+    fn rensa_targets(
+        from: usize,
+        friends: <R::Geometry as BoardGeometry>::Bits,
+        direct: &[<R::Geometry as BoardGeometry>::Bits],
+    ) -> <R::Geometry as BoardGeometry>::Bits {
+        let mut seen = <R::Geometry as BoardGeometry>::Bits::EMPTY.with(from);
+        let mut next = direct[from].intersection(friends).without(from);
+        let mut targets = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        while let Some(at) = next.pop_first() {
+            seen.insert(at);
+            targets = targets.union(direct[at]);
+            next = next
+                .union(direct[at].intersection(friends))
+                .intersection(seen.complement());
+        }
+        targets.intersection(friends.complement())
+    }
+
     pub fn classical_moves(
         &self,
         limit: usize,
@@ -1503,6 +1676,15 @@ impl<R: ClassicalRule> Position<R> {
             return Some(vec![]);
         }
         let mut out = Vec::with_capacity(limit.min(64));
+        #[cfg(feature = "checker-shogi")]
+        if R::CHECKER {
+            let must_capture = self.checker_captures(&mut out, limit, keep, stop)?;
+            if must_capture || out.len() >= limit {
+                out.sort_unstable();
+                out.dedup();
+                return Some(out);
+            }
+        }
         let safety = R::CHECK.then(|| {
             let in_check = self.classical_attacked_by::<false>(self.side);
             let pins = if in_check {
@@ -1519,7 +1701,25 @@ impl<R: ClassicalRule> Position<R> {
             has_nifu: None,
             epoxy_group: None,
         };
-        let mut pieces = self.occupied[self.side as usize];
+        let friends = self.occupied[self.side as usize];
+        let occupied = friends.union(self.occupied[(self.side ^ 1) as usize]);
+        let mut pieces = if R::FREEZE == Freeze::Any {
+            friends.intersection(self.native_attack_union(self.side ^ 1).complement())
+        } else {
+            friends
+        };
+        let mut direct = [<R::Geometry as BoardGeometry>::Bits::EMPTY; 81];
+        let mut drop_mask = occupied.complement();
+        if R::RENSA {
+            let atoms = R::atoms().unwrap();
+            let mut squares = friends;
+            let mut support = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+            while let Some(from) = squares.pop_first() {
+                direct[from] = self.geometric_attacks(atoms, from, self.cells[from].unwrap());
+                support = support.union(direct[from]);
+            }
+            drop_mask = drop_mask.intersection(support);
+        }
         let mut targets = Vec::with_capacity(32);
         let must_capture =
             R::FORCE_CAPTURE && self.classical_requires_capture(safety, &mut targets);
@@ -1530,22 +1730,55 @@ impl<R: ClassicalRule> Position<R> {
             }
             pieces = pieces.without(from);
             let c = self.cells[from].unwrap();
+            if R::FREEZE == Freeze::SameKind
+                && R::atoms().unwrap().attacked_by_kind(
+                    &self.kinds,
+                    c.piece,
+                    c.color,
+                    from,
+                    occupied,
+                )
+            {
+                continue;
+            }
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
-            targets.clear();
-            if !R::MOVE_EFFECTS.is_empty() {
-                scratch.epoxy_group = matches!(R::MOVE_EFFECTS, [MoveEffect::Epoxy])
-                    .then(|| self.epoxied(from));
-                self.effect_targets::<TACTICAL>(from, c, scratch.epoxy_group, &mut targets);
+            let only_captures = TACTICAL && !R::LION && Self::def(c).promotion.is_none();
+            let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+            if R::BITBOARD_MOVEGEN {
+                reach = if R::RENSA {
+                    Self::rensa_targets(from, friends, &direct)
+                } else {
+                    self.geometric_attacks(R::atoms().unwrap(), from, c)
+                        .intersection(if R::CHECKER {
+                            occupied.complement()
+                        } else {
+                            friends.complement()
+                        })
+                };
+                if only_captures {
+                    reach = reach.intersection(occupied);
+                }
             } else {
-                self.geometric_targets_into(from, c, false, &mut targets);
+                targets.clear();
+                if !R::MOVE_EFFECTS.is_empty() {
+                    scratch.epoxy_group = matches!(R::MOVE_EFFECTS, [MoveEffect::Epoxy])
+                        .then(|| self.epoxied(from));
+                    self.effect_targets::<TACTICAL>(from, c, scratch.epoxy_group, &mut targets);
+                } else {
+                    self.geometric_targets_into(from, c, false, &mut targets);
+                }
+                if only_captures {
+                    targets.retain(|&to| self.cells[to].is_some());
+                }
             }
-            if TACTICAL && !R::LION && Self::def(c).promotion.is_none() {
-                // Only captures can pass `keep` for a piece that never promotes.
-                targets.retain(|&to| self.cells[to].is_some());
-            }
+            let mut ordered = targets.iter().copied();
             // `stop` is polled once per piece; node counts cannot change mid-generation.
-            for &to in &targets {
+            while let Some(to) = if R::BITBOARD_MOVEGEN {
+                reach.pop_first()
+            } else {
+                ordered.next()
+            } {
                 if (must_capture && self.cells[to].is_none())
                     || (R::MOVE_EFFECTS.is_empty()
                         && !self.classical_capture_allowed(self, from, to, None))
@@ -1664,7 +1897,7 @@ impl<R: ClassicalRule> Position<R> {
                 if stop() {
                     return None;
                 }
-                let mut empty = self.occupied[0].union(self.occupied[1]).complement();
+                let mut empty = drop_mask;
                 while let Some(to) = empty.first() {
                     empty = empty.without(to);
                     if !R::ALLOW_DEAD_DROPS && self.relative_rank(to, self.side) < def.dead_ranks {
@@ -1698,7 +1931,7 @@ impl<R: ClassicalRule> Position<R> {
 pub struct ClassicalGame<R: ClassicalRule> {
     pub history: Vec<Position<R>>,
     pub played: Vec<ClassicalMove<R>>,
-    pending: Option<Prefix>,
+    pending: Option<Pending>,
     pending_ply: usize,
     spare: Spare<Position<R>>,
     /// `contexts[i]` folds the search keys of `history[..=i]`.
@@ -1737,7 +1970,10 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         game.pending_ply = game.played.len();
         game.pending = req.pending;
-        if let Some(p) = game.pending {
+        let lion = game.pending;
+        #[cfg(feature = "checker-shogi")]
+        let lion = lion.and_then(Pending::lion);
+        if let Some(p) = lion {
             if !R::LION {
                 return Err("this rule has no multi-step pending moves".into());
             }
@@ -1768,8 +2004,35 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                 return Err("pending path already ended the game".into());
             }
         }
+        #[cfg(feature = "checker-shogi")]
+        if matches!(game.pending, Some(Pending::Checker(_)))
+            && (!R::CHECKER || game.moves().is_empty())
+        {
+            return Err("invalid pending capture chain".into());
+        }
         Ok(game)
     }
+    pub fn start() -> Self {
+        let position = Position::<R>::from_wire(&WirePosition {
+            side_to_move: R::INITIAL_SIDE,
+            pieces: R::initial(),
+            hands: Default::default(),
+            state: Default::default(),
+        })
+        .expect("valid starting position");
+        Self::root(position)
+    }
+
+    /// Search a live game with a fixed node budget, retaining its repetition history.
+    pub fn search(
+        &mut self,
+        max_depth: u8,
+        timeout_ms: u32,
+        node_budget: u32,
+    ) -> Result<SearchResult<ClassicalMove<R>>, String> {
+        search::search_position(self, max_depth, timeout_ms, node_budget, None)
+    }
+
     pub fn root(position: Position<R>) -> Self {
         Self {
             played: vec![],
@@ -1783,7 +2046,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
     pub fn current(&self) -> &Position<R> {
         self.history.last().unwrap()
     }
-    fn pending(&self) -> Option<Prefix> {
+    fn pending(&self) -> Option<Pending> {
         if self.played.len() == self.pending_ply {
             self.pending
         } else {
@@ -1791,9 +2054,12 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
     }
     fn prefix_allowed(&self, mv: ClassicalMove<R>) -> bool {
-        self.pending().is_none_or(
-            |p| matches!(mv,ClassicalMove::Move{from,path,..}if from==p.from&&path[0]==p.via),
-        )
+        self.pending().is_none_or(|pending| {
+            let (source, prefix) = pending_squares(&pending);
+            matches!(mv, ClassicalMove::Move { from, path, .. }
+                if from == source && path.starts_with(prefix)
+                && (!R::CHECKER || path.len() > prefix.len()))
+        })
     }
     fn paths(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<ClassicalMove<R>>> {
         let mut moves = self.current().classical_moves(
@@ -1889,8 +2155,9 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         if outcome != Outcome::ONGOING {
             return Some(outcome);
         }
-        if (R::STALEMATE
-            || (R::CHECKMATE && self.current().classical_attacked(self.current().side)))
+        let current = self.current();
+        if (R::STALEMATE || (R::CHECKMATE && current.classical_attacked(current.side)))
+            && (!R::ROYAL_CAPTURE_PRIORITY || !current.classical_attacked(current.side ^ 1))
             && (if R::CHECK {
                 self.paths(1, stop)?.is_empty()
             } else {
@@ -1902,10 +2169,22 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         Some(outcome)
     }
     pub fn outcome(&self) -> Outcome {
-        self.outcome_cancel(&mut || false).unwrap()
+        let outcome = self.outcome_cancel(&mut || false).unwrap();
+        // Search scores a node without moves as lost (SearchGame::NO_MOVE_LOSES);
+        // the game result agrees, so matches and datagen do not stop "ongoing".
+        if R::NO_MOVE_LOSES
+            && outcome == Outcome::ONGOING
+            && self.pending.is_none()
+            && self.paths(1, &mut || false).unwrap().is_empty()
+        {
+            return Outcome::win(self.current().side ^ 1);
+        }
+        outcome
     }
     pub fn moves(&self) -> Vec<ClassicalMove<R>> {
-        let outcome = if R::WRAP_ROYAL_FILES && R::CHECKMATE && !R::CHECK {
+        let outcome = if (R::WRAP_ROYAL_FILES && R::CHECKMATE && !R::CHECK)
+            || (R::ROYAL_CAPTURE_PRIORITY && R::CHECKMATE)
+        {
             // Footwork allows leaving the king in check but still ends at mate.
             self.outcome()
         } else {
@@ -1925,7 +2204,23 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             .any(|m| SearchGame::capture_value(self, m) != 0)
     }
     pub fn play(&mut self, mv: ClassicalMove<R>) -> Result<(), String> {
-        if mv.version() != 3 || !self.moves().contains(&mv) {
+        let legal = mv.version() == 3
+            && if R::BITBOARD_MOVEGEN {
+                self.prefix_allowed(mv)
+                    && self.outcome() == Outcome::ONGOING
+                    && !self
+                        .current()
+                        .classical_moves_where::<false>(
+                            1,
+                            Some(&|candidate| candidate == mv),
+                            &mut || false,
+                        )
+                        .unwrap()
+                        .is_empty()
+            } else {
+                self.moves().contains(&mv)
+            };
+        if !legal {
             return Err("illegal completed move or unsupported schemaVersion".into());
         }
         self.push(mv);
@@ -1959,9 +2254,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
     pub fn position_hash(&self) -> u64 {
         let mut h = self.current().hash();
         if let Some(p) = self.pending() {
-            for n in p.from.into_iter().chain(p.via) {
-                h = h.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
-            }
+            h = fold_pending(p, h);
         }
         h
     }
@@ -1978,9 +2271,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         };
         let mut current = self.current().search_key();
         if let Some(p) = self.pending() {
-            for n in p.from.into_iter().chain(p.via) {
-                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
-            }
+            current = fold_pending(p, current);
         }
         context ^ current.rotate_left(13)
     }
@@ -2000,6 +2291,8 @@ impl<R: ClassicalRule> ClassicalGame<R> {
 impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     type Move = ClassicalMove<R>;
     const SCHEMA: u8 = 3;
+    const MAY_FORCE_TACTICS: bool = R::CHECKER;
+    const NO_MOVE_LOSES: bool = R::NO_MOVE_LOSES;
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
@@ -2026,6 +2319,13 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn key(&self) -> u64 {
         self.context_key()
+    }
+    fn requires_tactical_move(&self) -> bool {
+        #[cfg(feature = "checker-shogi")]
+        if R::CHECKER {
+            return self.pending().is_some() || self.current().checker_requires_capture();
+        }
+        false
     }
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         if self.pending().is_some() {
@@ -2054,6 +2354,10 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let ClassicalMove::Move { from, path, .. } = mv else {
             return 0;
         };
+        #[cfg(feature = "checker-shogi")]
+        if R::CHECKER {
+            return self.current().checker_capture_value(from, &path);
+        }
         let victim_value = |at| {
             if at == from {
                 return 0;
@@ -2082,9 +2386,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let p = self.current();
         let mut current = p.search_key();
         if let Some(pending) = self.pending() {
-            for n in pending.from.into_iter().chain(pending.via) {
-                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
-            }
+            current = fold_pending(pending, current);
         }
         let earlier = self.history[..self.history.len() - 1]
             .iter()
@@ -2190,6 +2492,14 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "footwork",
     feature = "doukin",
     feature = "shishi",
+    feature = "kanashibari",
+    feature = "madrasi",
+    feature = "cylinder",
+    feature = "reflect",
+    feature = "donut",
+    feature = "diamond",
+    feature = "rensa",
+    feature = "checker-shogi",
 ))]
 pub mod compiled {
     use super::*;
@@ -2305,19 +2615,29 @@ pub mod compiled {
     #[cfg(feature = "shishi")]
     pub type Selected = Shishi;
 
+    #[cfg(feature = "kanashibari")]
+    pub type Selected = movement::Kanashibari;
+    #[cfg(feature = "madrasi")]
+    pub type Selected = movement::Madrasi;
+    #[cfg(feature = "cylinder")]
+    pub type Selected = movement::Cylinder;
+    #[cfg(feature = "reflect")]
+    pub type Selected = movement::Reflect;
+    #[cfg(feature = "donut")]
+    pub type Selected = movement::Donut;
+    #[cfg(feature = "diamond")]
+    pub type Selected = movement::Diamond;
+    #[cfg(feature = "rensa")]
+    pub type Selected = movement::Rensa;
+    #[cfg(feature = "checker-shogi")]
+    pub type Selected = movement::CheckerShogi;
+
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;
     pub const NAME: &str = Selected::NAME;
     pub const RULE_ID: u32 = Selected::ID;
     pub fn start_position_json() -> String {
-        let p = Position::<Selected>::from_wire(&WirePosition {
-            side_to_move: Selected::INITIAL_SIDE,
-            pieces: Selected::initial(),
-            hands: Default::default(),
-            state: Default::default(),
-        })
-        .unwrap();
-        CompiledGame::root(p).to_json()
+        CompiledGame::start().to_json()
     }
     pub fn validate_position_json(json: &str) -> Result<String, String> {
         Ok(CompiledGame::parse(json)?.to_json())

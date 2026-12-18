@@ -166,6 +166,12 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         };
         match mv {
             ClassicalMove::Drop { to, .. } => board(Position::<R>::idx(to)),
+            // A checker capture removes the jumped pieces, which are not on the path.
+            ClassicalMove::Move { .. } if R::CHECKER => {
+                for square in 0..after.cells.len() {
+                    board(square);
+                }
+            }
             ClassicalMove::Move { from, path, .. } => {
                 board(Position::<R>::idx(from));
                 for (i, &at) in path.iter().enumerate() {
@@ -240,6 +246,8 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     const SCHEMA: u8 = ClassicalGame::<R>::SCHEMA;
     const REDUCE_QUIET_MOVES: bool = ClassicalGame::<R>::REDUCE_QUIET_MOVES;
     const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
+    const MAY_FORCE_TACTICS: bool = ClassicalGame::<R>::MAY_FORCE_TACTICS;
+    const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)
@@ -312,6 +320,9 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.tactical_moves(stop)
     }
+    fn requires_tactical_move(&self) -> bool {
+        self.game.requires_tactical_move()
+    }
     fn capture_value(&self, mv: Self::Move) -> i32 {
         self.game.capture_value(mv)
     }
@@ -329,15 +340,6 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
 impl<R: ClassicalRule> ClassicalGame<R> {
     pub fn side_to_move(&self) -> u8 {
         self.side()
-    }
-
-    pub fn search(
-        &mut self,
-        max_depth: u8,
-        timeout_ms: u32,
-        node_budget: u32,
-    ) -> Result<SearchResult<ClassicalMove<R>>, String> {
-        search::search_position(self, max_depth, timeout_ms, node_budget, None)
     }
 
     pub fn search_with_nnue<N: Network<R>>(
