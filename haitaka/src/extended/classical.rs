@@ -3,6 +3,8 @@ use super::path::{LionState, Path, Prefix};
 use super::search::SearchGame;
 use super::*;
 use serde::{Deserializer, Serializer};
+#[cfg(feature = "classical-nnue")]
+pub mod nnue;
 
 mod move_effects;
 pub use move_effects::{EffectNifu, MoveEffect};
@@ -68,6 +70,12 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const INITIAL_SIDE: u8 = 0;
     const TRY: bool = false;
     const FORCE_CAPTURE: bool = false;
+    /// Judge decided endgames with `Position::mop_up`. Without drops the
+    /// pieces run out and a side far ahead would otherwise shuffle forever.
+    /// Not Kaku (103): its bishops never change square colour, so a lead in
+    /// pieces does not decide the game. At 100 ms mop-up cost its NNUE 23 Elo
+    /// against handcrafted without mop-up (+117 against +140).
+    const MOP_UP: bool = !<Self::Hands as Reserve>::ENABLED && Self::ID != 103;
     /// Effects execute in declaration order within each move phase. They use
     /// standard 9×9 shogi piece IDs, atoms and tracked piece bitboards.
     const MOVE_EFFECTS: &'static [MoveEffect] = &[];
@@ -174,6 +182,14 @@ macro_rules! classical_rule {
     };
 }
 include!("classical/defs.rs");
+#[cfg(feature = "shoshogi")]
+include!("classical/sho.rs");
+#[cfg(feature = "shoshogi")]
+pub mod sho_v1;
+#[cfg(test)]
+mod mop_up_tests;
+#[cfg(all(test, feature = "shoshogi"))]
+mod sho_tests;
 #[cfg(any(
     feature = "narazu",
     feature = "nifu-ari",
@@ -346,6 +362,15 @@ pub struct Request<R: ClassicalRule> {
     pub history: Option<History<R>>,
     pub pending: Option<Prefix>,
 }
+thread_local! {
+    /// Lets matches compare searches with and without `Position::mop_up`.
+    static MOP_UP_OFF: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+/// Turn the decided-endgame score off (or back on) for searches on this
+/// thread. For experiments only; it is on by default.
+pub fn set_mop_up_enabled(enabled: bool) {
+    MOP_UP_OFF.with(|c| c.set(!enabled));
+}
 #[cfg(test)]
 thread_local! {
     static IN_ESCAPE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
@@ -401,6 +426,78 @@ fn lion<R: ClassicalRule>(c: Cell) -> bool {
     matches!(R::PIECES[c.piece.0 as usize].id, "bl" | "dh")
 }
 impl<R: ClassicalRule> Position<R> {
+    /// The score of a decided endgame for every evaluator, as in Heian:
+    /// handcrafted material and mobility plus `mop_up`. `None` when the rule
+    /// has drops or the endgame is not decided; callers then use their own
+    /// evaluation (handcrafted or NNUE).
+    pub fn decided_evaluate(&self) -> Option<i32> {
+        let enabled = R::MOP_UP && !MOP_UP_OFF.with(|c| c.get());
+        let bonus = enabled.then(|| self.mop_up()).flatten()?;
+        Some((self.evaluate() + bonus).clamp(-MATE + 1000, MATE - 1000))
+    }
+    /// Decided endgames, after Heian's mop-up (haitaka 49cce17): when the
+    /// weaker side has at most `MAX_WEAK` non-royal pieces and the stronger side has
+    /// more (two more, unless the weaker side has royals only), return a bonus
+    /// for the stronger side, plus rewards for driving each weaker royal to
+    /// the edge and bringing the stronger royals and pieces next to it.
+    /// Side to move's view; `None` when the endgame is not decided.
+    pub fn mop_up(&self) -> Option<i32> {
+        const DECIDED: i32 = 1000;
+        const EDGE: i32 = 10;
+        const ROYAL_NEAR: i32 = 15;
+        const PIECE_NEAR: i32 = 4;
+        // Heian uses 2. Shoshogi's stepping pieces stall with more left:
+        // 8 cut capped self-play games 30 -> 16 of 128 and scored +103 Elo
+        // against no mop-up (2: +72); counting a second royal did worse.
+        const MAX_WEAK: i32 = 8;
+        let pieces = |c: u8| self.occupied[c as usize].count() as i32 - self.royals(c) as i32;
+        let us = self.side;
+        let (ours, theirs) = (pieces(us), pieces(us ^ 1));
+        let (strong, weak_count, strong_count) = if ours > theirs {
+            (us, theirs, ours)
+        } else if theirs > ours {
+            (us ^ 1, ours, theirs)
+        } else {
+            return None;
+        };
+        if weak_count > MAX_WEAK || (weak_count > 0 && strong_count < weak_count + 2) {
+            return None;
+        }
+        let (w, h) = (R::Geometry::WIDTH as i32, R::Geometry::HEIGHT as i32);
+        let far = w.max(h) - 1;
+        let xy = |i: usize| {
+            let (x, y) = R::Geometry::coordinates(i).unwrap();
+            (x as i32, y as i32)
+        };
+        let chebyshev = |(ax, ay): (i32, i32), (bx, by): (i32, i32)| (ax - bx).abs().max((ay - by).abs());
+        let mut weak_royals = Vec::with_capacity(2);
+        let mut strong_royals = Vec::with_capacity(2);
+        let mut strong_pieces = Vec::with_capacity(8);
+        for (i, cell) in self.cells.iter().enumerate() {
+            let Some(c) = cell else { continue };
+            let royal = Self::def(*c).royal;
+            match (c.color == strong, royal) {
+                (false, true) => weak_royals.push(xy(i)),
+                (true, true) => strong_royals.push(xy(i)),
+                (true, false) => strong_pieces.push(xy(i)),
+                (false, false) => {}
+            }
+        }
+        let mut bonus = DECIDED;
+        for &weak in &weak_royals {
+            // Twice the Manhattan distance from the centre: 0 there, w + h - 2 in a corner.
+            bonus += EDGE * ((2 * weak.0 - (w - 1)).abs() + (2 * weak.1 - (h - 1)).abs());
+            if let Some(d) = strong_royals.iter().map(|&s| chebyshev(s, weak)).min() {
+                bonus += ROYAL_NEAR * (far - d);
+            }
+        }
+        for &p in &strong_pieces {
+            if let Some(d) = weak_royals.iter().map(|&k| chebyshev(p, k)).min() {
+                bonus += PIECE_NEAR * (far - d);
+            }
+        }
+        Some(if strong == us { bonus } else { -bonus })
+    }
     /// Movement tables, when per-piece bitboards are kept as well.
     #[inline]
     fn tracked(&self) -> Option<&'static crate::extended::atoms::Atoms<R::Geometry>> {
@@ -1720,6 +1817,11 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             self.paths(usize::MAX, &mut || false).unwrap()
         }
     }
+    /// Whether the side to move can capture anything (under forced captures,
+    /// every legal move is then a capture).
+    pub fn can_capture(&self) -> bool {
+        self.moves().into_iter().any(|m| SearchGame::capture_value(self, m) != 0)
+    }
     pub fn play(&mut self, mv: ClassicalMove<R>) -> Result<(), String> {
         if mv.version() != 3 || !self.moves().contains(&mv) {
             return Err("illegal completed move or unsupported schemaVersion".into());
@@ -1798,6 +1900,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const SCHEMA: u8 = 3;
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
+    const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.paths(limit, stop)
     }
@@ -1808,7 +1911,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         self.current().side
     }
     fn evaluate(&self) -> i32 {
-        self.current().evaluate()
+        let position = self.current();
+        position.decided_evaluate().unwrap_or_else(|| position.evaluate())
     }
     fn push(&mut self, mv: Self::Move) {
         ClassicalGame::push(self, mv);

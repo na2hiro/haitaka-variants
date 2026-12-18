@@ -89,7 +89,7 @@ heian-9x8 = ["compact-board", "heian", "haitaka-types/heian-9x8"]
 heian-9x9 = ["heian", "haitaka-types/heian-9x9"]
 
 extended-rules = ["dep:serde", "dep:serde_json"]
-shoshogi = ["extended-rules"]
+shoshogi = ["classical-rules"]
 
 chushogi = ["extended-rules", "dep:sha2"]
 
@@ -127,12 +127,13 @@ tensuu = ["hand-category", "win-condition-category"]
 suika = ["hand-category", "win-condition-category"]
 
 # Ordinary movement and constraint variants.
-narazu = ["classical-rules"]
+classical-nnue = ["classical-rules"]
+narazu = ["classical-rules", "classical-nnue"]
 nifu-ari = ["classical-rules"]
 sho-kyo-left = ["classical-rules"]
 sho-kyo-right = ["classical-rules"]
 nakodo = ["classical-rules"]
-queen-king = ["classical-rules"]
+queen-king = ["classical-rules", "classical-nnue"]
 torazu-gin = ["classical-rules"]
 ai-torazu-gin = ["classical-rules"]
 zarikani = ["classical-rules"]

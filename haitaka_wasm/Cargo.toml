@@ -120,12 +120,13 @@ tensuu = ["hand-category", "plain-king-free", "haitaka/tensuu", "win-condition-c
 suika = ["hand-category", "plain-king-free", "haitaka/suika", "win-condition-category"]
 
 # Ordinary movement and constraint variants.
-narazu = ["extended-json", "haitaka/narazu"]
+classical-nnue = ["extended-json", "haitaka/classical-nnue"]
+narazu = ["extended-json", "haitaka/narazu", "classical-nnue"]
 nifu-ari = ["extended-json", "haitaka/nifu-ari"]
 sho-kyo-left = ["extended-json", "haitaka/sho-kyo-left"]
 sho-kyo-right = ["extended-json", "haitaka/sho-kyo-right"]
 nakodo = ["extended-json", "haitaka/nakodo"]
-queen-king = ["extended-json", "haitaka/queen-king"]
+queen-king = ["extended-json", "haitaka/queen-king", "classical-nnue"]
 torazu-gin = ["extended-json", "haitaka/torazu-gin"]
 ai-torazu-gin = ["extended-json", "haitaka/ai-torazu-gin"]
 zarikani = ["extended-json", "haitaka/zarikani"]

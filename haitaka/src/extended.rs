@@ -51,6 +51,8 @@ macro_rules! piece {
         }
     };
 }
+/// Shared by `Shoshogi` and the classical-engine `ShoClassical`.
+const SHO_SHARED_INVENTORY: &[usize] = &[9, 2, 2, 2, 1, 1, 2, 1, 1];
 const SHO_PIECES: &[PieceDef] = &[
     piece!("aa", &[(0, -1)], &[], Some(PieceId(8)), 0, false, 1, 100),
     piece!("ab", &[], &[(0, -1)], Some(PieceId(9)), 1, false, 1, 300),
@@ -226,7 +228,7 @@ impl CaptureRoyalRule for Shoshogi {
     type Placement = PlacedPiece;
     const ID: u32 = 43;
     const PIECES: &'static [PieceDef] = SHO_PIECES;
-    const INVENTORY: &'static [usize] = &[9, 2, 2, 2, 1, 1, 2, 1, 1];
+    const INVENTORY: &'static [usize] = SHO_SHARED_INVENTORY;
     const PROMOTION_RANKS: usize = 3;
     fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
         static ATOMS: std::sync::OnceLock<atoms::Atoms<Rect<9, 9>>> = std::sync::OnceLock::new();
@@ -1126,6 +1128,7 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
 pub mod atoms;
 pub mod path;
 mod search;
+pub use search::set_iteration_stop_factor;
 pub use search::{SearchResult, SearchStats};
 pub fn search_json(
     json: &str,
@@ -1138,17 +1141,11 @@ pub fn search_json(
 }
 #[cfg(feature = "chushogi")]
 pub mod chu;
-#[cfg(feature = "shoshogi")]
-pub mod compiled {
-    pub use super::{
-        PROTOCOL, ShoGame as CompiledGame, apply_move_json, inspect_json, legal_moves_json,
-        perft_json, search_json, start_position_json, validate_position_json,
-    };
-    pub const NAME: &str = "shoshogi";
-    pub const RULE_ID: u32 = 43;
-}
 #[cfg(feature = "chushogi")]
 pub use chu as compiled;
+/// Shoshogi keeps its JSON v1 API, served by the classical engine.
+#[cfg(feature = "shoshogi")]
+pub use classical::sho_v1 as compiled;
 #[cfg(test)]
 mod tests;
 
