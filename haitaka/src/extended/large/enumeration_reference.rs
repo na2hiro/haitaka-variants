@@ -68,7 +68,7 @@ impl Enumeration<'_> {
         status: Option<u8>,
         path: &mut Vec<[u16; 2]>,
         target: Option<PieceId>,
-        first: Option<(usize, Option<Cell>)>,
+        first: Option<usize>,
     ) -> Option<bool> {
         let wanted = self
             .wanted
@@ -88,11 +88,10 @@ impl Enumeration<'_> {
                     continue;
                 }
             }
-            if !capture_allowed(p, self.original, from, t.to, first) {
+            if !capture_allowed(p, self.original, root, from, t.to, first) {
                 continue;
             }
             let c = p.cells[from].unwrap();
-            let captured = p.cells[t.to];
             let eligible = next_promotion(p, from, t.to, target);
             let mut undo = Delta::new(p);
             hop(p, from, t.to, t.through, &mut undo);
@@ -111,7 +110,7 @@ impl Enumeration<'_> {
                     t.next,
                     path,
                     eligible,
-                    first.or(Some((root, captured))),
+                    first.or(Some(t.to)),
                 );
             }
             path.pop();

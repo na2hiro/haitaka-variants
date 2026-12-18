@@ -437,19 +437,25 @@ impl<R: ClassicalRule> Position<R> {
         if !lion::<R>(mover) {
             return !self.state.senjishi();
         }
-        if let Some((source, victim)) = first {
-            if let Some(victim) = victim {
-                if !matches!(Self::def(victim).id, "aa" | "cq") {
-                    return true;
-                }
-                return !original.protected_classical_lion(to, mover.color, source);
-            }
-            return !self.protected_classical_lion(to, mover.color, from);
-        }
-        let (x, y) = R::Geometry::coordinates(from).unwrap();
+        let source = first.map_or(from, |(source, _)| source);
+        let (x, y) = R::Geometry::coordinates(source).unwrap();
         let (u, v) = R::Geometry::coordinates(to).unwrap();
-        x.abs_diff(u).max(y.abs_diff(v)) == 1
-            || !self.protected_classical_lion(to, mover.color, from)
+        if x.abs_diff(u).max(y.abs_diff(v)) == 1 {
+            return true;
+        }
+        if let Some((_, Some(first_victim))) = first {
+            if !matches!(Self::def(first_victim).id, "aa" | "cq") {
+                return true;
+            }
+            // A captured pawn or go-between still counts if it defended the lion itself.
+            if original
+                .geometric_targets(from, first_victim, true)
+                .contains(&to)
+            {
+                return false;
+            }
+        }
+        !self.protected_classical_lion(to, mover.color, from)
     }
     fn classical_hop(&mut self, from: usize, to: usize) {
         self.classical_hop_with::<true>(from, to);

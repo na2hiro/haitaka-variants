@@ -1220,3 +1220,17 @@ pub mod large;
     feature = "taikyoku"
 ))]
 pub use large::compiled;
+
+#[cfg(all(
+    test,
+    any(
+        feature = "chushogi",
+        feature = "daishogi",
+        feature = "tenjiku-dai",
+        feature = "dai-dai",
+        feature = "maka-dai-dai",
+        feature = "taishogi",
+        feature = "taikyoku",
+    )
+))]
+mod lion_capture_tests;

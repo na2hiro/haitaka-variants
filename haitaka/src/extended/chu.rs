@@ -131,16 +131,23 @@ impl ChuPosition {
         if !lion(mover) {
             return !self.state.senjishi;
         }
-        if let Some((source, first_victim)) = first {
-            if let Some(first_victim) = first_victim {
-                if !matches!(Self::def(first_victim).id, "aa" | "cq") {
-                    return true;
-                }
-                return !original.protected_lion(to, mover.color, source);
-            }
-            return !self.protected_lion(to, mover.color, from);
+        let source = first.map_or(from, |(source, _)| source);
+        if adjacent(source, to) {
+            return true;
         }
-        adjacent(from, to) || !self.protected_lion(to, mover.color, from)
+        if let Some((_, Some(first_victim))) = first {
+            if !matches!(Self::def(first_victim).id, "aa" | "cq") {
+                return true;
+            }
+            // A captured pawn or go-between still counts if it defended the lion itself.
+            if original
+                .geometric_targets(from, first_victim, true)
+                .contains(&to)
+            {
+                return false;
+            }
+        }
+        !self.protected_lion(to, mover.color, from)
     }
     fn hop(&mut self, from: usize, to: usize) {
         let mover = self.cells[from].unwrap();
