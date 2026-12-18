@@ -65,7 +65,7 @@ impl<G: BoardGeometry> Atoms<G> {
                 for from in 0..squares {
                     let set = &mut steps[slot * squares + from];
                     for &(x, y) in def.steps {
-                        if let Some(to) = G::offset(from, x * sign, y * sign) {
+                        if let Some(to) = R::step_destination(PieceId(id as u16), from, x * sign, y * sign) {
                             set.insert(to);
                         }
                     }
@@ -288,6 +288,50 @@ impl<G: BoardGeometry> Atoms<G> {
             found = found.union(enemies.intersection(reach));
         }
         found
+    }
+
+    /// Boolean royal attack test for rules with fixed steps, unlimited rays,
+    /// and no capture restrictions in check detection. Probe each ray's
+    /// closest blocker once, even where several species share that ray.
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn any_unrestricted_attacker(
+        &self,
+        kinds: &[G::Bits],
+        cells: &[Option<Cell>],
+        color: u8,
+        to: usize,
+        occupied: G::Bits,
+    ) -> bool {
+        let enemy = color ^ 1;
+        let squares = G::SQUARES;
+        for (piece, pair) in kinds.chunks_exact(2).enumerate() {
+            let reverse = (piece * 2 + color as usize) * squares + to;
+            if self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY {
+                return true;
+            }
+        }
+        for (direction, &reverse) in self.opposite.iter().enumerate() {
+            if !self.used[reverse as usize][enemy as usize] {
+                continue;
+            }
+            let blockers = self.full[direction * squares + to].intersection(occupied);
+            let closest = if self.ascending[direction] {
+                blockers.first()
+            } else {
+                blockers.last()
+            };
+            if let Some(at) = closest {
+                let c = cells[at].unwrap();
+                if c.color == enemy
+                    && self.rays[Self::slot(c.piece, enemy)]
+                        .iter()
+                        .any(|ray| ray.direction == reverse)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Non-royal `own` pieces that alone stand on an enemy ray before one of
