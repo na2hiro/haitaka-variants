@@ -2562,13 +2562,19 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     const MAY_KEEP_SIDE: bool = !R::TURN_SCHEDULE.is_empty();
-    fn turn_in_progress(&self) -> bool {
+    fn finish_turn_in_quiescence(&self) -> bool {
         if R::TURN_SCHEDULE.is_empty() {
             return false;
         }
         let phase = R::turn_phase(&self.current().state);
-        let previous = (phase + R::TURN_SCHEDULE.len() - 1) % R::TURN_SCHEDULE.len();
-        R::TURN_SCHEDULE[previous] == self.current().side
+        let period = R::TURN_SCHEDULE.len();
+        let previous = (phase + period - 1) % period;
+        let next = (phase + 1) % period;
+        let side = self.current().side;
+        // Resolve the last action of a turn in quiescence. For a three-action
+        // turn with two left, the main search expands quiet moves; quiescence
+        // stays tactical to keep shallow iterations within the node budget.
+        R::TURN_SCHEDULE[previous] == side && R::TURN_SCHEDULE[next] != side
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.paths(limit, stop)

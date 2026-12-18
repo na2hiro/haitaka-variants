@@ -302,8 +302,8 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
     const MAY_KEEP_SIDE: bool = ClassicalGame::<R>::MAY_KEEP_SIDE;
 
-    fn turn_in_progress(&self) -> bool {
-        self.game.turn_in_progress()
+    fn finish_turn_in_quiescence(&self) -> bool {
+        self.game.finish_turn_in_quiescence()
     }
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {

@@ -1,4 +1,4 @@
-//! Search over completed turns, shared by the JSON v1–v5 rule backends.
+//! Search over rule-local actions, shared by the JSON v1–v5 rule backends.
 use super::{Game, JsonMove, MATE, Outcome, Position, Shoshogi};
 use crate::search::{
     Bound, ChildResult, ChildSearchPhase, ChildTrial, QuiescenceWindow, search_child,
@@ -312,7 +312,7 @@ pub(super) trait SearchGame {
     /// A position without legal moves is lost for the side to move.
     const NO_MOVE_LOSES: bool = false;
     const MAY_KEEP_SIDE: bool = false;
-    fn turn_in_progress(&self) -> bool {
+    fn finish_turn_in_quiescence(&self) -> bool {
         false
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
@@ -664,21 +664,20 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             generated = Some(moves);
         }
-        let completing_turn = G::MAY_KEEP_SIDE && g.turn_in_progress();
+        let completing_turn = G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence();
         let mut window = QuiescenceWindow::new(alpha, beta, false);
-        let stand_pat = self.eval(g);
-        // If the static score cannot raise alpha, the obligation does not
-        // affect the window and the normal tactical generation suffices.
-        let forced =
-            G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
-        if !completing_turn
-            && !forced
-            && let Some(score) = window.stand_pat(stand_pat)
-        {
-            return score;
-        }
-        if !completing_turn && left == 0 {
-            return window.alpha();
+        if !completing_turn {
+            let stand_pat = self.eval(g);
+            // If the static score cannot raise alpha, the obligation does not
+            // affect the window and the normal tactical generation suffices.
+            let forced =
+                G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
+            if !forced && let Some(score) = window.stand_pat(stand_pat) {
+                return score;
+            }
+            if left == 0 {
+                return window.alpha();
+            }
         }
         let moves = match generated {
             _ if completing_turn => match g.moves(usize::MAX, &mut || self.expired()) {
@@ -692,7 +691,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             },
         };
         if completing_turn && moves.is_empty() {
-            return stand_pat;
+            return self.eval(g);
         }
         let side = g.side();
         for mv in by_priority(g, moves, None) {

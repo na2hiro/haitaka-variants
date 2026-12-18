@@ -146,3 +146,36 @@ fn drops_and_promotions_lock_the_landing_square_for_the_turn() {
     assert_eq!(resumed.moves(), game.moves());
     assert_eq!(resumed.position_hash(), game.position_hash());
 }
+
+#[cfg(feature = "volleyball")]
+#[test]
+fn the_opening_search_can_label_a_position_at_the_start_of_a_turn() {
+    let mut game = CompiledGame::start();
+    let result = game.search(4, 10_000, 3000).unwrap();
+    assert!(result.completed_depth > 0);
+    assert!(game.moves().contains(&result.best_move.unwrap()));
+}
+
+#[cfg(feature = "volleyball")]
+#[test]
+fn main_search_uses_two_quiet_actions_to_open_a_royal_capture() {
+    let mut game = CompiledGame::parse(
+        &json!({
+            "schemaVersion": 3, "ruleId": Selected::ID,
+            "position": {
+                "sideToMove":0, "state":{"phase":0}, "hands":[{},{}],
+                "pieces":[
+                    {"at":[9,9],"piece":"ah","color":0},
+                    {"at":[6,6],"piece":"ah","color":1},
+                    {"at":[1,6],"piece":"ag","color":0},
+                    {"at":[2,6],"piece":"ae","color":0},
+                    {"at":[4,6],"piece":"ae","color":0}
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let result = game.search(2, 10_000, 100_000).unwrap();
+    assert_eq!(result.score, MATE - 3);
+}
