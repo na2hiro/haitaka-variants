@@ -246,6 +246,8 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     const SCHEMA: u8 = ClassicalGame::<R>::SCHEMA;
     const REDUCE_QUIET_MOVES: bool = ClassicalGame::<R>::REDUCE_QUIET_MOVES;
     const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
+    const MAY_FORCE_TACTICS: bool = ClassicalGame::<R>::MAY_FORCE_TACTICS;
+    const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)
@@ -317,6 +319,9 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     }
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.tactical_moves(stop)
+    }
+    fn requires_tactical_move(&self) -> bool {
+        self.game.requires_tactical_move()
     }
     fn capture_value(&self, mv: Self::Move) -> i32 {
         self.game.capture_value(mv)
