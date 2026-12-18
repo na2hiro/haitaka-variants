@@ -119,9 +119,17 @@ fn search_finds_a_win_across_two_moves_by_the_same_player() {
     )
     .unwrap();
     let root = game.to_json();
+    assert!(!SearchGame::push_null(&mut game));
+    assert_eq!(game.to_json(), root);
     let result = game.search(2, 10_000, 100_000).unwrap();
     assert_eq!(game.to_json(), root);
     assert_eq!(result.score, MATE - 2);
+    let pruning = search::json_pruning();
+    search::set_json_pruning(search::JsonPruning::ALL);
+    let pruned = game.search(2, 10_000, 100_000);
+    search::set_json_pruning(pruning);
+    assert_eq!(pruned.unwrap().score, MATE - 2);
+    assert_eq!(game.to_json(), root);
     game.play(result.best_move.unwrap()).unwrap();
     assert_eq!(game.side_to_move(), side);
     let finish = game.search(1, 10_000, 100_000).unwrap();
@@ -178,4 +186,28 @@ fn main_search_uses_two_quiet_actions_to_open_a_royal_capture() {
     .unwrap();
     let result = game.search(2, 10_000, 100_000).unwrap();
     assert_eq!(result.score, MATE - 3);
+}
+
+#[cfg(feature = "mini-xiangqi-1")]
+#[test]
+fn no_move_does_not_override_the_reference_capture_rule() {
+    let mut game = CompiledGame::parse(
+        &json!({
+            "schemaVersion": 3, "ruleId": Selected::ID,
+            "position": {
+                "sideToMove": 0, "state": {}, "hands": [{}, {}],
+                "pieces": [
+                    {"at":[1,1],"piece":"yr","color":0},
+                    {"at":[3,1],"piece":"yr","color":1}
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(game.moves().is_empty());
+    assert_eq!(game.outcome(), Outcome::ONGOING);
+    let result = game.search(2, 10_000, 1000).unwrap();
+    assert_eq!(result.outcome, Outcome::ONGOING);
+    assert!(result.best_move.is_none());
 }

@@ -133,6 +133,7 @@ mod rules {
                 const CHECK: bool = false;
                 const MOP_UP: bool = false;
                 const STALEMATE: bool = false;
+                const NO_MOVE_LOSES: bool = false;
                 const ONLY_KINGS: bool = false;
                 const FORCED: bool = false;
                 const LION: bool = false;

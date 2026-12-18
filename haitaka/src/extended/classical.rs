@@ -2670,7 +2670,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     fn quiet_for_reduction(&self, mv: Self::Move) -> bool {
         matches!(mv, ClassicalMove::Move { path, promotion: false, .. }
             if path.len() == 1 && self.pending().is_none()
-                && self.current().cells[Position::<R>::idx(path[0])].is_none())
+                && self.current().cells[Position::<R>::idx(path[0])].is_none()
+                && (!R::HASAMI || self.capture_value(mv) == 0))
     }
     fn royal_threatened(&self, side: u8) -> bool {
         self.current().classical_attacked(side)
@@ -2701,8 +2702,14 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn push_null(&mut self) -> bool {
         // A try win makes a quiet king move decisive; forced captures make
-        // passing unsound. A pending prefix must be completed.
-        if R::TRY || R::FORCE_CAPTURE || self.pending().is_some() {
+        // passing unsound. A pending prefix must be completed. A scheduled
+        // or timed rule cannot pass by merely flipping the side.
+        if R::TRY
+            || R::FORCE_CAPTURE
+            || !R::TURN_SCHEDULE.is_empty()
+            || R::TIMED_PLIES != 0
+            || self.pending().is_some()
+        {
             return false;
         }
         let mut next = self.spare.0.pop().unwrap_or_else(|| self.current().clone());
