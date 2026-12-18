@@ -297,6 +297,8 @@ pub(super) trait SearchGame {
     /// while one exists.
     const FORCES_CAPTURE: bool = false;
     const MAY_FORCE_TACTICS: bool = false;
+    /// A position without legal moves is lost for the side to move.
+    const NO_MOVE_LOSES: bool = false;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
@@ -772,7 +774,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return (0, None);
         };
         if moves.is_empty() {
-            return (g.evaluate(), None);
+            return (if G::NO_MOVE_LOSES { -MATE + ply } else { g.evaluate() }, None);
         }
         let can_reduce = LMR
             && G::REDUCE_QUIET_MOVES
