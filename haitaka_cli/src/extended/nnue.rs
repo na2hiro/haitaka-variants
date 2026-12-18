@@ -135,6 +135,19 @@ fn opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<Optio
     Ok(Some(game))
 }
 
+fn redraw_opening(
+    initial: &CompiledGame,
+    rng: &mut StdRng,
+    plies: u16,
+) -> Result<CompiledGame> {
+    for _ in 0..1000 {
+        if let Some(game) = opening(initial, rng, plies)? {
+            return Ok(game);
+        }
+    }
+    anyhow::bail!("random opening ended early after 1000 attempts");
+}
+
 fn write_atomic(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
     let temp = path.with_extension("partial");
     let mut writer = BufWriter::new(File::create(&temp)?);
@@ -236,9 +249,13 @@ fn generate_game(
     } else {
         rng(args.seed, index)
     };
-    let Some(mut game) = opening(initial, &mut rng, 8)? else {
-        ensure!(args.board_compatible, "random opening ended early");
-        return Ok(());
+    let mut game = if args.board_compatible {
+        let Some(game) = opening(initial, &mut rng, 8)? else {
+            return Ok(());
+        };
+        game
+    } else {
+        redraw_opening(initial, &mut rng, 8)?
     };
     let mut rows = Vec::new();
     let mut adjudication = None;
@@ -478,14 +495,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             // Small boards can run out of moves within the random plies;
             // redraw from the same stream (unaffected pairs keep their opening).
             let mut opening_rng = rng(args.seed, i);
-            let mut redraws = 0;
-            let initial = loop {
-                if let Some(game) = opening(&initial, &mut opening_rng, 6)? {
-                    break game;
-                }
-                redraws += 1;
-                ensure!(redraws < 1000, "random opening ended early");
-            };
+            let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
             let games = [
                 timed_game(initial.clone(), 0, &candidate, opponent, &args)?,

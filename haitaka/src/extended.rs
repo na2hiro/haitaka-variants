@@ -1276,6 +1276,14 @@ pub mod classical;
     feature = "fuseki",
     feature = "shibori",
     feature = "taihou",
+    feature = "xiangqi",
+    feature = "mini-xiangqi-1",
+    feature = "mini-xiangqi-2",
+    feature = "mini-xiangqi-3",
+    feature = "hasamishogi",
+    feature = "hasami-tenbin-hashiotoshi",
+    feature = "nitesashishogi",
+    feature = "volleyball",
 ))]
 pub use classical::compiled;
 

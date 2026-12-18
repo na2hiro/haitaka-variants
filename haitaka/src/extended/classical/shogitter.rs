@@ -53,18 +53,20 @@ impl<R: ClassicalRule> Position<R> {
         c: Cell,
     ) -> <R::Geometry as BoardGeometry>::Bits {
         let atoms = R::atoms().unwrap();
-        if R::CANNONS && c.piece.0 >= 14 {
+        if let Some((quiet_before, quiet_after)) = R::cannon_modes(c.piece) {
             return atoms.cannon_targets(
                 c.piece,
                 c.color,
                 from,
                 self.occupied[0].union(self.occupied[1]),
-                matches!(c.piece.0, 14 | 16 | 18..=21),
-                matches!(c.piece.0, 15 | 17..=21),
+                quiet_before,
+                quiet_after,
             );
         }
         let targets = self.geometric_attacks(atoms, from, c);
-        if R::SQUEEZE {
+        if R::XIANGQI {
+            self.xiangqi_destinations(from, c, targets)
+        } else if R::SQUEEZE {
             targets.intersection(R::squeeze_mask(self.border()))
         } else {
             targets

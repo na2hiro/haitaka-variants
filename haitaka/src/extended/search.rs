@@ -311,6 +311,10 @@ pub(super) trait SearchGame {
     const MAY_FORCE_TACTICS: bool = false;
     /// A position without legal moves is lost for the side to move.
     const NO_MOVE_LOSES: bool = false;
+    const MAY_KEEP_SIDE: bool = false;
+    fn turn_in_progress(&self) -> bool {
+        false
+    }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
@@ -660,29 +664,43 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             generated = Some(moves);
         }
+        let completing_turn = G::MAY_KEEP_SIDE && g.turn_in_progress();
         let mut window = QuiescenceWindow::new(alpha, beta, false);
         let stand_pat = self.eval(g);
         // If the static score cannot raise alpha, the obligation does not
         // affect the window and the normal tactical generation suffices.
         let forced =
             G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
-        if !forced && let Some(score) = window.stand_pat(stand_pat) {
+        if !completing_turn && !forced && let Some(score) = window.stand_pat(stand_pat) {
             return score;
         }
-        if left == 0 {
+        if !completing_turn && left == 0 {
             return window.alpha();
         }
         let moves = match generated {
+            _ if completing_turn => match g.moves(usize::MAX, &mut || self.expired()) {
+                Some(moves) => moves,
+                None => return 0,
+            },
             Some(moves) => moves,
             None => match g.tactical_moves(&mut || self.expired()) {
                 Some(moves) => moves,
                 None => return 0,
             },
         };
+        if completing_turn && moves.is_empty() {
+            return stand_pat;
+        }
+        let side = g.side();
         for mv in by_priority(g, moves, None) {
             g.push(mv);
             let (child_alpha, child_beta) = window.child_window();
-            let v = -self.qsearch(g, child_alpha, child_beta, left - 1, ply + 1);
+            let next_left = left.saturating_sub(1);
+            let v = if G::MAY_KEEP_SIDE && g.side() == side {
+                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1)
+            } else {
+                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1)
+            };
             g.pop();
             if self.stopped {
                 return 0;
@@ -819,6 +837,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     .get(ply as usize)
                     .is_some_and(|k| k.contains(&Some(mv)));
                 g.push(mv);
+                let same_side = G::MAY_KEEP_SIDE && g.side() == side;
                 let reduction = if reducible && !g.royal_threatened(side ^ 1) {
                     (lmr_reduction(depth, node.number) - i32::from(pv_node) - i32::from(killer))
                         .clamp(0, i32::from(depth) - 2)
@@ -854,7 +873,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                             }
                             _ => {}
                         }
-                        let (value, _) = search.negamax(g, depth, alpha, beta, ply + 1);
+                        // search_child uses negated child windows and scores.
+                        let value = if same_side {
+                            -search.negamax(g, depth, -beta, -alpha, ply + 1).0
+                        } else {
+                            search.negamax(g, depth, alpha, beta, ply + 1).0
+                        };
                         if search.stopped {
                             Err(())
                         } else {

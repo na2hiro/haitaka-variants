@@ -513,27 +513,19 @@ impl<R: ClassicalRule> Position<R> {
 
     fn apply_reversi<const KEY: bool>(&mut self, to: usize) {
         let Some(mover) = self.cells[to] else { return };
+        let friends = self.occupied[mover.color as usize];
+        let enemies = self.occupied[(mover.color ^ 1) as usize];
         if R::NEUTRAL_PIECE.is_none()
-            && Self::king_neighbors(to).intersection(self.occupied[(mover.color ^ 1) as usize])
-                == Bits::<R>::EMPTY
+            && Self::king_neighbors(to).intersection(enemies) == Bits::<R>::EMPTY
         {
             return;
         }
         for &(dx, dy) in KING {
-            let mut ray = Bits::<R>::EMPTY;
-            let mut at = to;
-            while let Some(next) = R::Geometry::offset(at, dx, dy) {
-                let Some(piece) = self.cells[next] else { break };
-                if piece.color == mover.color {
-                    while let Some(square) = ray.pop_first() {
-                        let mut flipped = self.cells[square].unwrap();
-                        flipped.color = mover.color;
-                        self.put_cell::<KEY>(square, Some(flipped));
-                    }
-                    break;
-                }
-                ray.insert(next);
-                at = next;
+            let mut ray = bracket::<R::Geometry>(to, dx, dy, friends, enemies, false);
+            while let Some(square) = ray.pop_first() {
+                let mut flipped = self.cells[square].unwrap();
+                flipped.color = mover.color;
+                self.put_cell::<KEY>(square, Some(flipped));
             }
         }
     }
@@ -673,4 +665,26 @@ pub(super) fn home(piece: PieceId, color: u8) -> (&'static [usize], usize) {
         _ => (&[], 0),
     };
     (files, if color == 0 { rank } else { 8 - rank })
+}
+
+// An uninterrupted run of enemies between the landing square and a
+// friendly piece (or an edge, in the edge-drop rule).
+pub(super) fn bracket<G: BoardGeometry>(
+    to: usize,
+    dx: isize,
+    dy: isize,
+    friends: G::Bits,
+    enemies: G::Bits,
+    edge_captures: bool,
+) -> G::Bits {
+    let mut run = G::Bits::EMPTY;
+    let mut at = to;
+    while let Some(next) = G::offset(at, dx, dy) {
+        if !enemies.contains(next) {
+            return if friends.contains(next) { run } else { G::Bits::EMPTY };
+        }
+        run.insert(next);
+        at = next;
+    }
+    if edge_captures { run } else { G::Bits::EMPTY }
 }

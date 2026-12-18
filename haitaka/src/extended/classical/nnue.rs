@@ -16,21 +16,20 @@ pub struct FeatureLayout<R: ClassicalRule> {
     #[serde(skip)]
     hand_offsets: Vec<usize>,
     #[serde(skip)]
+    turn_offset: usize,
+    #[serde(skip)]
     rule: PhantomData<R>,
 }
 
 impl<R: ClassicalRule> FeatureLayout<R> {
     pub fn new() -> Result<Self, String> {
-        let multiplier = if R::Hands::ENABLED {
-            R::INVENTORY_MULTIPLIER
-        } else {
-            2
-        };
+        let multiplier = R::INVENTORY_MULTIPLIER;
         let max_pieces = R::INVENTORY.iter().sum::<usize>() * multiplier;
         if R::CONVERTS_INVENTORY {
             return Err("classical NNUE requires fixed piece inventories".into());
         }
-        if !(1..=ROW_CAPACITY).contains(&max_pieces) {
+        let max_state_rows = if R::DISTINCT_MOVERS { 3 } else { usize::from(!R::TURN_SCHEDULE.is_empty()) };
+        if max_pieces == 0 || max_pieces + max_state_rows > ROW_CAPACITY {
             return Err("classical NNUE inventory exceeds feature row capacity".into());
         }
         let mut material = Vec::new();
@@ -70,6 +69,16 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             material.extend(std::iter::repeat_n(-def.value, slots));
         }
         hand_offsets.push(material.len());
+        let turn_offset = material.len();
+        if !R::TURN_SCHEDULE.is_empty() {
+            hash_bytes(b"TurnPhase1");
+            hash_bytes(R::TURN_SCHEDULE);
+            hash_bytes(&[u8::from(R::DISTINCT_MOVERS)]);
+            material.resize(turn_offset + R::TURN_SCHEDULE.len(), 0);
+            if R::DISTINCT_MOVERS {
+                material.resize(material.len() + R::Geometry::SQUARES, 0);
+            }
+        }
         if material.len() > usize::from(u16::MAX) + 1 {
             return Err("classical NNUE feature table exceeds u16 indices".into());
         }
@@ -79,6 +88,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             material,
             max_pieces,
             hand_offsets,
+            turn_offset,
             rule: PhantomData,
         })
     }
@@ -123,7 +133,18 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     (0..count).map(move |slot| self.hand_row(piece, color ^ perspective, slot))
                 })
             });
-        board.chain(hands)
+        board.chain(hands).chain(self.turn_rows(&position.state, perspective))
+    }
+
+    fn turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let phase = (!R::TURN_SCHEDULE.is_empty())
+            .then(|| (self.turn_offset + R::turn_phase(state)) as u16);
+        let spent = R::spent_squares(state).into_iter().flatten().map(move |at| {
+            let square = Position::<R>::idx(at);
+            let oriented = if perspective == 0 { square } else { R::Geometry::SQUARES - 1 - square };
+            (self.turn_offset + R::TURN_SCHEDULE.len() + oriented) as u16
+        });
+        phase.into_iter().chain(spent)
     }
 
     pub fn bucket(&self, position: &Position<R>) -> usize {
@@ -178,6 +199,23 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     if at != from && !path[..i].contains(&at) {
                         board(Position::<R>::idx(at));
                     }
+                }
+            }
+        }
+        if R::HASAMI {
+            let opponent = (before.side ^ 1) as usize;
+            let mut removed = before.occupied[opponent].intersection(after.occupied[opponent].complement());
+            while let Some(square) = removed.pop_first() {
+                board(square);
+            }
+        }
+        if !R::TURN_SCHEDULE.is_empty() {
+            for perspective in 0..2 {
+                for row in self.turn_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.turn_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
                 }
             }
         }
@@ -248,6 +286,11 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
     const MAY_FORCE_TACTICS: bool = ClassicalGame::<R>::MAY_FORCE_TACTICS;
     const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
+    const MAY_KEEP_SIDE: bool = ClassicalGame::<R>::MAY_KEEP_SIDE;
+
+    fn turn_in_progress(&self) -> bool {
+        self.game.turn_in_progress()
+    }
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)

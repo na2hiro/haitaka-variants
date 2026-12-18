@@ -116,6 +116,35 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const ROYAL_CAPTURE_PRIORITY: bool = false;
     const BITBOARD_MOVEGEN: bool = false;
     const CANNONS: bool = false;
+    const XIANGQI: bool = false;
+    const HASAMI: bool = false;
+    const HASAMI_TENBIN: bool = false;
+    const TURN_SCHEDULE: &'static [u8] = &[];
+    const DISTINCT_MOVERS: bool = false;
+
+    fn cannon_modes(piece: PieceId) -> Option<(bool, bool)> {
+        (Self::CANNONS && piece.0 >= 14).then_some((
+            matches!(piece.0, 14 | 16 | 18..=21),
+            matches!(piece.0, 15 | 17..=21),
+        ))
+    }
+
+    fn xiangqi_restricted(_piece: PieceId, _color: u8, _to: usize) -> bool {
+        true
+    }
+
+    fn turn_phase(_state: &Self::State) -> usize {
+        0
+    }
+
+    fn spent_squares(_state: &Self::State) -> [Option<[u16; 2]>; 2] {
+        [None; 2]
+    }
+
+    fn advance_turn(_state: &mut Self::State, side: u8, _to: [u16; 2]) -> u8 {
+        side ^ 1
+    }
+
     const SETUP_PLIES: u8 = 0;
     const SETUP_RANKS: usize = 0;
     const SQUEEZE: bool = false;
@@ -336,6 +365,9 @@ use small_flip::*;
 ))]
 pub mod movement;
 mod shogitter;
+mod hasami;
+mod multi_turn;
+mod xiangqi;
 
 #[cfg(any(
     feature = "kanashibari",
@@ -347,6 +379,8 @@ mod shogitter;
     feature = "rensa",
     feature = "checker-shogi",
     feature = "shibori",
+    feature = "nitesashishogi",
+    feature = "volleyball",
 ))]
 fn standard_initial(height: u16, checker: bool) -> Vec<ClassicalPiece> {
     const BACK_RANK: [&str; 9] = ["ab", "ac", "ad", "ae", "ah", "ae", "ad", "ac", "ab"];
@@ -445,6 +479,13 @@ impl<R: ClassicalRule> ClassicalMove<R> {
             Self::Move { schema_version, .. } | Self::Drop { schema_version, .. } => schema_version,
         }
     }
+    fn destination(self) -> [u16; 2] {
+        match self {
+            Self::Move { path, .. } => *path.last().unwrap(),
+            Self::Drop { to, .. } => to,
+        }
+    }
+
     fn promotes(self) -> bool {
         matches!(
             self,
@@ -820,6 +861,12 @@ impl<R: ClassicalRule> Position<R> {
                 ..
             } => {
                 let mut from = Self::idx(from);
+                if R::HASAMI {
+                    let mut victims = next.hasami_victims(from, Self::idx(path[0]));
+                    while let Some(at) = victims.pop_first() {
+                        next.set_cell(at, None);
+                    }
+                }
                 for &to in path.iter() {
                     let to = Self::idx(to);
                     #[cfg(feature = "checker-shogi")]
@@ -864,10 +911,21 @@ impl<R: ClassicalRule> Position<R> {
         if R::TIMED_PLIES != 0 {
             next.advance_ply();
         }
-        next.side ^= 1;
+        next.side = if R::TURN_SCHEDULE.is_empty() {
+            next.side ^ 1
+        } else {
+            R::advance_turn(&mut next.state, next.side, mv.destination())
+        };
     }
     fn classical_capture_outcome(&self) -> Outcome {
-        if self.in_setup() {
+        if R::HASAMI {
+            for color in 0..2 {
+                if self.occupied[color].count() <= 4 {
+                    return Outcome::win(color as u8 ^ 1);
+                }
+            }
+            Outcome::ONGOING
+        } else if self.in_setup() {
             Outcome::ONGOING
         } else if R::SQUEEZE && self.royals(0) == 0 && self.royals(1) == 0 {
             Outcome::DRAW
@@ -916,7 +974,7 @@ impl<R: ClassicalRule> Position<R> {
             return false;
         }
         if let Some(atoms) = R::atoms() {
-            if R::CANNONS && c.piece.0 >= 14 {
+            if R::XIANGQI || R::cannon_modes(c.piece).is_some() {
                 return self.classical_destinations(from, c).contains(to);
             }
             let hit = atoms
@@ -1295,6 +1353,12 @@ impl<R: ClassicalRule> Position<R> {
     ) -> Option<bool> {
         if !R::MOVE_EFFECTS.is_empty() {
             return Some(self.effect_move_legal(mv, scratch));
+        }
+        if R::XIANGQI {
+            let ClassicalMove::Move { from, path, .. } = mv else {
+                return Some(false);
+            };
+            return Some(self.xiangqi_no_facing(Self::idx(from), Self::idx(path[0])));
         }
         if self.in_setup() {
             let ClassicalMove::Drop { piece, to, .. } = mv else {
@@ -1833,6 +1897,11 @@ impl<R: ClassicalRule> Position<R> {
         } else {
             friends
         };
+        if R::DISTINCT_MOVERS {
+            for at in R::spent_squares(&self.state).into_iter().flatten() {
+                pieces.remove(Self::idx(at));
+            }
+        }
         let mut direct = [<R::Geometry as BoardGeometry>::Bits::EMPTY; 81];
         let mut drop_mask = occupied.complement();
         if R::SQUEEZE {
@@ -1874,14 +1943,14 @@ impl<R: ClassicalRule> Position<R> {
             }
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
-            let only_captures = TACTICAL && !R::LION && Self::def(c).promotion.is_none();
+            let only_captures = TACTICAL && !R::HASAMI && !R::LION && Self::def(c).promotion.is_none();
             let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
             if R::BITBOARD_MOVEGEN {
                 reach = if R::RENSA {
                     Self::rensa_targets(from, friends, &direct)
                 } else {
                     self.classical_destinations(from, c)
-                        .intersection(if R::CHECKER {
+                        .intersection(if R::CHECKER || R::HASAMI {
                             occupied.complement()
                         } else {
                             friends.complement()
@@ -1940,7 +2009,7 @@ impl<R: ClassicalRule> Position<R> {
                         self.cells[to].is_some(),
                     )
                 };
-                let quiet = TACTICAL && self.cells[to].is_none_or(|v| Self::def(v).value == 0);
+                let quiet = TACTICAL && !R::HASAMI && self.cells[to].is_none_or(|v| Self::def(v).value == 0);
                 if !must
                     && !quiet
                     && self.classical_append(
@@ -2279,6 +2348,11 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                             // when the last destination is different.
                             q.side == p.side && q.cells == p.cells && q.hands == p.hands
                                 && (!R::SQUEEZE || q.border() == p.border())
+                        } else if !R::TURN_SCHEDULE.is_empty() {
+                            // The reference repeats on the previous schedule slot,
+                            // board and reserves. Spent squares still affect the TT key.
+                            R::turn_phase(&q.state) == R::turn_phase(&p.state)
+                                && q.cells == p.cells && q.hands == p.hands
                         } else {
                             q == p
                         })
@@ -2287,6 +2361,9 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         let first = matches.next().unwrap();
         if matches.count() < 3 {
             return Outcome::ONGOING;
+        }
+        if R::HASAMI || !R::TURN_SCHEDULE.is_empty() {
+            return Outcome::DRAW;
         }
         for victim in [p.side, p.side ^ 1] {
             if self.history[first + 1..]
@@ -2451,6 +2528,15 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
+    const MAY_KEEP_SIDE: bool = !R::TURN_SCHEDULE.is_empty();
+    fn turn_in_progress(&self) -> bool {
+        if R::TURN_SCHEDULE.is_empty() {
+            return false;
+        }
+        let phase = R::turn_phase(&self.current().state);
+        let previous = (phase + R::TURN_SCHEDULE.len() - 1) % R::TURN_SCHEDULE.len();
+        R::TURN_SCHEDULE[previous] == self.current().side
+    }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.paths(limit, stop)
     }
@@ -2518,6 +2604,9 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         #[cfg(feature = "checker-shogi")]
         if R::CHECKER {
             return self.current().checker_capture_value(from, &path);
+        }
+        if R::HASAMI {
+            return 100 * self.current().hasami_victims(Position::<R>::idx(from), Position::<R>::idx(path[0])).count() as i32;
         }
         let victim_value = |at| {
             if at == from {
@@ -2666,6 +2755,14 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "fuseki",
     feature = "shibori",
     feature = "taihou",
+    feature = "xiangqi",
+    feature = "mini-xiangqi-1",
+    feature = "mini-xiangqi-2",
+    feature = "mini-xiangqi-3",
+    feature = "hasamishogi",
+    feature = "hasami-tenbin-hashiotoshi",
+    feature = "nitesashishogi",
+    feature = "volleyball",
 ))]
 pub mod compiled {
     use super::*;
@@ -2807,6 +2904,22 @@ pub mod compiled {
     pub type Selected = shogitter::Shibori;
     #[cfg(feature = "taihou")]
     pub type Selected = shogitter::Taihou;
+    #[cfg(feature = "xiangqi")]
+    pub type Selected = xiangqi::Xiangqi;
+    #[cfg(feature = "mini-xiangqi-1")]
+    pub type Selected = xiangqi::MiniXiangqi1;
+    #[cfg(feature = "mini-xiangqi-2")]
+    pub type Selected = xiangqi::MiniXiangqi2;
+    #[cfg(feature = "mini-xiangqi-3")]
+    pub type Selected = xiangqi::MiniXiangqi3;
+    #[cfg(feature = "hasamishogi")]
+    pub type Selected = hasami::HasamiShogi;
+    #[cfg(feature = "hasami-tenbin-hashiotoshi")]
+    pub type Selected = hasami::HasamiTenbinHashiotoshi;
+    #[cfg(feature = "nitesashishogi")]
+    pub type Selected = multi_turn::NitesashiShogi;
+    #[cfg(feature = "volleyball")]
+    pub type Selected = multi_turn::Volleyball;
 
 
     pub type CompiledGame = ClassicalGame<Selected>;
@@ -2896,3 +3009,12 @@ mod memory_tests;
 ))]
 #[path = "classical/selected_tests.rs"]
 mod selected_tests;
+
+#[cfg(all(test, any(
+    feature = "mini-xiangqi-1",
+    feature = "hasamishogi",
+    feature = "hasami-tenbin-hashiotoshi",
+    feature = "nitesashishogi",
+    feature = "volleyball",
+)))]
+mod new_rule_tests;
