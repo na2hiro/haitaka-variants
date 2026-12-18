@@ -79,6 +79,9 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const CHECK: bool;
     const CHECKMATE: bool = Self::CHECK;
     const STALEMATE: bool;
+    /// The side to move loses when it has no legal move at all, in or out of
+    /// check. Shogi-family default; a rule whose stalemate is not a loss opts out.
+    const NO_MOVE_LOSES: bool = true;
     const ONLY_KINGS: bool;
     const LION: bool;
     const LION_CAPTURE_RULES: bool = Self::LION;
@@ -2166,7 +2169,17 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         Some(outcome)
     }
     pub fn outcome(&self) -> Outcome {
-        self.outcome_cancel(&mut || false).unwrap()
+        let outcome = self.outcome_cancel(&mut || false).unwrap();
+        // Search scores a node without moves as lost (SearchGame::NO_MOVE_LOSES);
+        // the game result agrees, so matches and datagen do not stop "ongoing".
+        if R::NO_MOVE_LOSES
+            && outcome == Outcome::ONGOING
+            && self.pending.is_none()
+            && self.paths(1, &mut || false).unwrap().is_empty()
+        {
+            return Outcome::win(self.current().side ^ 1);
+        }
+        outcome
     }
     pub fn moves(&self) -> Vec<ClassicalMove<R>> {
         let outcome = if (R::WRAP_ROYAL_FILES && R::CHECKMATE && !R::CHECK)
@@ -2279,6 +2292,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     type Move = ClassicalMove<R>;
     const SCHEMA: u8 = 3;
     const MAY_FORCE_TACTICS: bool = R::CHECKER;
+    const NO_MOVE_LOSES: bool = R::NO_MOVE_LOSES;
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = R::CHECK && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
