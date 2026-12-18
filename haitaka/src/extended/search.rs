@@ -671,7 +671,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         // affect the window and the normal tactical generation suffices.
         let forced =
             G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
-        if !completing_turn && !forced && let Some(score) = window.stand_pat(stand_pat) {
+        if !completing_turn
+            && !forced
+            && let Some(score) = window.stand_pat(stand_pat)
+        {
             return score;
         }
         if !completing_turn && left == 0 {

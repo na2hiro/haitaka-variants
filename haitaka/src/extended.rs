@@ -219,6 +219,7 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     const NEUTRAL_PIECE: Option<PieceId> = None;
     /// Build the neighbor, edge and promotion masks used by classical move effects.
     const PREPARE_EFFECT_MASKS: bool = false;
+    const PREPARE_SANDWICH_RAYS: bool = false;
     const CACHE_ROYALS: bool = false;
     /// The royal's steps wrap from the first file to the last, and vice versa.
     const WRAP_ROYAL_FILES: bool = false;

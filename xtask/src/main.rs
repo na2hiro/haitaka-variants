@@ -990,6 +990,14 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "footwork" => 38,
         "doukin" => 145,
         "shishi" => 127,
+        "xiangqi" => 99,
+        "mini-xiangqi-1" => 100,
+        "mini-xiangqi-2" => 101,
+        "mini-xiangqi-3" => 102,
+        "hasamishogi" => 39,
+        "hasami-tenbin-hashiotoshi" => 105,
+        "nitesashishogi" => 25,
+        "volleyball" => 75,
         _ => 0,
     }
 }
@@ -1049,6 +1057,14 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "footwork" => Some("footwork"),
         "doukin" => Some("doukin"),
         "shishi" => Some("shishi"),
+        "xiangqi" => Some("xiangqi"),
+        "mini-xiangqi-1" => Some("mini-xiangqi-1"),
+        "mini-xiangqi-2" => Some("mini-xiangqi-2"),
+        "mini-xiangqi-3" => Some("mini-xiangqi-3"),
+        "hasamishogi" => Some("hasamishogi"),
+        "hasami-tenbin-hashiotoshi" => Some("hasami-tenbin-hashiotoshi"),
+        "nitesashishogi" => Some("nitesashishogi"),
+        "volleyball" => Some("volleyball"),
         _ => None,
     }
 }

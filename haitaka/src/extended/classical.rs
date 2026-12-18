@@ -129,6 +129,10 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
         ))
     }
 
+    fn xiangqi_steps() -> Option<&'static xiangqi::XiangqiSteps<Self::Geometry>> {
+        None
+    }
+
     fn xiangqi_restricted(_piece: PieceId, _color: u8, _to: usize) -> bool {
         true
     }
@@ -364,9 +368,9 @@ use small_flip::*;
     feature = "checker-shogi",
 ))]
 pub mod movement;
-mod shogitter;
 mod hasami;
 mod multi_turn;
+mod shogitter;
 mod xiangqi;
 
 #[cfg(any(
@@ -1920,6 +1924,8 @@ impl<R: ClassicalRule> Position<R> {
         let mut targets = Vec::with_capacity(32);
         let must_capture =
             R::FORCE_CAPTURE && self.classical_requires_capture(safety, &mut targets);
+        let hasami_landings =
+            (TACTICAL && R::HASAMI && !R::HASAMI_TENBIN).then(|| self.hasami_capture_landings());
         let mut mid_buffer: Option<Self> = None;
         while let Some(from) = pieces.first() {
             if stop() {
@@ -1943,7 +1949,8 @@ impl<R: ClassicalRule> Position<R> {
             }
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
-            let only_captures = TACTICAL && !R::HASAMI && !R::LION && Self::def(c).promotion.is_none();
+            let only_captures =
+                TACTICAL && !R::HASAMI && !R::LION && Self::def(c).promotion.is_none();
             let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
             if R::BITBOARD_MOVEGEN {
                 reach = if R::RENSA {
@@ -1958,6 +1965,9 @@ impl<R: ClassicalRule> Position<R> {
                 };
                 if only_captures {
                     reach = reach.intersection(occupied);
+                }
+                if let Some(landings) = hasami_landings {
+                    reach = reach.intersection(landings);
                 }
             } else {
                 targets.clear();
@@ -2009,7 +2019,9 @@ impl<R: ClassicalRule> Position<R> {
                         self.cells[to].is_some(),
                     )
                 };
-                let quiet = TACTICAL && !R::HASAMI && self.cells[to].is_none_or(|v| Self::def(v).value == 0);
+                let quiet = TACTICAL
+                    && !R::HASAMI
+                    && self.cells[to].is_none_or(|v| Self::def(v).value == 0);
                 if !must
                     && !quiet
                     && self.classical_append(
@@ -2335,33 +2347,54 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         {
             return Outcome::DRAW;
         }
-        let mut matches = self
-            .history
-            .iter()
-            .enumerate()
-            // The last entry is `p` itself; skip comparing it with itself.
-            .filter(|&(i, q)| {
-                q.key == p.key
-                    && (i + 1 == self.history.len()
-                        || if R::NO_RECAPTURE || R::SQUEEZE {
-                            // Shogitter repeats on board, hands and side even
-                            // when the last destination is different.
-                            q.side == p.side && q.cells == p.cells && q.hands == p.hands
-                                && (!R::SQUEEZE || q.border() == p.border())
-                        } else if !R::TURN_SCHEDULE.is_empty() {
-                            // The reference repeats on the previous schedule slot,
-                            // board and reserves. Spent squares still affect the TT key.
-                            R::turn_phase(&q.state) == R::turn_phase(&p.state)
-                                && q.cells == p.cells && q.hands == p.hands
-                        } else {
-                            q == p
-                        })
-            })
-            .map(|(i, _)| i);
-        let first = matches.next().unwrap();
-        if matches.count() < 3 {
-            return Outcome::ONGOING;
-        }
+        let matches_position = |i: usize, q: &Position<R>| {
+            q.key == p.key
+                && (i + 1 == self.history.len()
+                    || if R::NO_RECAPTURE || R::SQUEEZE {
+                        // Shogitter repeats on board, hands and side even
+                        // when the last destination is different.
+                        q.side == p.side
+                            && q.cells == p.cells
+                            && q.hands == p.hands
+                            && (!R::SQUEEZE || q.border() == p.border())
+                    } else if !R::TURN_SCHEDULE.is_empty() {
+                        // The reference repeats on the previous schedule slot,
+                        // board and reserves. Spent squares still affect the TT key.
+                        R::turn_phase(&q.state) == R::turn_phase(&p.state)
+                            && q.cells == p.cells
+                            && q.hands == p.hands
+                    } else {
+                        q == p
+                    })
+        };
+        let first = if R::XIANGQI || R::HASAMI || !R::TURN_SCHEDULE.is_empty() {
+            // Only the same schedule slot can repeat. Skip the current position,
+            // which is known to match, and stop as soon as we find the fourth.
+            let interval = R::TURN_SCHEDULE.len().max(2);
+            let latest = self.history.len() - 1;
+            let Some(first) = (0..=latest)
+                .rev()
+                .step_by(interval)
+                .skip(1)
+                .filter(|&i| matches_position(i, &self.history[i]))
+                .nth(2)
+            else {
+                return Outcome::ONGOING;
+            };
+            first
+        } else {
+            let mut matches = self
+                .history
+                .iter()
+                .enumerate()
+                .filter(|&(i, q)| matches_position(i, q))
+                .map(|(i, _)| i);
+            let first = matches.next().unwrap();
+            if matches.count() < 3 {
+                return Outcome::ONGOING;
+            }
+            first
+        };
         if R::HASAMI || !R::TURN_SCHEDULE.is_empty() {
             return Outcome::DRAW;
         }
@@ -2606,7 +2639,11 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             return self.current().checker_capture_value(from, &path);
         }
         if R::HASAMI {
-            return 100 * self.current().hasami_victims(Position::<R>::idx(from), Position::<R>::idx(path[0])).count() as i32;
+            return 100
+                * self
+                    .current()
+                    .hasami_victims(Position::<R>::idx(from), Position::<R>::idx(path[0]))
+                    .count() as i32;
         }
         let victim_value = |at| {
             if at == from {
@@ -3010,11 +3047,14 @@ mod memory_tests;
 #[path = "classical/selected_tests.rs"]
 mod selected_tests;
 
-#[cfg(all(test, any(
-    feature = "mini-xiangqi-1",
-    feature = "hasamishogi",
-    feature = "hasami-tenbin-hashiotoshi",
-    feature = "nitesashishogi",
-    feature = "volleyball",
-)))]
+#[cfg(all(
+    test,
+    any(
+        feature = "mini-xiangqi-1",
+        feature = "hasamishogi",
+        feature = "hasami-tenbin-hashiotoshi",
+        feature = "nitesashishogi",
+        feature = "volleyball",
+    )
+))]
 mod new_rule_tests;

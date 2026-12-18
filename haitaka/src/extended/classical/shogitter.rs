@@ -52,6 +52,13 @@ impl<R: ClassicalRule> Position<R> {
         from: usize,
         c: Cell,
     ) -> <R::Geometry as BoardGeometry>::Bits {
+        if R::XIANGQI && c.piece.0 <= 3 {
+            return R::xiangqi_steps().unwrap().targets(
+                from,
+                c,
+                self.occupied[0].union(self.occupied[1]),
+            );
+        }
         let atoms = R::atoms().unwrap();
         if let Some((quiet_before, quiet_after)) = R::cannon_modes(c.piece) {
             return atoms.cannon_targets(
@@ -64,9 +71,7 @@ impl<R: ClassicalRule> Position<R> {
             );
         }
         let targets = self.geometric_attacks(atoms, from, c);
-        if R::XIANGQI {
-            self.xiangqi_destinations(from, c, targets)
-        } else if R::SQUEEZE {
+        if R::SQUEEZE {
             targets.intersection(R::squeeze_mask(self.border()))
         } else {
             targets
@@ -193,6 +198,13 @@ impl<R: ClassicalRule> Position<R> {
             && self.relative_rank(from, c.color) == 5
     }
 
+    #[cfg(any(
+        feature = "naname",
+        feature = "rokuroku",
+        feature = "fuseki",
+        feature = "shibori",
+        feature = "taihou"
+    ))]
     fn validate_shogitter_position(&self) -> Result<(), String> {
         if self.state.ply() > R::TIMED_PLIES {
             return Err("ply exceeds the final rule transition".into());

@@ -76,6 +76,84 @@ struct Ray {
     limit: u16,
 }
 
+/// Orthogonal rays first, then diagonals. Opposite directions are paired.
+#[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+pub(super) struct SandwichRays<B>(Vec<[B; 8]>);
+
+impl<B: SquareSet> SandwichRays<B> {
+    fn build<G: BoardGeometry<Bits = B>>() -> Self {
+        const DIRECTIONS: [(isize, isize); 8] = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+        ];
+        Self(
+            (0..G::SQUARES)
+                .map(|from| {
+                    std::array::from_fn(|direction| {
+                        let (dx, dy) = DIRECTIONS[direction];
+                        let mut ray = B::EMPTY;
+                        let mut at = from;
+                        while let Some(next) = G::offset(at, dx, dy) {
+                            ray.insert(next);
+                            at = next;
+                        }
+                        ray
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(feature = "classical-rules")]
+    fn closest(bits: B, direction: usize) -> Option<usize> {
+        if direction % 2 == 0 {
+            bits.first()
+        } else {
+            bits.last()
+        }
+    }
+
+    /// Enemies between the landing square and a friend (or, optionally, the edge).
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn bracket(
+        &self,
+        to: usize,
+        direction: usize,
+        friends: B,
+        enemies: B,
+        edge: bool,
+    ) -> B {
+        let ray = self.0[to][direction];
+        match Self::closest(ray.intersection(enemies.complement()), direction) {
+            Some(at) if friends.contains(at) => ray.intersection(self.0[at][direction ^ 1]),
+            None if edge => ray,
+            _ => B::EMPTY,
+        }
+    }
+
+    /// An enemy adjacent to the landing square or behind an uninterrupted run of friends.
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn balance_end(
+        &self,
+        to: usize,
+        direction: usize,
+        friends: B,
+        enemies: B,
+    ) -> Option<usize> {
+        Self::closest(
+            self.0[to][direction].intersection(friends.complement()),
+            direction,
+        )
+        .filter(|&at| enemies.contains(at))
+    }
+}
+
 pub struct Atoms<G: BoardGeometry> {
     /// `steps[(piece * 2 + color) * SQUARES + square]`.
     steps: Vec<G::Bits>,
@@ -108,6 +186,8 @@ pub struct Atoms<G: BoardGeometry> {
     /// `super::cell_key` of every piece, color and square, in `steps` order.
     cell_keys: Vec<u64>,
     topology: Option<Box<TopologyTables<G::Bits>>>,
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    sandwich_rays: Option<SandwichRays<G::Bits>>,
 }
 
 impl<G: BoardGeometry> Atoms<G> {
@@ -231,6 +311,7 @@ impl<G: BoardGeometry> Atoms<G> {
             .then(|| Box::new(Self::build_topology::<R>(&mut steps)));
         Self {
             topology,
+            sandwich_rays: R::PREPARE_SANDWICH_RAYS.then(SandwichRays::build::<G>),
             opposite,
             used,
             cell_keys,
@@ -246,6 +327,11 @@ impl<G: BoardGeometry> Atoms<G> {
             edge,
             promotion_zone,
         }
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn sandwich_rays(&self) -> &SandwichRays<G::Bits> {
+        self.sandwich_rays.as_ref().unwrap()
     }
 
     fn build_topology<R: CaptureRoyalRule<Geometry = G>>(

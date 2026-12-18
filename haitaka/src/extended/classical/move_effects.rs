@@ -520,8 +520,9 @@ impl<R: ClassicalRule> Position<R> {
         {
             return;
         }
-        for &(dx, dy) in KING {
-            let mut ray = bracket::<R::Geometry>(to, dx, dy, friends, enemies, false);
+        let rays = Self::effect_atoms().sandwich_rays();
+        for direction in 0..8 {
+            let mut ray = rays.bracket(to, direction, friends, enemies, false);
             while let Some(square) = ray.pop_first() {
                 let mut flipped = self.cells[square].unwrap();
                 flipped.color = mover.color;
@@ -665,26 +666,4 @@ pub(super) fn home(piece: PieceId, color: u8) -> (&'static [usize], usize) {
         _ => (&[], 0),
     };
     (files, if color == 0 { rank } else { 8 - rank })
-}
-
-// An uninterrupted run of enemies between the landing square and a
-// friendly piece (or an edge, in the edge-drop rule).
-pub(super) fn bracket<G: BoardGeometry>(
-    to: usize,
-    dx: isize,
-    dy: isize,
-    friends: G::Bits,
-    enemies: G::Bits,
-    edge_captures: bool,
-) -> G::Bits {
-    let mut run = G::Bits::EMPTY;
-    let mut at = to;
-    while let Some(next) = G::offset(at, dx, dy) {
-        if !enemies.contains(next) {
-            return if friends.contains(next) { run } else { G::Bits::EMPTY };
-        }
-        run.insert(next);
-        at = next;
-    }
-    if edge_captures { run } else { G::Bits::EMPTY }
 }

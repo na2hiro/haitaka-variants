@@ -135,11 +135,7 @@ fn opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<Optio
     Ok(Some(game))
 }
 
-fn redraw_opening(
-    initial: &CompiledGame,
-    rng: &mut StdRng,
-    plies: u16,
-) -> Result<CompiledGame> {
+fn redraw_opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<CompiledGame> {
     for _ in 0..1000 {
         if let Some(game) = opening(initial, rng, plies)? {
             return Ok(game);

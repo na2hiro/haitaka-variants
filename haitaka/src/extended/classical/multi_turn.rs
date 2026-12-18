@@ -62,7 +62,11 @@ mod rules {
                     if Self::TURN_SCHEDULE.get(state.phase as usize) != Some(&position.side) {
                         return Err("turn phase does not match sideToMove".into());
                     }
-                    let expected = if Self::DISTINCT_MOVERS { state.phase as usize % 3 } else { 0 };
+                    let expected = if Self::DISTINCT_MOVERS {
+                        state.phase as usize % 3
+                    } else {
+                        0
+                    };
                     for (index, at) in state.spent.iter().enumerate() {
                         if (index < expected) != at.is_some() {
                             return Err("spent squares do not match the turn phase".into());
@@ -74,7 +78,9 @@ mod rules {
                             if !position.cells[Position::<Self>::index(*at)?]
                                 .is_some_and(|cell| cell.color == position.side)
                             {
-                                return Err("spent square must contain a piece of the side to move".into());
+                                return Err(
+                                    "spent square must contain a piece of the side to move".into(),
+                                );
                             }
                         }
                     }
@@ -92,6 +98,7 @@ mod rules {
                 const LION: bool = false;
                 const UCHIFU: Option<PieceId> = None;
                 const BITBOARD_MOVEGEN: bool = true;
+                const SORTED_MOVES: bool = true;
                 const TURN_SCHEDULE: &'static [u8] = $schedule;
                 const DISTINCT_MOVERS: bool = $distinct;
 
@@ -121,7 +128,10 @@ mod rules {
                     next_side
                 }
 
-                fn continuation(_: PieceId, _: (isize, isize)) -> Option<&'static [(isize, isize)]> {
+                fn continuation(
+                    _: PieceId,
+                    _: (isize, isize),
+                ) -> Option<&'static [(isize, isize)]> {
                     None
                 }
             }

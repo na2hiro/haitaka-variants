@@ -28,7 +28,11 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         if R::CONVERTS_INVENTORY {
             return Err("classical NNUE requires fixed piece inventories".into());
         }
-        let max_state_rows = if R::DISTINCT_MOVERS { 3 } else { usize::from(!R::TURN_SCHEDULE.is_empty()) };
+        let max_state_rows = if R::DISTINCT_MOVERS {
+            3
+        } else {
+            usize::from(!R::TURN_SCHEDULE.is_empty())
+        };
         if max_pieces == 0 || max_pieces + max_state_rows > ROW_CAPACITY {
             return Err("classical NNUE inventory exceeds feature row capacity".into());
         }
@@ -133,17 +137,26 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     (0..count).map(move |slot| self.hand_row(piece, color ^ perspective, slot))
                 })
             });
-        board.chain(hands).chain(self.turn_rows(&position.state, perspective))
+        board
+            .chain(hands)
+            .chain(self.turn_rows(&position.state, perspective))
     }
 
     fn turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
         let phase = (!R::TURN_SCHEDULE.is_empty())
             .then(|| (self.turn_offset + R::turn_phase(state)) as u16);
-        let spent = R::spent_squares(state).into_iter().flatten().map(move |at| {
-            let square = Position::<R>::idx(at);
-            let oriented = if perspective == 0 { square } else { R::Geometry::SQUARES - 1 - square };
-            (self.turn_offset + R::TURN_SCHEDULE.len() + oriented) as u16
-        });
+        let spent = R::spent_squares(state)
+            .into_iter()
+            .flatten()
+            .map(move |at| {
+                let square = Position::<R>::idx(at);
+                let oriented = if perspective == 0 {
+                    square
+                } else {
+                    R::Geometry::SQUARES - 1 - square
+                };
+                (self.turn_offset + R::TURN_SCHEDULE.len() + oriented) as u16
+            });
         phase.into_iter().chain(spent)
     }
 
@@ -204,7 +217,8 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         }
         if R::HASAMI {
             let opponent = (before.side ^ 1) as usize;
-            let mut removed = before.occupied[opponent].intersection(after.occupied[opponent].complement());
+            let mut removed =
+                before.occupied[opponent].intersection(after.occupied[opponent].complement());
             while let Some(square) = removed.pop_first() {
                 board(square);
             }
