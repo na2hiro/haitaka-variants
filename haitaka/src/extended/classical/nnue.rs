@@ -23,7 +23,13 @@ pub struct FeatureLayout<R: ClassicalRule> {
 
 impl<R: ClassicalRule> FeatureLayout<R> {
     pub fn new() -> Result<Self, String> {
-        let multiplier = R::INVENTORY_MULTIPLIER;
+        // Existing no-hand networks use twice the inventory sum in their
+        // serialized layout. Hasami counts both armies in its inventory.
+        let multiplier = if R::Hands::ENABLED || R::HASAMI {
+            R::INVENTORY_MULTIPLIER
+        } else {
+            2
+        };
         let max_pieces = R::INVENTORY.iter().sum::<usize>() * multiplier;
         if R::CONVERTS_INVENTORY {
             return Err("classical NNUE requires fixed piece inventories".into());
@@ -441,6 +447,15 @@ mod tests {
         fn evaluate(&self, _: &[Self::Accumulator; 2], _: u8, _: usize) -> i32 {
             0
         }
+    }
+
+    #[cfg(feature = "kaku")]
+    #[test]
+    fn preserves_the_existing_no_hand_model_layout() {
+        let layout = FeatureLayout::<Selected>::new().unwrap();
+        let game = compiled::CompiledGame::start();
+        assert_eq!(layout.feature_hash, 0x5394_73b6);
+        assert_eq!(layout.bucket(game.current()), 3);
     }
 
     /// Random games through every rule-specific turn (promotion, drops,
