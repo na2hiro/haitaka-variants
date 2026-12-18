@@ -632,9 +632,10 @@ fn protected(p: &Pos, to: usize, capturing: u8, remove: usize) -> bool {
 fn capture_allowed(
     p: &Pos,
     original: &Pos,
+    root: usize,
     from: usize,
     to: usize,
-    first: Option<(usize, Option<Cell>)>,
+    first: Option<usize>,
 ) -> bool {
     let Some(victim) = p.cells[to] else {
         return true;
@@ -649,18 +650,20 @@ fn capture_allowed(
     if !lion(mover) {
         return !p.state.senjishi;
     }
-    if let Some((source, v)) = first {
-        if let Some(v) = v {
-            if Pos::def(v).id != "aa"
-                && !((MAKA_PROMOTION || cfg!(feature = "taikyoku")) && Pos::def(v).id == "cq")
-            {
-                return true;
-            }
-            return !protected(original, to, mover.color, source);
-        }
-        return !protected(p, to, mover.color, from);
+    if adjacent(root, to) {
+        return true;
     }
-    adjacent(from, to) || !protected(p, to, mover.color, from)
+    if let Some((via, first_victim)) = first.and_then(|via| original.cells[via].map(|v| (via, v))) {
+        let id = Pos::def(first_victim).id;
+        if id != "aa" && !((MAKA_PROMOTION || cfg!(feature = "taikyoku")) && id == "cq") {
+            return true;
+        }
+        // Preserve the captured piece's own defense, while opening rays through its square.
+        if !targets_to(original, via, None, Some(root), Some(to)).is_empty() {
+            return false;
+        }
+    }
+    !protected(p, to, mover.color, from)
 }
 fn through_squares(from: usize, to: usize) -> Vec<usize> {
     let (x, y) = Geometry::coordinates(from).unwrap();
@@ -917,7 +920,7 @@ impl Enumeration<'_> {
         status: Option<u8>,
         path: &mut Vec<[u16; 2]>,
         target: Option<PieceId>,
-        first: Option<(usize, Option<Cell>)>,
+        first: Option<usize>,
         through_mask: u8,
     ) -> Option<bool> {
         let wanted = self
@@ -938,11 +941,10 @@ impl Enumeration<'_> {
                     continue;
                 }
             }
-            if !capture_allowed(p, self.original, from, t.to, first) {
+            if !capture_allowed(p, self.original, root, from, t.to, first) {
                 continue;
             }
             let c = p.cells[from].unwrap();
-            let captured = p.cells[t.to];
             let eligible = next_promotion(p, from, t.to, target);
             #[cfg(feature = "taikyoku")]
             if status.is_none()
@@ -995,7 +997,7 @@ impl Enumeration<'_> {
                     t.next,
                     path,
                     eligible,
-                    first.or(Some((root, captured))),
+                    first.or(Some(t.to)),
                     through_mask,
                 );
             }
