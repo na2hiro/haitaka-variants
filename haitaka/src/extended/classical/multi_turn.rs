@@ -103,7 +103,7 @@ mod rules {
                 const CHECK: bool = $kokose;
                 const KOKOSE: bool = $kokose;
                 const STALEMATE: bool = false;
-                const NO_MOVE_LOSES: bool = false;
+                const NO_MOVE_LOSES: bool = !$kokose;
                 const ONLY_KINGS: bool = false;
                 const FORCED: bool = false;
                 const LION: bool = false;

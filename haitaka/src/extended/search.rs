@@ -786,7 +786,11 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             },
         };
         if full_width && moves.is_empty() {
-            return self.eval(g);
+            return if G::NO_MOVE_LOSES {
+                -MATE + ply
+            } else {
+                self.eval(g)
+            };
         }
         self.set_wide(ply, full_width);
         let side = g.side();

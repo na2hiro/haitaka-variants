@@ -267,3 +267,35 @@ fn skipped_reorders_reach_the_same_position_in_the_other_order() {
     }
     assert!(skipped > 1000, "{skipped}");
 }
+
+#[cfg(feature = "volleyball")]
+#[test]
+fn a_side_without_a_third_mover_loses() {
+    let mut game = CompiledGame::parse(
+        &json!({
+            "schemaVersion": 3, "ruleId": Selected::ID,
+            "position": {
+                "sideToMove":0, "state":{"phase":0}, "hands":[{},{}],
+                "pieces":[
+                    {"at":[9,9],"piece":"ah","color":0},
+                    {"at":[1,9],"piece":"ae","color":0},
+                    {"at":[5,1],"piece":"ah","color":1},
+                    {"at":[4,1],"piece":"ae","color":1},
+                    {"at":[6,1],"piece":"ae","color":1}
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    game.play(mv([1, 9], [1, 8])).unwrap();
+    assert_eq!(game.outcome(), Outcome::ONGOING);
+    game.play(mv([9, 9], [8, 8])).unwrap();
+    assert!(game.moves().is_empty());
+    assert_eq!(game.outcome(), Outcome::win(1));
+    game.pop();
+    game.pop();
+    // Every turn of two actions runs out of movers, so the search sees the loss.
+    let result = game.search(3, 10_000, 100_000).unwrap();
+    assert!(result.score <= -MATE + 3, "{}", result.score);
+}
