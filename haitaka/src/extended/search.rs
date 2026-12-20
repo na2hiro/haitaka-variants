@@ -560,10 +560,13 @@ struct Search<'a, M> {
     /// `null_plies[ply]`: the move into `ply` was a null move.
     null_plies: Vec<bool>,
     /// With `partial`: the root move that beat the first one in this iteration.
+    /// In the first iteration: the best root move searched so far.
     root_partial: Option<M>,
     /// `wide[ply]`: the node at `ply` expands every legal move, so with
     /// `reorder` its children may skip reordered actions.
     wide: Vec<bool>,
+    /// No iteration has completed yet (searching depth 1).
+    first_iteration: bool,
 }
 
 fn new_search<M>(
@@ -589,6 +592,7 @@ fn new_search<M>(
         null_plies: Vec::new(),
         root_partial: None,
         wide: Vec::new(),
+        first_iteration: false,
     }
 }
 
@@ -1018,7 +1022,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 result
             },
             |search, mv, update| {
-                if ply == 0 && pruning.partial && update.improved && update.number > 1 {
+                if ply == 0
+                    && update.improved
+                    && (search.first_iteration || (pruning.partial && update.number > 1))
+                {
                     search.root_partial = Some(mv);
                 }
                 Ok(())
@@ -1121,9 +1128,14 @@ pub(super) fn search_position<G: SearchGame>(
                 break;
             }
             search.root_partial = None;
+            search.first_iteration = completed_depth == 0;
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
-                if let Some(mv) = search.root_partial {
+                // Without a completed iteration, play the best fully searched
+                // root move rather than the first generated one.
+                if let Some(mv) = search.root_partial
+                    && (pruning.partial || completed_depth == 0)
+                {
                     completed_move = Some(mv);
                 }
                 break;
