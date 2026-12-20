@@ -7,7 +7,20 @@ use crate::search::{
 use core::sync::atomic::{AtomicBool, Ordering};
 use instant::Instant;
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::HashMap;
+
+thread_local! {
+    static ITERATION_STOP_FACTOR: Cell<u32> = const { Cell::new(0) };
+}
+/// Node-budget searches on this thread stop before an iteration that is
+/// unlikely to finish: after depth `d` completes, depth `d + 1` starts only if
+/// the nodes used so far plus `factor` times the nodes depth `d` took fit in the
+/// budget. An unfinished iteration never changes the score, so self-play
+/// generation saves those nodes. 0 (the default) searches until the budget runs out.
+pub fn set_iteration_stop_factor(factor: u32) {
+    ITERATION_STOP_FACTOR.with(|c| c.set(factor));
+}
 
 /// `moves` stably sorted by descending priority: the hash move, then
 /// captures by value, then promotions. Most moves score zero, so only the
@@ -45,6 +58,9 @@ pub(super) trait SearchGame {
     type Move: Copy + Eq + Serialize;
     const SCHEMA: u8;
     const REDUCE_QUIET_MOVES: bool = false;
+    /// An available capture must be played, so quiescence cannot stand pat
+    /// while one exists.
+    const FORCES_CAPTURE: bool = false;
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
@@ -148,7 +164,7 @@ fn is_mate_score(score: i32) -> bool {
 }
 
 impl<M: Serialize> SearchResult<M> {
-    pub(super) fn to_json(&self) -> Result<String, String> {
+    pub fn to_json(&self) -> Result<String, String> {
         serde_json::to_string(self).map_err(|error| error.to_string())
     }
 }
@@ -230,6 +246,35 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if self.stopped {
             return 0;
         }
+        let mut generated = None;
+        if G::FORCES_CAPTURE {
+            let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
+                return 0;
+            };
+            if moves.iter().any(|&m| g.capture_value(m) != 0) {
+                // Every legal move is a capture: search them all, no stand pat,
+                // so the evaluation only sees positions without a capture.
+                if left == 0 {
+                    return self.eval(g);
+                }
+                let (mut best, mut alpha) = (-MATE - 1, alpha);
+                for mv in by_priority(g, moves, None) {
+                    g.push(mv);
+                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1);
+                    g.pop();
+                    if self.stopped {
+                        return 0;
+                    }
+                    best = best.max(v);
+                    alpha = alpha.max(v);
+                    if alpha >= beta {
+                        break;
+                    }
+                }
+                return best;
+            }
+            generated = Some(moves);
+        }
         let mut window = QuiescenceWindow::new(alpha, beta, false);
         if let Some(score) = window.stand_pat(self.eval(g)) {
             return score;
@@ -237,8 +282,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if left == 0 {
             return window.alpha();
         }
-        let Some(moves) = g.tactical_moves(&mut || self.expired()) else {
-            return 0;
+        let moves = match generated {
+            Some(moves) => moves,
+            None => match g.tactical_moves(&mut || self.expired()) {
+                Some(moves) => moves,
+                None => return 0,
+            },
         };
         for mv in by_priority(g, moves, None) {
             g.push(mv);
@@ -414,8 +463,19 @@ pub(super) fn search_position<G: SearchGame>(
     let mut completed_move = None;
     let mut completed_depth = 0;
     let mut score = search.terminal(game, 0).unwrap_or_else(|| game.evaluate());
+    let stop_factor = ITERATION_STOP_FACTOR.with(Cell::get);
+    // Nodes used after the previous completed iteration and that iteration's cost.
+    let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     if outcome == Outcome::ONGOING && fallback.is_some() {
         for depth in 1..=max_depth {
+            if stop_factor > 0
+                && completed_depth > 0
+                && u128::from(used_after_completed)
+                    + u128::from(last_iteration_nodes) * u128::from(stop_factor)
+                    > u128::from(search.limit)
+            {
+                break;
+            }
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
                 break;
@@ -423,6 +483,8 @@ pub(super) fn search_position<G: SearchGame>(
             score = v;
             completed_move = mv;
             completed_depth = depth;
+            last_iteration_nodes = search.nodes - used_after_completed;
+            used_after_completed = search.nodes;
             if score.abs() >= MATE - i32::from(depth) {
                 break;
             }

@@ -430,11 +430,13 @@ fn package(args: PackageArgs) -> Result<()> {
     });
 
     if !args.skip_wasm_build && !args.allow_missing_wasm {
-        run_command(
-            "wasm-pack",
-            wasm_pack_args(features.as_deref()),
-            "build wasm-bindgen package",
-        )?;
+        let mut command = Command::new("wasm-pack");
+        command.args(wasm_pack_args(features.as_deref()));
+        let wasm_rustflags = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+        if matches!(base_ruleset, "queen-king" | "narazu") && env::var_os(wasm_rustflags).is_none() {
+            command.env(wasm_rustflags, "-C target-feature=+simd128");
+        }
+        run_child(command, "build wasm-bindgen package")?;
     }
 
     run_command(
@@ -951,6 +953,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "heian-9x9" => 14,
         "shoshogi" => 43,
         "chushogi" => 48,
+        "queen-king" => 147,
+        "narazu" => 111,
         "torishogi" => 16,
         "washogi" => 50,
         "heian-dai" => 15,
@@ -1003,6 +1007,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "heian-9x9" => Some("heian-9x9"),
         "shoshogi" => Some("shoshogi"),
         "chushogi" => Some("chushogi"),
+        "queen-king" => Some("queen-king"),
+        "narazu" => Some("narazu"),
         "torishogi" => Some("torishogi"),
         "washogi" => Some("washogi"),
         "heian-dai" => Some("heian-dai"),
@@ -1234,9 +1240,15 @@ fn os_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Vec<OsString> {
 }
 
 fn run_command(program: &str, args: Vec<OsString>, action: &str) -> Result<()> {
+    let mut command = Command::new(program);
+    command.args(args);
+    run_child(command, action)
+}
+
+fn run_child(mut command: Command, action: &str) -> Result<()> {
     println!("==> {action}");
-    let mut child = Command::new(program)
-        .args(args)
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
         .spawn()
         .map_err(|err| format!("failed to run {program}: {err}"))?;
     let _sigint_guard = ParentSigintGuard::ignore_while_waiting()?;
@@ -1410,6 +1422,8 @@ mod tests {
         );
         assert_eq!(default_rule_id("tenjiku-mate"), 176);
         assert_eq!(default_rule_id("tenjiku"), 56);
+        assert_eq!(default_rule_id("queen-king"), 147);
+        assert_eq!(default_rule_id("narazu"), 111);
         assert_eq!(inferred_package_feature("anki"), Some("anki"));
     }
 
@@ -1418,6 +1432,8 @@ mod tests {
         for (profile, expected) in [
             ("standard", None),
             ("handicap", None),
+            ("queen-king", Some("queen-king")),
+            ("narazu", Some("narazu")),
             ("standard+oute", Some("oute")),
             ("standard+tesushogi", Some("tesushogi")),
             ("standard+tesushogi+share", Some("tesushogi,share")),
