@@ -652,6 +652,12 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.quiescence_turn_moves(stop)
     }
+    fn turn_previous(&self) -> Option<u32> {
+        self.game.turn_previous()
+    }
+    fn reorders_turn(&self, mv: Self::Move) -> bool {
+        self.game.reorders_turn(mv)
+    }
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)

@@ -211,3 +211,59 @@ fn no_move_does_not_override_the_reference_capture_rule() {
     assert_eq!(result.outcome, Outcome::ONGOING);
     assert!(result.best_move.is_none());
 }
+
+#[cfg(any(feature = "nitesashishogi", feature = "volleyball"))]
+#[test]
+fn skipped_reorders_reach_the_same_position_in_the_other_order() {
+    let mut seed = 0x2545f4914f6cdd1du64;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut skipped = 0;
+    for _ in 0..40 {
+        let mut game = CompiledGame::start();
+        for _ in 0..60 {
+            if game.outcome() != Outcome::ONGOING {
+                break;
+            }
+            let moves = game.moves();
+            let before = game.clone();
+            let x = moves[random(moves.len())];
+            game.push(x);
+            if game.outcome() == Outcome::ONGOING && SearchGame::turn_previous(&game).is_some() {
+                for y in game.moves() {
+                    if !SearchGame::reorders_turn(&game, y) {
+                        continue;
+                    }
+                    skipped += 1;
+                    let mut swapped = before.clone();
+                    assert!(swapped.moves().contains(&y), "{y:?} before {x:?}");
+                    swapped.push(y);
+                    assert!(swapped.moves().contains(&x), "{x:?} after {y:?}");
+                    swapped.push(x);
+                    let mut direct = game.clone();
+                    direct.push(y);
+                    assert_eq!(swapped.current().cells, direct.current().cells);
+                    assert_eq!(swapped.current().hands, direct.current().hands);
+                    assert_eq!(swapped.current().side, direct.current().side);
+                    assert_eq!(
+                        SearchGame::position_key(&swapped),
+                        SearchGame::position_key(&direct)
+                    );
+                    assert!(!SearchGame::reorders_turn(
+                        &{
+                            let mut g = before.clone();
+                            g.push(y);
+                            g
+                        },
+                        x
+                    ));
+                }
+            }
+        }
+    }
+    assert!(skipped > 1000, "{skipped}");
+}

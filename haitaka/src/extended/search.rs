@@ -64,11 +64,15 @@ pub struct JsonPruning {
     /// Play a root move that beat the first move in an interrupted
     /// iteration instead of the last completed iteration's move. Not in `all`.
     pub partial: bool,
+    /// In multi-action turns, skip an action that only swaps the order of two
+    /// independent actions of the same turn (`SearchGame::reorders_turn`).
+    pub reorder: bool,
 }
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 7] =
-        ["poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial"];
+    pub const NAMES: [&'static str; 8] = [
+        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder",
+    ];
     pub const ALL: Self = Self {
         poskey: true,
         keeptt: true,
@@ -77,6 +81,7 @@ impl JsonPruning {
         rfp: true,
         nmp: false,
         partial: false,
+        reorder: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -87,6 +92,7 @@ impl JsonPruning {
             "rfp" => &mut self.rfp,
             "nmp" => &mut self.nmp,
             "partial" => &mut self.partial,
+            "reorder" => &mut self.reorder,
             _ => return None,
         })
     }
@@ -353,6 +359,17 @@ pub(super) trait SearchGame {
     fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.moves(usize::MAX, stop)
     }
+    /// Within a turn of several actions: a key of the previous action, when
+    /// `reorders_turn` may skip moves here.
+    fn turn_previous(&self) -> Option<u32> {
+        None
+    }
+    /// `mv` and the previous action of this turn are independent and `mv`
+    /// sorts first: the other order reaches the same position, so a search
+    /// that expanded every action at the previous ply can skip `mv`.
+    fn reorders_turn(&self, _mv: Self::Move) -> bool {
+        false
+    }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     /// The move to report for a root move of `moves`. A game whose search
     /// moves stand for several actions returns the first action.
@@ -541,6 +558,9 @@ struct Search<'a, M> {
     null_plies: Vec<bool>,
     /// With `partial`: the root move that beat the first one in this iteration.
     root_partial: Option<M>,
+    /// `wide[ply]`: the node at `ply` expands every legal move, so with
+    /// `reorder` its children may skip reordered actions.
+    wide: Vec<bool>,
 }
 
 fn new_search<M>(
@@ -565,6 +585,7 @@ fn new_search<M>(
         history: HashMap::default(),
         null_plies: Vec::new(),
         root_partial: None,
+        wide: Vec::new(),
     }
 }
 
@@ -649,6 +670,24 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
     }
+    fn set_wide(&mut self, ply: i32, wide: bool) {
+        let ply = ply as usize;
+        if self.wide.len() <= ply {
+            self.wide.resize(ply + 1, false);
+        }
+        self.wide[ply] = wide;
+    }
+    /// With `reorder`: the previous action of this turn, when the parent
+    /// expanded every action, so a reordered action here can be skipped.
+    fn reorder_previous<G: SearchGame<Move = M>>(&self, g: &G, ply: i32) -> Option<u32> {
+        if !self.pruning.reorder || !G::MAY_KEEP_SIDE || ply == 0 {
+            return None;
+        }
+        if !self.wide.get(ply as usize - 1).copied().unwrap_or(false) {
+            return None;
+        }
+        g.turn_previous()
+    }
     fn terminal<G: SearchGame<Move = M>>(&mut self, g: &G, ply: i32) -> Option<i32> {
         let outcome = g.outcome(&mut || self.expired())?;
         if outcome == Outcome::ONGOING {
@@ -728,7 +767,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         let moves = match generated {
             _ if full_width => match g.quiescence_turn_moves(&mut || self.expired()) {
-                Some(moves) => moves,
+                Some(mut moves) => {
+                    if self.reorder_previous(g, ply).is_some() {
+                        let all = moves.len();
+                        moves.retain(|&m| !g.reorders_turn(m));
+                        if moves.is_empty() && all > 0 {
+                            return -MATE - 1;
+                        }
+                    }
+                    moves
+                }
                 None => return 0,
             },
             Some(moves) => moves,
@@ -740,6 +788,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if full_width && moves.is_empty() {
             return self.eval(g);
         }
+        self.set_wide(ply, full_width);
         let side = g.side();
         for mv in by_priority(g, moves, None) {
             g.push(mv);
@@ -783,11 +832,18 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         let pruning = self.pruning;
         let relative = pruning.ply_relative_mates();
-        let key = if pruning.poskey {
+        let mut key = if pruning.poskey {
             g.position_key()
         } else {
             g.key()
         };
+        // Skipped reorders make the result depend on the previous action.
+        let reorder = self.reorder_previous(g, ply);
+        if let Some(previous) = reorder {
+            key ^= u64::from(previous)
+                .wrapping_add(1)
+                .wrapping_mul(0xd6e8feb86659fd93);
+        }
         let entry = self.tt.get(&key).copied().map(|mut e| {
             if relative {
                 e.score = score_from_tt(e.score, ply);
@@ -849,9 +905,18 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 return (if is_mate_score(score) { beta } else { score }, None);
             }
         }
-        let Some(moves) = self.ordered(g, entry.and_then(|e| e.best), ply) else {
+        let Some(mut moves) = self.ordered(g, entry.and_then(|e| e.best), ply) else {
             return (0, None);
         };
+        if reorder.is_some() {
+            let all = moves.len();
+            moves.retain(|&m| !g.reorders_turn(m));
+            if moves.is_empty() && all > 0 {
+                // Every action here is searched in another order.
+                return (-MATE - 1, None);
+            }
+        }
+        self.set_wide(ply, true);
         if moves.is_empty() {
             return (
                 if G::NO_MOVE_LOSES {
@@ -961,7 +1026,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         {
             self.reward(g, mv, depth, ply);
         }
-        if result.may_store {
+        if result.may_store && result.score > -MATE - 1 {
             let capacity = if pruning.keeptt {
                 KEPT_TT_CAPACITY
             } else {

@@ -3046,6 +3046,145 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         context ^ current.rotate_left(13)
     }
+    /// Multi-action turns of otherwise plain rules, where two actions that
+    /// touch disjoint squares can be played in either order with one result.
+    const REORDERS_TURN: bool = !R::TURN_SCHEDULE.is_empty()
+        && !R::CHECK
+        && !R::LION
+        && !R::CHECKER
+        && !R::HASAMI
+        && !R::RENSA
+        && !R::SQUEEZE
+        && !R::TRY
+        && !R::FORCE_CAPTURE
+        && !R::CANNONS
+        && !R::XIANGQI
+        && R::MOVE_EFFECTS.is_empty()
+        && matches!(R::FREEZE, Freeze::None)
+        && R::UCHIFU.is_none()
+        && R::SETUP_PLIES == 0
+        && matches!(R::SPECIAL, Special::None)
+        && R::NUMBERS.is_none()
+        && !R::KOKOSE
+        && !R::ALL_IN
+        && !R::CHESS_HYBRID
+        && !R::GO_HYBRID
+        && !R::HASAMI_TENBIN;
+    /// The previous action, when it was played by the side to move in this
+    /// turn and the rule allows reordering.
+    fn previous_action(&self) -> Option<ClassicalMove<R>> {
+        if !Self::REORDERS_TURN || self.pending().is_some() {
+            return None;
+        }
+        let n = self.history.len();
+        if n < 2 || self.played.len() + 1 != n || self.history[n - 2].side != self.current().side {
+            return None;
+        }
+        self.played.last().copied()
+    }
+    fn action_order(mv: ClassicalMove<R>) -> u32 {
+        let squares = R::Geometry::SQUARES as u32;
+        match mv {
+            ClassicalMove::Move {
+                from,
+                path,
+                promotion,
+                ..
+            } => {
+                let to = Position::<R>::idx(path[0]) as u32;
+                ((Position::<R>::idx(from) as u32 * squares + to) << 1) | u32::from(promotion)
+            }
+            ClassicalMove::Drop { piece, to, .. } => {
+                (((squares + u32::from(piece.id.0)) * squares + Position::<R>::idx(to) as u32) << 1)
+                    | 1
+            }
+            // Never next to an ordinary action in a scheduled turn.
+            _ => u32::MAX,
+        }
+    }
+    /// The squares an action reads or writes: origin, destination and the
+    /// squares a line move passes. `None` for actions this test cannot judge.
+    fn touched(mv: ClassicalMove<R>) -> Option<([[u16; 2]; 10], usize)> {
+        let mut squares = [[0; 2]; 10];
+        match mv {
+            ClassicalMove::Drop { to, .. } => {
+                squares[0] = to;
+                Some((squares, 1))
+            }
+            ClassicalMove::Move { from, path, .. } => {
+                if path.len() != 1 {
+                    return None;
+                }
+                let to = path[0];
+                let dx = i32::from(to[0]) - i32::from(from[0]);
+                let dy = i32::from(to[1]) - i32::from(from[1]);
+                squares[0] = from;
+                squares[1] = to;
+                let mut n = 2;
+                if dx == 0 || dy == 0 || dx.abs() == dy.abs() {
+                    let (sx, sy) = (dx.signum(), dy.signum());
+                    let mut at = [i32::from(from[0]) + sx, i32::from(from[1]) + sy];
+                    while at != [i32::from(to[0]), i32::from(to[1])] {
+                        if n == squares.len() {
+                            return None;
+                        }
+                        squares[n] = [at[0] as u16, at[1] as u16];
+                        n += 1;
+                        at = [at[0] + sx, at[1] + sy];
+                    }
+                }
+                Some((squares, n))
+            }
+            _ => None,
+        }
+    }
+    /// Whether `mv`, played after the previous action of the same turn, only
+    /// swaps two independent actions: `mv` then the previous action is also
+    /// legal and reaches the same position, and `mv` sorts first, so a search
+    /// that expands every action at both plies visits that order instead.
+    fn reorders_previous_action(&self, mv: ClassicalMove<R>) -> bool {
+        let Some(previous) = self.previous_action() else {
+            return false;
+        };
+        if Self::action_order(mv) >= Self::action_order(previous) {
+            return false;
+        }
+        let (Some((a, na)), Some((b, nb))) = (Self::touched(previous), Self::touched(mv)) else {
+            return false;
+        };
+        if a[..na].iter().any(|s| b[..nb].contains(s)) {
+            return false;
+        }
+        let before = &self.history[self.history.len() - 2];
+        let now = self.current();
+        let captures = |p: &Position<R>, m: ClassicalMove<R>| match m {
+            ClassicalMove::Move { path, .. } => p.cells[Position::<R>::idx(path[0])],
+            _ => None,
+        };
+        // A royal capture ends the game, so the other action never follows.
+        if captures(now, mv).is_some_and(|c| Position::<R>::def(c).royal) {
+            return false;
+        }
+        // A capture can supply the dropped piece.
+        let is_drop = |m: ClassicalMove<R>| matches!(m, ClassicalMove::Drop { .. });
+        if (captures(before, previous).is_some() && is_drop(mv))
+            || (captures(now, mv).is_some() && is_drop(previous))
+        {
+            return false;
+        }
+        // A file-limited drop depends on that piece's moves and drops anywhere.
+        let limited = |p: &Position<R>, m: ClassicalMove<R>| match m {
+            ClassicalMove::Drop { piece, .. } => R::file_limit(piece.id) > 0,
+            ClassicalMove::Move { from, .. } => {
+                p.cells[Position::<R>::idx(from)].is_some_and(|c| R::file_limit(c.piece) > 0)
+            }
+            _ => false,
+        };
+        if (is_drop(mv) || is_drop(previous)) && limited(before, previous) && limited(now, mv) {
+            return false;
+        }
+        true
+    }
     pub fn perft(&mut self, depth: u8) -> u64 {
         if depth == 0 {
             return 1;
@@ -3253,6 +3392,12 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn root_move(&self, mv: Self::Move) -> Self::Move {
         self.speed_first_step(mv)
+    }
+    fn turn_previous(&self) -> Option<u32> {
+        self.previous_action().map(Self::action_order)
+    }
+    fn reorders_turn(&self, mv: Self::Move) -> bool {
+        self.reorders_previous_action(mv)
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
         self.outcome_cancel(stop)

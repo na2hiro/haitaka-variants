@@ -17,7 +17,15 @@ mod rules {
     impl PositionState for TurnState {
         fn hash_bytes(&self, add: &mut impl FnMut(u8)) {
             add(self.phase);
-            for at in self.spent.iter().flatten() {
+            // The spent squares are a set: moving A then B or B then A must
+            // give the same key, so that the table shares the transposition.
+            let mut spent = self.spent;
+            if let [Some(a), Some(b)] = spent
+                && b < a
+            {
+                spent = [Some(b), Some(a)];
+            }
+            for at in spent.iter().flatten() {
                 add(at[0] as u8);
                 add(at[1] as u8);
             }
