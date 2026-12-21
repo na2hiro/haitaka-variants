@@ -335,7 +335,12 @@ const _: () = assert!(
         + cfg!(feature = "hasamishogi") as u8
         + cfg!(feature = "hasami-tenbin-hashiotoshi") as u8
         + cfg!(feature = "nitesashishogi") as u8
-        + cfg!(feature = "volleyball") as u8)
+        + cfg!(feature = "volleyball") as u8
+        + cfg!(feature = "alice") as u8
+        + cfg!(feature = "speed") as u8
+        + cfg!(feature = "tokoyo") as u8
+        + cfg!(feature = "hanno") as u8
+        + cfg!(feature = "duck") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

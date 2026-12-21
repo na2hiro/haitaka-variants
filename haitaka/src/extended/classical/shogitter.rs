@@ -144,6 +144,7 @@ impl<R: ClassicalRule> Position<R> {
         let to = match mv {
             ClassicalMove::Move { path, .. } => Self::idx(*path.last().unwrap()),
             ClassicalMove::Drop { to, .. } => Self::idx(to),
+            _ => unreachable!(),
         };
         let next = self.classical_apply(mv);
         // The reference judges nifu and check after removing the rim, using

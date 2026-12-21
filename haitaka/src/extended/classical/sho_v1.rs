@@ -60,7 +60,7 @@ fn to_v1_move(mv: ClassicalMove<ShoClassical>) -> JsonMove {
             to: *path.last().expect("a board move has a destination"),
             promotion,
         },
-        ClassicalMove::Drop { .. } => unreachable!("Shoshogi has no drops"),
+        _ => unreachable!("Shoshogi only has board moves"),
     }
 }
 

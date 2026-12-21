@@ -264,6 +264,12 @@ fn by_priority_inner<G: SearchGame>(
     best: Option<G::Move>,
     quiet: Option<impl Fn(G::Move) -> i32>,
 ) -> Vec<G::Move> {
+    if quiet.is_none() && g.all_moves_quiet() {
+        if let Some(index) = best.and_then(|best| moves.iter().position(|&m| m == best)) {
+            moves[..=index].rotate_right(1);
+        }
+        return moves;
+    }
     let mut scored = Vec::new();
     let mut zeros = 0;
     for i in 0..moves.len() {
@@ -312,8 +318,11 @@ pub(super) trait SearchGame {
     /// A position without legal moves is lost for the side to move.
     const NO_MOVE_LOSES: bool = false;
     const MAY_KEEP_SIDE: bool = false;
-    fn finish_turn_in_quiescence(&self) -> bool {
+    fn finish_turn_in_quiescence(&self, _left: u8) -> bool {
         false
+    }
+    fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        self.moves(usize::MAX, stop)
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
@@ -332,6 +341,9 @@ pub(super) trait SearchGame {
         Some(moves)
     }
     fn requires_tactical_move(&self) -> bool {
+        false
+    }
+    fn all_moves_quiet(&self) -> bool {
         false
     }
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
@@ -664,7 +676,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             generated = Some(moves);
         }
-        let completing_turn = G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence();
+        let completing_turn = G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left);
         let mut window = QuiescenceWindow::new(alpha, beta, false);
         if !completing_turn {
             let stand_pat = self.eval(g);
@@ -680,7 +692,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
         let moves = match generated {
-            _ if completing_turn => match g.moves(usize::MAX, &mut || self.expired()) {
+            _ if completing_turn => match g.quiescence_turn_moves(&mut || self.expired()) {
                 Some(moves) => moves,
                 None => return 0,
             },
@@ -806,7 +818,14 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return (0, None);
         };
         if moves.is_empty() {
-            return (if G::NO_MOVE_LOSES { -MATE + ply } else { g.evaluate() }, None);
+            return (
+                if G::NO_MOVE_LOSES {
+                    -MATE + ply
+                } else {
+                    g.evaluate()
+                },
+                None,
+            );
         }
         let can_reduce = LMR
             && G::REDUCE_QUIET_MOVES

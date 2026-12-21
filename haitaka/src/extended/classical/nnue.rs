@@ -39,6 +39,13 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             usize::from(!R::TURN_SCHEDULE.is_empty())
         };
+        let max_state_rows = max_state_rows
+            + match R::SPECIAL {
+                Special::Alice => max_pieces,
+                Special::Tokoyo => max_pieces + 3,
+                Special::Speed | Special::Duck => 1,
+                _ => 0,
+            };
         if max_pieces == 0 || max_pieces + max_state_rows > ROW_CAPACITY {
             return Err("classical NNUE inventory exceeds feature row capacity".into());
         }
@@ -88,6 +95,18 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             if R::DISTINCT_MOVERS {
                 material.resize(material.len() + R::Geometry::SQUARES, 0);
             }
+        }
+        let squares = R::Geometry::SQUARES;
+        let special_rows = match R::SPECIAL {
+            Special::Alice => R::PIECES.len() * 2 * squares,
+            Special::Tokoyo => 4 * squares,
+            Special::Speed => squares,
+            Special::Duck => 1,
+            _ => 0,
+        };
+        if special_rows != 0 {
+            hash_bytes(b"SpecialState1");
+            material.resize(material.len() + special_rows, 0);
         }
         if material.len() > usize::from(u16::MAX) + 1 {
             return Err("classical NNUE feature table exceeds u16 indices".into());
@@ -146,6 +165,16 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         board
             .chain(hands)
             .chain(self.turn_rows(&position.state, perspective))
+            .chain(self.special_turn_rows(&position.state, perspective))
+            .chain(
+                position
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(square, &cell)| {
+                        self.special_board_row(&position.state, square, cell, perspective)
+                    }),
+            )
     }
 
     fn turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
@@ -166,6 +195,59 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         phase.into_iter().chain(spent)
     }
 
+    fn oriented(square: usize, perspective: u8) -> usize {
+        if perspective == 0 {
+            square
+        } else {
+            R::Geometry::SQUARES - 1 - square
+        }
+    }
+
+    fn special_board_row(
+        &self,
+        state: &R::State,
+        square: usize,
+        cell: Option<Cell>,
+        perspective: u8,
+    ) -> Option<u16> {
+        match R::SPECIAL {
+            Special::Alice if R::special(state).board_b.contains(square) => {
+                Some(self.turn_offset as u16 + Self::board_row(square, cell?, perspective))
+            }
+            Special::Tokoyo if R::special(state).native.contains(square) => {
+                Some((self.turn_offset + Self::oriented(square, perspective)) as u16)
+            }
+            _ => None,
+        }
+    }
+
+    fn special_turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let orient = |at: [u16; 2]| Self::oriented(Position::<R>::idx(at), perspective);
+        let rows = match R::SPECIAL {
+            Special::Tokoyo => {
+                let state = R::special(state);
+                [
+                    state.designated[perspective as usize].map(orient),
+                    state.designated[(perspective ^ 1) as usize].map(orient),
+                    state.moving.map(orient),
+                ]
+            }
+            Special::Speed => [R::special(state).moving.map(orient), None, None],
+            Special::Duck => [R::special(state).duck_pending.then_some(0), None, None],
+            _ => [None; 3],
+        };
+        rows.into_iter()
+            .enumerate()
+            .filter_map(move |(index, row)| {
+                let offset = if R::SPECIAL == Special::Tokoyo {
+                    (1 + index) * R::Geometry::SQUARES
+                } else {
+                    0
+                };
+                row.map(|row| (self.turn_offset + offset + row) as u16)
+            })
+    }
+
     pub fn bucket(&self, position: &Position<R>) -> usize {
         let pieces = position
             .occupied
@@ -175,7 +257,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         ((pieces.saturating_sub(1) * BUCKETS) / self.max_pieces).min(BUCKETS - 1)
     }
 
-    fn update(
+    pub(super) fn update(
         &self,
         before: &Position<R>,
         after: &Position<R>,
@@ -203,9 +285,26 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     }
                 }
             }
+            if matches!(R::SPECIAL, Special::Alice | Special::Tokoyo) {
+                for perspective in 0..2 {
+                    let old = self.special_board_row(&before.state, square, old, perspective);
+                    let new = self.special_board_row(&after.state, square, new, perspective);
+                    if old != new {
+                        if let Some(row) = old {
+                            change(perspective as usize, row, false);
+                        }
+                        if let Some(row) = new {
+                            change(perspective as usize, row, true);
+                        }
+                    }
+                }
+            }
         };
         match mv {
-            ClassicalMove::Drop { to, .. } => board(Position::<R>::idx(to)),
+            ClassicalMove::Drop { to, .. } | ClassicalMove::MirrorDrop { to, .. } => {
+                board(Position::<R>::idx(to))
+            }
+            ClassicalMove::Pass { .. } | ClassicalMove::Designate { .. } => {}
             // A checker capture removes the jumped pieces, which are not on the path.
             ClassicalMove::Move { .. } if R::CHECKER => {
                 for square in 0..after.cells.len() {
@@ -239,23 +338,35 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
         }
-        // The mover alone can gain or spend reserve pieces on a completed turn.
+        if matches!(R::SPECIAL, Special::Speed | Special::Tokoyo | Special::Duck) {
+            for perspective in 0..2 {
+                for row in self.special_turn_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.special_turn_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
         if R::Hands::ENABLED {
             let color = before.side;
-            for piece in 0..R::PIECES.len() {
-                if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
-                    continue;
-                }
-                let id = PieceId(piece as u16);
-                let old = before.hands.count(color, id);
-                let new = after.hands.count(color, id);
-                for slot in old.min(new)..old.max(new) {
-                    for perspective in 0..2 {
-                        change(
-                            perspective as usize,
-                            self.hand_row(piece, color ^ perspective, slot),
-                            new > old,
-                        );
+            let colors = if R::SPECIAL == Special::Hanno { 2 } else { 1 };
+            for color in (0..colors).map(|i| color ^ i) {
+                for piece in 0..R::PIECES.len() {
+                    if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
+                        continue;
+                    }
+                    let id = PieceId(piece as u16);
+                    let old = before.hands.count(color, id);
+                    let new = after.hands.count(color, id);
+                    for slot in old.min(new)..old.max(new) {
+                        for perspective in 0..2 {
+                            change(
+                                perspective as usize,
+                                self.hand_row(piece, color ^ perspective, slot),
+                                new > old,
+                            );
+                        }
                     }
                 }
             }
@@ -308,8 +419,16 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
     const MAY_KEEP_SIDE: bool = ClassicalGame::<R>::MAY_KEEP_SIDE;
 
-    fn finish_turn_in_quiescence(&self) -> bool {
-        self.game.finish_turn_in_quiescence()
+    fn finish_turn_in_quiescence(&self, left: u8) -> bool {
+        self.game.finish_turn_in_quiescence(left)
+    }
+
+    fn all_moves_quiet(&self) -> bool {
+        self.game.all_moves_quiet()
+    }
+
+    fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        self.game.quiescence_turn_moves(stop)
     }
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {

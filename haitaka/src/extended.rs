@@ -27,6 +27,7 @@ const ELEPHANT: &[(isize, isize)] = &[(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PieceId(pub u16);
 /// Identity, movement, promotion, inventory origin and royal role are rule-local.
+#[derive(Clone, Copy)]
 pub struct PieceDef {
     pub id: &'static str,
     pub steps: &'static [(isize, isize)],
@@ -982,7 +983,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             .filter_map(|(i, c)| {
                 c.map(|c| {
                     let d = Self::def(c);
-                    let advance = if d.royal {
+                    let advance = if d.royal || R::NEUTRAL_PIECE == Some(c.piece) {
                         0
                     } else {
                         (R::Geometry::HEIGHT - 1 - self.relative_rank(i, c.color)) as i32 * 2
@@ -1285,6 +1286,11 @@ pub mod classical;
     feature = "hasami-tenbin-hashiotoshi",
     feature = "nitesashishogi",
     feature = "volleyball",
+    feature = "alice",
+    feature = "speed",
+    feature = "tokoyo",
+    feature = "hanno",
+    feature = "duck",
 ))]
 pub use classical::compiled;
 

@@ -267,12 +267,14 @@ impl<G: BoardGeometry> Atoms<G> {
                     }
                 }
                 orthogonal.push(adjacent);
-                let (_, rank) = G::coordinates(at).unwrap();
-                for (color, zone) in promotion_zone.iter_mut().enumerate() {
-                    let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
-                    if rank < R::PROMOTION_RANKS {
-                        zone.insert(at);
-                    }
+            }
+        }
+        for at in 0..squares {
+            let (_, rank) = G::coordinates(at).unwrap();
+            for (color, zone) in promotion_zone.iter_mut().enumerate() {
+                let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
+                if rank < R::PROMOTION_RANKS {
+                    zone.insert(at);
                 }
             }
         }
@@ -716,11 +718,26 @@ impl<G: BoardGeometry> Atoms<G> {
         to: usize,
         occupied: G::Bits,
     ) -> bool {
+        self.any_unrestricted_attacker_where(kinds, cells, color, to, occupied, |_| true)
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn any_unrestricted_attacker_where(
+        &self,
+        kinds: &[G::Bits],
+        cells: &[Option<Cell>],
+        color: u8,
+        to: usize,
+        occupied: G::Bits,
+        allowed: impl Fn(PieceId) -> bool,
+    ) -> bool {
         let enemy = color ^ 1;
         let squares = G::SQUARES;
         for (piece, pair) in kinds.chunks_exact(2).enumerate() {
             let reverse = (piece * 2 + color as usize) * squares + to;
-            if self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY {
+            if allowed(PieceId(piece as u16))
+                && self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY
+            {
                 return true;
             }
         }
@@ -737,6 +754,7 @@ impl<G: BoardGeometry> Atoms<G> {
             if let Some(at) = closest {
                 let c = cells[at].unwrap();
                 if c.color == enemy
+                    && allowed(c.piece)
                     && self.rays[Self::slot(c.piece, enemy)]
                         .iter()
                         .any(|ray| ray.direction == reverse)

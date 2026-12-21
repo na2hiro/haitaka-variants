@@ -998,6 +998,11 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "hasami-tenbin-hashiotoshi" => 105,
         "nitesashishogi" => 25,
         "volleyball" => 75,
+        "alice" => 142,
+        "speed" => 66,
+        "tokoyo" => 140,
+        "hanno" => 150,
+        "duck" => 171,
         _ => 0,
     }
 }
@@ -1065,6 +1070,11 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "hasami-tenbin-hashiotoshi" => Some("hasami-tenbin-hashiotoshi"),
         "nitesashishogi" => Some("nitesashishogi"),
         "volleyball" => Some("volleyball"),
+        "alice" => Some("alice"),
+        "speed" => Some("speed"),
+        "tokoyo" => Some("tokoyo"),
+        "hanno" => Some("hanno"),
+        "duck" => Some("duck"),
         _ => None,
     }
 }

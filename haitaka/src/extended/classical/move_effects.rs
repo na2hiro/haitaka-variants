@@ -63,6 +63,7 @@ impl<R: ClassicalRule> Position<R> {
                     color: self.side,
                 },
             },
+            _ => unreachable!(),
         }
     }
 
