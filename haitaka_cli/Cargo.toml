@@ -176,3 +176,5 @@ speed = ["extended-json", "haitaka/speed", "haitaka_wasm/speed", "classical-nnue
 tokoyo = ["extended-json", "haitaka/tokoyo", "haitaka_wasm/tokoyo", "classical-nnue"]
 hanno = ["extended-json", "haitaka/hanno", "haitaka_wasm/hanno", "classical-nnue"]
 duck = ["extended-json", "haitaka/duck", "haitaka_wasm/duck", "classical-nnue"]
+shogi-vs-go = ["extended-json", "haitaka/shogi-vs-go", "haitaka_wasm/shogi-vs-go", "classical-nnue"]
+shogi-vs-chess = ["extended-json", "haitaka/shogi-vs-chess", "haitaka_wasm/shogi-vs-chess", "classical-nnue"]

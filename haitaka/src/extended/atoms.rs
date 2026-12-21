@@ -157,6 +157,9 @@ impl<B: SquareSet> SandwichRays<B> {
 pub struct Atoms<G: BoardGeometry> {
     /// `steps[(piece * 2 + color) * SQUARES + square]`.
     steps: Vec<G::Bits>,
+    /// Reverse step masks, unioned across kinds, indexed by defender color.
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    step_sources: Vec<G::Bits>,
     /// Rays of each piece and color, indexed `piece * 2 + color`.
     rays: Vec<Vec<Ray>>,
     /// Distinct board directions.
@@ -311,8 +314,20 @@ impl<G: BoardGeometry> Atoms<G> {
         }
         let topology = (R::TOPOLOGY != Topology::Flat)
             .then(|| Box::new(Self::build_topology::<R>(&mut steps)));
+        let mut step_sources = Vec::new();
+        if R::PREPARE_STEP_SOURCES {
+            step_sources.resize(2 * squares, G::Bits::EMPTY);
+            for (slot, masks) in steps.chunks_exact(squares).enumerate() {
+                let color = slot % 2;
+                for (to, &mask) in masks.iter().enumerate() {
+                    let union = &mut step_sources[color * squares + to];
+                    *union = union.union(mask);
+                }
+            }
+        }
         Self {
             topology,
+            step_sources,
             sandwich_rays: R::PREPARE_SANDWICH_RAYS.then(SandwichRays::build::<G>),
             opposite,
             used,
@@ -710,7 +725,7 @@ impl<G: BoardGeometry> Atoms<G> {
     /// and no capture restrictions in check detection. Probe each ray's
     /// closest blocker once, even where several species share that ray.
     #[cfg(feature = "classical-rules")]
-    pub(super) fn any_unrestricted_attacker(
+    pub(super) fn any_unrestricted_attacker<const FROM_SOURCES: bool>(
         &self,
         kinds: &[G::Bits],
         cells: &[Option<Cell>],
@@ -718,11 +733,18 @@ impl<G: BoardGeometry> Atoms<G> {
         to: usize,
         occupied: G::Bits,
     ) -> bool {
-        self.any_unrestricted_attacker_where(kinds, cells, color, to, occupied, |_| true)
+        self.any_unrestricted_attacker_where::<FROM_SOURCES>(
+            kinds,
+            cells,
+            color,
+            to,
+            occupied,
+            |_| true,
+        )
     }
 
     #[cfg(feature = "classical-rules")]
-    pub(super) fn any_unrestricted_attacker_where(
+    pub(super) fn any_unrestricted_attacker_where<const FROM_SOURCES: bool>(
         &self,
         kinds: &[G::Bits],
         cells: &[Option<Cell>],
@@ -733,12 +755,24 @@ impl<G: BoardGeometry> Atoms<G> {
     ) -> bool {
         let enemy = color ^ 1;
         let squares = G::SQUARES;
-        for (piece, pair) in kinds.chunks_exact(2).enumerate() {
-            let reverse = (piece * 2 + color as usize) * squares + to;
-            if allowed(PieceId(piece as u16))
-                && self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY
-            {
-                return true;
+        if FROM_SOURCES {
+            let mut candidates =
+                self.step_sources[color as usize * squares + to].intersection(occupied);
+            while let Some(from) = candidates.pop_first() {
+                let c = cells[from].unwrap();
+                let reverse = Self::slot(c.piece, color) * squares + to;
+                if c.color == enemy && allowed(c.piece) && self.steps[reverse].contains(from) {
+                    return true;
+                }
+            }
+        } else {
+            for (piece, pair) in kinds.chunks_exact(2).enumerate() {
+                let reverse = (piece * 2 + color as usize) * squares + to;
+                if allowed(PieceId(piece as u16))
+                    && self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY
+                {
+                    return true;
+                }
             }
         }
         for (direction, &reverse) in self.opposite.iter().enumerate() {

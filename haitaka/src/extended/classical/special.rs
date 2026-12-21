@@ -28,7 +28,7 @@ type Bits = ScalarBitBoard<u128, 81>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<[u16; 2]>", into = "Vec<[u16; 2]>")]
-pub(super) struct Squares(u128);
+pub(super) struct Squares(pub(super) u128);
 
 impl Squares {
     fn is_empty(&self) -> bool {
@@ -39,7 +39,7 @@ impl Squares {
         self.0 & (1 << square) != 0
     }
 
-    fn set(&mut self, square: usize, present: bool) {
+    pub(super) fn set(&mut self, square: usize, present: bool) {
         self.0 &= !(1 << square);
         self.0 |= u128::from(present) << square;
     }
@@ -627,7 +627,7 @@ impl<R: ClassicalRule> Position<R> {
                 }
                 return false;
             }
-            atoms.any_unrestricted_attacker_where(
+            atoms.any_unrestricted_attacker_where::<false>(
                 &self.kinds,
                 &self.cells,
                 color,
@@ -641,7 +641,7 @@ impl<R: ClassicalRule> Position<R> {
         }
         let anti_king = self.kinds[usize::from(ANTI_KING.0) * 2 + color as usize];
         anti_king.first().is_some_and(|to| {
-            !atoms.any_unrestricted_attacker_where(
+            !atoms.any_unrestricted_attacker_where::<false>(
                 &self.kinds,
                 &self.cells,
                 color,

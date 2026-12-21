@@ -125,8 +125,9 @@ KING_ZONE9_A_HASH = 0x4B5A3941
 
 def row_dtype(family):
     king_free_width = MULTI_DONOR_RULES[RULE][2] if RULE in MULTI_DONOR_RULES else 96
+    classical_width = (CLASSICAL_LAYOUT or {}).get("rowCapacity", MAX_FEATURES)
     width, dtype = {"king-free": (king_free_width, "<u2"), "king-zone9": (128, "<u2"),
-                    "classical": (MAX_FEATURES, "<u2")}.get(family, (128, "<u4"))
+                    "classical": (classical_width, "<u2")}.get(family, (128, "<u4"))
     return np.dtype([
         ("score", "<i2"), ("ply", "<u2"), ("stm", "u1"), ("bucket", "u1"),
         ("nb", "u1"), ("nw", "u1"), ("result", "i1"), ("pad", "u1", 3),
@@ -147,6 +148,8 @@ def configure_classical_layout(args, parser):
     if not args.json_layout or args.l1 != 256:
         parser.error("--family classical requires --json-layout and --l1 256")
     CLASSICAL_LAYOUT = json.loads(Path(args.json_layout).read_text())
+    if not 1 <= CLASSICAL_LAYOUT.get("rowCapacity", MAX_FEATURES) <= 255:
+        parser.error("invalid classical feature record width")
     if not 1 <= len(CLASSICAL_LAYOUT["material"]) <= 65536:
         parser.error("invalid classical feature table size")
 

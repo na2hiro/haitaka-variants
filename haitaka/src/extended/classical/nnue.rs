@@ -6,6 +6,16 @@ pub const WIDTH: usize = 256;
 pub const BUCKETS: usize = 8;
 pub const ROW_CAPACITY: usize = 96;
 
+pub const fn row_capacity<R: ClassicalRule>() -> usize {
+    if R::GO_HYBRID { 104 } else { ROW_CAPACITY }
+}
+
+fn default_row_capacity(capacity: &usize) -> bool {
+    *capacity == ROW_CAPACITY
+}
+
+const STONE_HAND_SLOTS: usize = 8;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FeatureLayout<R: ClassicalRule> {
@@ -13,6 +23,8 @@ pub struct FeatureLayout<R: ClassicalRule> {
     pub feature_hash: u32,
     pub material: Vec<i32>,
     max_pieces: usize,
+    #[serde(skip_serializing_if = "default_row_capacity")]
+    row_capacity: usize,
     #[serde(skip)]
     hand_offsets: Vec<usize>,
     #[serde(skip)]
@@ -30,7 +42,12 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             2
         };
-        let max_pieces = R::INVENTORY.iter().sum::<usize>() * multiplier;
+        let inventory = R::INVENTORY.iter().sum::<usize>() * multiplier;
+        let max_pieces = if R::GO_HYBRID {
+            R::Geometry::SQUARES
+        } else {
+            inventory
+        };
         if R::CONVERTS_INVENTORY {
             return Err("classical NNUE requires fixed piece inventories".into());
         }
@@ -46,7 +63,14 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 Special::Speed | Special::Duck => 1,
                 _ => 0,
             };
-        if max_pieces == 0 || max_pieces + max_state_rows > ROW_CAPACITY {
+        let max_active = if R::GO_HYBRID {
+            R::Geometry::SQUARES + inventory + 2
+        } else if R::CHESS_HYBRID {
+            inventory + 8 + 2 + 1
+        } else {
+            max_pieces + max_state_rows
+        };
+        if max_pieces == 0 || max_active > row_capacity::<R>() {
             return Err("classical NNUE inventory exceeds feature row capacity".into());
         }
         let mut material = Vec::new();
@@ -75,15 +99,21 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             material.extend(std::iter::repeat_n(-value, R::Geometry::SQUARES));
         }
         for (index, def) in R::PIECES.iter().enumerate() {
-            let slots = if R::Hands::ENABLED && R::droppable(PieceId(index as u16)) {
+            let stone = R::UNLIMITED_RESERVE == Some(PieceId(index as u16));
+            let slots = if stone {
+                STONE_HAND_SLOTS
+            } else if R::Hands::ENABLED && R::droppable(PieceId(index as u16)) {
                 R::INVENTORY[def.base] * multiplier
             } else {
                 0
             };
             hash_bytes(&(slots as u32).to_le_bytes());
             hand_offsets.push(material.len());
-            material.extend(std::iter::repeat_n(def.value, slots));
-            material.extend(std::iter::repeat_n(-def.value, slots));
+            for sign in [1, -1] {
+                material.extend(
+                    (1..=slots).map(|n| sign * def.value * if stone { n as i32 } else { 1 }),
+                );
+            }
         }
         hand_offsets.push(material.len());
         let turn_offset = material.len();
@@ -108,6 +138,13 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             hash_bytes(b"SpecialState1");
             material.resize(material.len() + special_rows, 0);
         }
+        if R::CHESS_HYBRID {
+            hash_bytes(b"ChessState1");
+            material.resize(material.len() + 2 * squares + 4, 0);
+        }
+        if R::GO_HYBRID {
+            hash_bytes(b"GoStoneReserve1");
+        }
         if material.len() > usize::from(u16::MAX) + 1 {
             return Err("classical NNUE feature table exceeds u16 indices".into());
         }
@@ -116,6 +153,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             feature_hash: hash,
             material,
             max_pieces,
+            row_capacity: row_capacity::<R>(),
             hand_offsets,
             turn_offset,
             rule: PhantomData,
@@ -158,14 +196,15 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             .filter(|&piece| self.hand_offsets[piece] != self.hand_offsets[piece + 1])
             .flat_map(move |piece| {
                 (0..2).flat_map(move |color| {
-                    let count = position.hands.count(color, PieceId(piece as u16));
-                    (0..count).map(move |slot| self.hand_row(piece, color ^ perspective, slot))
+                    self.hand_slots(piece, position.hands.count(color, PieceId(piece as u16)))
+                        .map(move |slot| self.hand_row(piece, color ^ perspective, slot))
                 })
             });
         board
             .chain(hands)
             .chain(self.turn_rows(&position.state, perspective))
             .chain(self.special_turn_rows(&position.state, perspective))
+            .chain(self.chess_rows(&position.state, perspective))
             .chain(
                 position
                     .cells
@@ -175,6 +214,41 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                         self.special_board_row(&position.state, square, cell, perspective)
                     }),
             )
+    }
+
+    fn hand_slots(&self, piece: usize, count: u16) -> std::ops::Range<u16> {
+        if R::UNLIMITED_RESERVE == Some(PieceId(piece as u16)) {
+            let count = count.min(STONE_HAND_SLOTS as u16);
+            return count.saturating_sub(1)..count;
+        }
+        0..count
+    }
+
+    fn chess_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let state = R::CHESS_HYBRID.then(|| R::chess_state(state));
+        let squares = R::Geometry::SQUARES;
+        let turn = self.turn_offset;
+        let mut fresh = state.map_or(0, |s| s.double_step.0);
+        let pawn_rows = std::iter::from_fn(move || {
+            if fresh == 0 {
+                return None;
+            }
+            let square = fresh.trailing_zeros() as usize;
+            fresh &= fresh - 1;
+            Some((turn + Self::oriented(square, perspective)) as u16)
+        });
+        let ep = state.and_then(|s| s.en_passant).map(|at| {
+            (turn + squares + Self::oriented(Position::<R>::idx(at), perspective)) as u16
+        });
+        let castle = state.into_iter().flat_map(move |s| {
+            s.castling
+                .into_iter()
+                .enumerate()
+                .filter_map(move |(i, active)| {
+                    active.then_some((turn + 2 * squares + 2 * usize::from(perspective) + i) as u16)
+                })
+        });
+        pawn_rows.chain(ep).chain(castle)
     }
 
     fn turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
@@ -312,7 +386,18 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
             ClassicalMove::Move { from, path, .. } => {
-                board(Position::<R>::idx(from));
+                let source = Position::<R>::idx(from);
+                board(source);
+                if R::CHESS_HYBRID {
+                    let to = Position::<R>::idx(path[0]);
+                    if let Some(victim) = before.en_passant_victim(source, to) {
+                        board(victim);
+                    }
+                    if let Some((rook_from, rook_to)) = before.castle_rook(source, to) {
+                        board(rook_from);
+                        board(rook_to);
+                    }
+                }
                 for (i, &at) in path.iter().enumerate() {
                     if at != from && !path[..i].contains(&at) {
                         board(Position::<R>::idx(at));
@@ -320,12 +405,26 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
         }
-        if R::HASAMI {
+        if R::HASAMI || R::GO_HYBRID && before.side == 1 {
             let opponent = (before.side ^ 1) as usize;
             let mut removed =
                 before.occupied[opponent].intersection(after.occupied[opponent].complement());
+            // A direct capture was already handled by the destination update.
+            if R::GO_HYBRID {
+                removed.remove(Position::<R>::idx(mv.destination()));
+            }
             while let Some(square) = removed.pop_first() {
                 board(square);
+            }
+        }
+        if R::CHESS_HYBRID && before.state != after.state {
+            for perspective in 0..2 {
+                for row in self.chess_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.chess_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
             }
         }
         if !R::TURN_SCHEDULE.is_empty() {
@@ -359,6 +458,29 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     let id = PieceId(piece as u16);
                     let old = before.hands.count(color, id);
                     let new = after.hands.count(color, id);
+                    if R::UNLIMITED_RESERVE == Some(id) {
+                        let old = self.hand_slots(piece, old);
+                        let new = self.hand_slots(piece, new);
+                        if old != new {
+                            for perspective in 0..2 {
+                                for slot in old.clone() {
+                                    change(
+                                        perspective as usize,
+                                        self.hand_row(piece, color ^ perspective, slot),
+                                        false,
+                                    );
+                                }
+                                for slot in new.clone() {
+                                    change(
+                                        perspective as usize,
+                                        self.hand_row(piece, color ^ perspective, slot),
+                                        true,
+                                    );
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     for slot in old.min(new)..old.max(new) {
                         for perspective in 0..2 {
                             change(
@@ -607,7 +729,7 @@ mod tests {
                 };
                 wrapped.push(mv);
                 depth += 1;
-                assert!(model.0.rows(wrapped.game.current(), 0).count() <= ROW_CAPACITY);
+                assert!(model.0.rows(wrapped.game.current(), 0).count() <= row_capacity::<Selected>());
             }
             for _ in 0..depth {
                 wrapped.pop();

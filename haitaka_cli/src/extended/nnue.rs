@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
 use haitaka::extended::classical::ClassicalRule;
-use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
+use haitaka::extended::classical::nnue::{self, FeatureLayout, row_capacity};
 #[cfg(feature = "shoshogi")]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
@@ -17,6 +17,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+const ROW_CAPACITY: usize = row_capacity::<Selected>();
 const ROW_BYTES: usize = 12 + ROW_CAPACITY * 4;
 const CHUNK_GAMES: u32 = 32;
 
@@ -39,7 +40,7 @@ pub struct GenerateArgs {
     board_compatible: bool,
     /// Score that ends a game after four searches in a row (raise it for rules
     /// whose start position is already lopsided in material).
-    #[arg(long, default_value_t = 3000)]
+    #[arg(long, default_value_t = if Selected::GO_HYBRID { 12_000 } else { 3_000 })]
     adjudicate_score: i32,
     /// Record no position where the side to move can capture. Under forced
     /// captures quiescence never evaluates such positions (it must search the
