@@ -257,6 +257,7 @@ fn generate_game(
     let mut rows = Vec::new();
     let mut adjudication = None;
     let mut streak = 0;
+    let mut stuck = None;
     for ply in 8..args.max_plies {
         let result = if let Some(model) = teacher {
             game.search_with_nnue(100, u32::MAX, args.nodes_per_move, model)
@@ -265,6 +266,7 @@ fn generate_game(
         }
         .map_err(|e| anyhow!(e))?;
         let Some(mut mv) = result.best_move else {
+            stuck = stuck_winner(&game);
             break;
         };
         if result.completed_depth > 0 {
@@ -298,6 +300,7 @@ fn generate_game(
     } else {
         game.outcome()
             .winner
+            .or(stuck)
             .or(adjudication.filter(|_| streak >= 4))
     };
     for mut row in rows {
@@ -305,6 +308,13 @@ fn generate_game(
         out.write_all(&row)?;
     }
     Ok(())
+}
+
+/// The winner when search finds no move although the game goes on. Search
+/// scores such a node as lost under `NO_MOVE_LOSES`; a Speed side that cannot
+/// end its turn with its king safe is one.
+fn stuck_winner(game: &CompiledGame) -> Option<u8> {
+    (Selected::NO_MOVE_LOSES && game.outcome().kind == "ongoing").then(|| game.side_to_move() ^ 1)
 }
 
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
@@ -408,6 +418,7 @@ fn timed_game(
     args: &MatchArgs,
 ) -> Result<MatchGame> {
     let mut plies = 6;
+    let mut stuck = None;
     let mut search: [MatchSearch; 2] = Default::default();
     let pruning = [
         JsonPruning::parse_for(&args.candidate_pruning, Some(Selected::NAME))
@@ -444,7 +455,10 @@ fn timed_game(
         }
         .map_err(|e| anyhow!(e))?;
         tables[seat] = take_kept_table();
-        let Some(mv) = result.best_move else { break };
+        let Some(mv) = result.best_move else {
+            stuck = stuck_winner(&game);
+            break;
+        };
         let counters = &mut search[usize::from(!is_candidate)];
         counters.moves += 1;
         counters.nodes += result.states;
@@ -455,9 +469,9 @@ fn timed_game(
     }
     let outcome = game.outcome();
     Ok(MatchGame {
-        winner: outcome.winner,
+        winner: outcome.winner.or(stuck),
         plies,
-        capped: outcome.kind == "ongoing",
+        capped: outcome.kind == "ongoing" && stuck.is_none(),
         search,
     })
 }

@@ -122,7 +122,17 @@ fn play(
         c.elapsed_ms += result["elapsedMs"].as_f64().unwrap_or(0.0);
         c.depth_sum += result["completedDepth"].as_u64().unwrap_or(0);
         let mv = &result["bestMove"];
-        ensure!(!mv.is_null(), "search returned no move in an ongoing game");
+        if mv.is_null() {
+            // Search scores a position without a move as lost; a Speed side
+            // that cannot end its turn with its king safe has none.
+            let lost = side_to_move(&position)? == candidate_side;
+            return Ok(Played {
+                result: u8::from(lost),
+                capped: false,
+                plies,
+                counters,
+            });
+        }
         position = apply_move_json(&position, &mv.to_string()).map_err(|e| anyhow!(e))?;
         plies += 1;
     }
