@@ -355,6 +355,92 @@ fn speed_repetition_is_counted_at_turn_boundaries() {
     );
 }
 
+/// Search sees a speed turn as one move: every chain of quiet steps that may
+/// end with a pass, plus the turn-ending first actions, and nothing else.
+#[test]
+fn speed_search_moves_are_whole_turns() {
+    let pieces = [
+        ([5, 9], "ah", 0),
+        ([9, 9], "ah", 1),
+        ([5, 8], "ae", 0),
+        ([5, 1], "ag", 1),
+        ([1, 7], "aa", 0),
+        ([6, 7], "aa", 1),
+    ];
+    let game = game::<Speed>(0, &pieces, json!({}), json!([{}, {}]));
+    let turns = SearchGame::moves(&game, usize::MAX, &mut || false).unwrap();
+    // Reference: walk every quiet chain with the rule's own actions.
+    let mut expected = std::collections::BTreeSet::new();
+    for first in game.moves() {
+        let next = game.current().classical_apply(first);
+        let ClassicalMove::Move { from, .. } = first else {
+            expected.insert(first);
+            continue;
+        };
+        if !next.continuing_speed() {
+            expected.insert(first);
+            continue;
+        }
+        let mut seen = vec![from, first.destination()];
+        let mut stack = vec![next];
+        while let Some(p) = stack.pop() {
+            for m in p.classical_moves(usize::MAX, &mut || false).unwrap() {
+                match m {
+                    ClassicalMove::Pass { .. } => {
+                        let end = Speed::special(&p.state).moving.unwrap();
+                        expected.insert(ClassicalMove::board(from, Path::two(end, end), false));
+                    }
+                    _ if !seen.contains(&m.destination()) => {
+                        seen.push(m.destination());
+                        stack.push(p.classical_apply(m));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let got: std::collections::BTreeSet<_> = turns.iter().copied().collect();
+    assert_eq!(got.len(), turns.len());
+    assert_eq!(got, expected);
+    // The king walk 5-8 → 4-8 → 5-8 ends nowhere new, and a turn may not
+    // end with the king left in check.
+    for &turn in &turns {
+        let mut after = ClassicalGame::<Speed>::parse(&game.to_json()).unwrap();
+        SearchGame::push(&mut after, turn);
+        assert_eq!(after.current().side, 1, "{turn:?}");
+        assert!(!after.current().special_threatened(0), "{turn:?}");
+        // The reported first step is a legal action leading towards the end.
+        let step = SearchGame::root_move(&game, turn);
+        assert!(game.moves().contains(&step), "{turn:?} -> {step:?}");
+    }
+}
+
+/// Self-play by search must finish its turns: a search that spends a ply per
+/// step never passes, since one more own step always hides the reply.
+#[test]
+fn speed_search_passes_within_a_few_steps() {
+    let mut game = ClassicalGame::<Speed>::start();
+    let mut steps_in_turn = 0;
+    for _ in 0..80 {
+        if game.outcome() != Outcome::ONGOING {
+            break;
+        }
+        let side = game.current().side;
+        let best = game.search(100, u32::MAX, 3000).unwrap().best_move.unwrap();
+        assert!(
+            matches!(best, ClassicalMove::Move { path, .. } if path.len() == 1)
+                || !matches!(best, ClassicalMove::Move { .. })
+        );
+        game.play(best).unwrap();
+        steps_in_turn = if game.current().side == side {
+            steps_in_turn + 1
+        } else {
+            0
+        };
+        assert!(steps_in_turn < 20, "turn did not end");
+    }
+}
+
 #[test]
 fn hanno_rejects_a_pawn_drop_that_blocks_the_last_anti_king_attack_and_mates() {
     let mut game = ClassicalGame::<Hanno>::start();

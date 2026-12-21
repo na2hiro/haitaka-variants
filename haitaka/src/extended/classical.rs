@@ -2819,14 +2819,20 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         Ok(())
     }
     fn push(&mut self, mv: ClassicalMove<R>) {
-        let next = match self.spare.0.pop() {
+        let mut next = match self.spare.0.pop() {
             Some(mut next) => {
                 next.clone_from(self.current());
-                next.classical_play(mv);
                 next
             }
-            None => self.current().classical_apply(mv),
+            None => self.current().clone(),
         };
+        if let (Some(end), ClassicalMove::Move { from, .. }) = (Self::speed_turn_end(mv), mv) {
+            // A whole speed turn: the quiet steps only move the piece.
+            next.classical_play(ClassicalMove::board(from, Path::one(end), false));
+            next.classical_play(ClassicalMove::Pass { schema_version: 3 });
+        } else {
+            next.classical_play(mv);
+        }
         if self.contexts.len() == self.history.len() {
             let last = *self.contexts.last().unwrap();
             self.contexts.push(fold_context(last, next.search_key()));
@@ -2880,6 +2886,144 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         nodes
     }
 }
+/// Speed shogi turns for search. A piece may keep stepping to empty squares
+/// for as long as it likes, so a search that spends one ply per step can
+/// always push the opponent's reply past its horizon and never passes. The
+/// search therefore sees a whole turn as one move: a turn-ending first step
+/// (capture, promotion or drop), or `from` → `[end, end]`, which walks the
+/// piece through quiet steps to `end` and passes. Only search uses these
+/// moves; `root_move` turns one back into the first step of a shortest walk.
+impl<R: ClassicalRule> ClassicalGame<R> {
+    fn speed_turn_end(mv: ClassicalMove<R>) -> Option<[u16; 2]> {
+        match mv {
+            ClassicalMove::Move {
+                path,
+                promotion: false,
+                ..
+            } if R::SPECIAL == Special::Speed && path.len() == 2 && path[0] == path[1] => {
+                Some(path[0])
+            }
+            _ => None,
+        }
+    }
+    fn speed_turn(from: [u16; 2], end: [u16; 2]) -> ClassicalMove<R> {
+        ClassicalMove::board(from, Path::two(end, end), false)
+    }
+    /// Squares the moving piece already stood on during the current turn.
+    /// Walking back onto one only repeats an earlier position of the turn.
+    fn speed_visited(&self) -> <R::Geometry as BoardGeometry>::Bits {
+        let mut visited = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        let mut i = self.history.len() - 1;
+        while self.history[i].continuing_speed() {
+            visited.insert(Position::<R>::idx(
+                R::special(&self.history[i].state).moving.unwrap(),
+            ));
+            if i == 0 || self.played.len() + 1 != self.history.len() {
+                break;
+            }
+            if let ClassicalMove::Move { from, .. } = self.played[i - 1] {
+                visited.insert(Position::<R>::idx(from));
+            }
+            i -= 1;
+        }
+        visited
+    }
+    /// The squares where a turn may end after the quiet first `steps` of one
+    /// piece, each with the first step of a shortest walk there.
+    fn speed_ends(
+        &self,
+        steps: &[(ClassicalMove<R>, Position<R>)],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<([u16; 2], [u16; 2])>> {
+        let mut seen = self.speed_visited();
+        if let Some((ClassicalMove::Move { from, .. }, _)) = steps.first() {
+            // Walking back to the start square would only pass the turn.
+            seen.insert(Position::<R>::idx(*from));
+        }
+        let mut queue = std::collections::VecDeque::with_capacity(16);
+        for (mv, next) in steps {
+            let to = mv.destination();
+            if seen.contains(Position::<R>::idx(to)) {
+                continue;
+            }
+            seen.insert(Position::<R>::idx(to));
+            queue.push_back((next.clone(), to));
+        }
+        let mut ends = Vec::new();
+        while let Some((position, first)) = queue.pop_front() {
+            let here = R::special(&position.state).moving.unwrap();
+            for mv in position.classical_moves(usize::MAX, stop)? {
+                match mv {
+                    ClassicalMove::Pass { .. } => ends.push((here, first)),
+                    ClassicalMove::Move { path, .. } => {
+                        let to = Position::<R>::idx(path[0]);
+                        if !seen.contains(to) {
+                            seen.insert(to);
+                            queue.push_back((position.classical_apply(mv), first));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(ends)
+    }
+    fn speed_turns(
+        &self,
+        limit: usize,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<ClassicalMove<R>>> {
+        let current = self.current();
+        let mut out = Vec::new();
+        let mut steps: Vec<(ClassicalMove<R>, Position<R>)> = Vec::new();
+        for mv in self.paths(usize::MAX, stop)? {
+            if let ClassicalMove::Move { .. } = mv {
+                let next = current.classical_apply(mv);
+                if next.continuing_speed() {
+                    steps.push((mv, next));
+                    continue;
+                }
+            }
+            out.push(mv);
+        }
+        let source = |m: &ClassicalMove<R>| match m {
+            ClassicalMove::Move { from, .. } => *from,
+            _ => unreachable!(),
+        };
+        steps.sort_by_key(|(m, _)| source(m));
+        for group in steps.chunk_by(|(a, _), (b, _)| source(a) == source(b)) {
+            let from = source(&group[0].0);
+            for (end, _) in self.speed_ends(group, stop)? {
+                out.push(Self::speed_turn(from, end));
+            }
+        }
+        out.truncate(limit);
+        Some(out)
+    }
+    /// The first step of the walk a search turn stands for.
+    fn speed_first_step(&self, mv: ClassicalMove<R>) -> ClassicalMove<R> {
+        let (Some(end), ClassicalMove::Move { from, .. }) = (Self::speed_turn_end(mv), mv) else {
+            return mv;
+        };
+        let current = self.current();
+        let steps: Vec<_> = self
+            .paths(usize::MAX, &mut || false)
+            .unwrap()
+            .into_iter()
+            .filter(|m| matches!(m, ClassicalMove::Move { from: f, .. } if *f == from))
+            .map(|m| (m, current.classical_apply(m)))
+            .filter(|(_, next)| next.continuing_speed())
+            .collect();
+        let first = self
+            .speed_ends(&steps, &mut || false)
+            .unwrap()
+            .into_iter()
+            .find(|&(e, _)| e == end)
+            .map(|(_, first)| first)
+            .expect("speed turn ends on a reachable square");
+        ClassicalMove::board(from, Path::one(first), false)
+    }
+}
 impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     type Move = ClassicalMove<R>;
     const SCHEMA: u8 = 3;
@@ -2925,7 +3069,13 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         self.paths(usize::MAX, stop)
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        if R::SPECIAL == Special::Speed {
+            return self.speed_turns(limit, stop);
+        }
         self.paths(limit, stop)
+    }
+    fn root_move(&self, mv: Self::Move) -> Self::Move {
+        self.speed_first_step(mv)
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
         self.outcome_cancel(stop)
@@ -2972,13 +3122,13 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         }
         // Filter before validating, so quiet moves are never checked for legality.
         let keep = |m: ClassicalMove<R>| self.capture_value(m) != 0 || m.promotes();
-        let moves = self
-            .current()
-            .classical_moves_where::<true>(
-                usize::MAX,
-                R::MOVE_EFFECTS.is_empty().then_some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
-                stop,
-            )?;
+        let moves = self.current().classical_moves_where::<true>(
+            usize::MAX,
+            R::MOVE_EFFECTS
+                .is_empty()
+                .then_some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+            stop,
+        )?;
         #[cfg(test)]
         {
             let mut all = self.paths(usize::MAX, &mut || false).unwrap();
@@ -3041,7 +3191,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             return false;
         }
         matches!(mv, ClassicalMove::Move { path, promotion: false, .. }
-            if path.len() == 1 && self.pending().is_none()
+            if (path.len() == 1 || Self::speed_turn_end(mv).is_some()) && self.pending().is_none()
                 && self.current().cells[Position::<R>::idx(path[0])].is_none()
                 && (!R::HASAMI || self.capture_value(mv) == 0))
     }

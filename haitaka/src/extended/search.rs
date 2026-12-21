@@ -325,6 +325,11 @@ pub(super) trait SearchGame {
         self.moves(usize::MAX, stop)
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
+    /// The move to report for a root move of `moves`. A game whose search
+    /// moves stand for several actions returns the first action.
+    fn root_move(&self, mv: Self::Move) -> Self::Move {
+        mv
+    }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
     fn evaluate(&self) -> i32;
@@ -1037,6 +1042,7 @@ pub(super) fn search_position<G: SearchGame>(
     }
     let elapsed_ms = search.start.elapsed().as_secs_f64() * 1000.;
     let (best_move, _) = select_root_move(None, completed_move, || fallback);
+    let best_move = best_move.map(|mv| game.root_move(mv));
     Ok(SearchResult {
         schema_version: G::SCHEMA,
         best_move,

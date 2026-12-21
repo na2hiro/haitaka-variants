@@ -556,6 +556,9 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         SearchGame::moves(self.game, limit, stop)
     }
+    fn root_move(&self, mv: Self::Move) -> Self::Move {
+        SearchGame::root_move(self.game, mv)
+    }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
         SearchGame::outcome(self.game, stop)
     }
