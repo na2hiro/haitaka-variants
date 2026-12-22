@@ -1308,6 +1308,8 @@ pub mod classical;
     feature = "duck",
     feature = "shogi-vs-chess",
     feature = "shogi-vs-go",
+    feature = "kokose",
+    feature = "all-in",
 ))]
 pub use classical::compiled;
 

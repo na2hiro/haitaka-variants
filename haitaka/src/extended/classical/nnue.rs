@@ -57,6 +57,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             usize::from(!R::TURN_SCHEDULE.is_empty())
         };
         let max_state_rows = max_state_rows
+            + 2 * usize::from(R::ALL_IN)
             + match R::SPECIAL {
                 Special::Alice => max_pieces,
                 Special::Tokoyo => max_pieces + 3,
@@ -142,6 +143,10 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             hash_bytes(b"ChessState1");
             material.resize(material.len() + 2 * squares + 4, 0);
         }
+        if R::ALL_IN {
+            hash_bytes(b"ForbidReturn1");
+            material.resize(material.len() + 2 * squares, 0);
+        }
         if R::GO_HYBRID {
             hash_bytes(b"GoStoneReserve1");
         }
@@ -205,6 +210,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             .chain(self.turn_rows(&position.state, perspective))
             .chain(self.special_turn_rows(&position.state, perspective))
             .chain(self.chess_rows(&position.state, perspective))
+            .chain(self.return_rows(&position.state, perspective))
             .chain(
                 position
                     .cells
@@ -222,6 +228,23 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             return count.saturating_sub(1)..count;
         }
         0..count
+    }
+
+    fn return_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let squares = R::Geometry::SQUARES;
+        R::forbidden_return(state)
+            .into_iter()
+            .flat_map(move |pair| {
+                pair.into_iter().enumerate().map(move |(i, at)| {
+                    let square = Position::<R>::idx(at);
+                    let square = if perspective == 0 {
+                        square
+                    } else {
+                        squares - 1 - square
+                    };
+                    (self.turn_offset + i * squares + square) as u16
+                })
+            })
     }
 
     fn chess_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
@@ -447,8 +470,27 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
         }
+        if R::ALL_IN && before.state != after.state {
+            for perspective in 0..2 {
+                for row in self.return_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.return_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
         if R::Hands::ENABLED {
-            let color = before.side;
+            let color = if R::ALL_IN || R::KOKOSE {
+                match mv {
+                    ClassicalMove::Move { from, .. } => {
+                        before.cells[Position::<R>::idx(from)].unwrap().color
+                    }
+                    _ => mv.drop_color(before.active_color()),
+                }
+            } else {
+                before.side
+            };
             let colors = if R::SPECIAL == Special::Hanno { 2 } else { 1 };
             for color in (0..colors).map(|i| color ^ i) {
                 for piece in 0..R::PIECES.len() {

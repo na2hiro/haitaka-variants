@@ -318,6 +318,9 @@ pub(super) trait SearchGame {
     /// A position without legal moves is lost for the side to move.
     const NO_MOVE_LOSES: bool = false;
     const MAY_KEEP_SIDE: bool = false;
+    fn must_evade_check(&self) -> bool {
+        false
+    }
     fn finish_turn_in_quiescence(&self, _left: u8) -> bool {
         false
     }
@@ -681,9 +684,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             generated = Some(moves);
         }
-        let completing_turn = G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left);
+        let full_width = (G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left))
+            || (left > 0 && g.must_evade_check());
         let mut window = QuiescenceWindow::new(alpha, beta, false);
-        if !completing_turn {
+        if !full_width {
             let stand_pat = self.eval(g);
             // If the static score cannot raise alpha, the obligation does not
             // affect the window and the normal tactical generation suffices.
@@ -697,7 +701,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
         let moves = match generated {
-            _ if completing_turn => match g.quiescence_turn_moves(&mut || self.expired()) {
+            _ if full_width => match g.quiescence_turn_moves(&mut || self.expired()) {
                 Some(moves) => moves,
                 None => return 0,
             },
@@ -707,7 +711,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 None => return 0,
             },
         };
-        if completing_turn && moves.is_empty() {
+        if full_width && moves.is_empty() {
             return self.eval(g);
         }
         let side = g.side();

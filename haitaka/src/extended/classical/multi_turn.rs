@@ -1,4 +1,4 @@
-#[cfg(any(feature = "nitesashishogi", feature = "volleyball"))]
+#[cfg(any(feature = "nitesashishogi", feature = "volleyball", feature = "kokose"))]
 mod rules {
     use super::super::*;
 
@@ -27,7 +27,7 @@ mod rules {
     const PIECES: &[PieceDef] = SHO_PIECES.split_at(14).0;
 
     macro_rules! multi_turn {
-        ($name:ident, $feature:literal, $id:literal, $schedule:expr, $distinct:literal) => {
+        ($name:ident, $feature:literal, $id:literal, $schedule:expr, $distinct:literal, $kokose:literal) => {
             #[cfg(feature = $feature)]
             #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
             pub struct $name;
@@ -43,6 +43,7 @@ mod rules {
                 const PIECES: &'static [PieceDef] = PIECES;
                 const INVENTORY: &'static [usize] = &[9, 2, 2, 2, 1, 1, 2, 1];
                 const CACHE_ROYALS: bool = true;
+                const PREPARE_STEP_SOURCES: bool = $kokose;
                 const PROMOTION_RANKS: usize = 3;
 
                 fn file_limit(piece: PieceId) -> usize {
@@ -91,15 +92,17 @@ mod rules {
             #[cfg(feature = $feature)]
             impl ClassicalRule for $name {
                 const NAME: &'static str = $feature;
-                const CHECK: bool = false;
+                const CHECK: bool = $kokose;
+                const KOKOSE: bool = $kokose;
                 const STALEMATE: bool = false;
                 const NO_MOVE_LOSES: bool = false;
                 const ONLY_KINGS: bool = false;
                 const FORCED: bool = false;
                 const LION: bool = false;
-                const UCHIFU: Option<PieceId> = None;
+                const UCHIFU: Option<PieceId> = if $kokose { Some(PieceId(0)) } else { None };
                 const BITBOARD_MOVEGEN: bool = true;
                 const SORTED_MOVES: bool = true;
+                const UNRESTRICTED_CHECK_ATTACKS: bool = $kokose;
                 const TURN_SCHEDULE: &'static [u8] = $schedule;
                 const DISTINCT_MOVERS: bool = $distinct;
 
@@ -139,9 +142,24 @@ mod rules {
         };
     }
 
-    multi_turn!(NitesashiShogi, "nitesashishogi", 25, &[0, 1, 1, 0], false);
-    multi_turn!(Volleyball, "volleyball", 75, &[0, 0, 0, 1, 1, 1], true);
+    multi_turn!(
+        NitesashiShogi,
+        "nitesashishogi",
+        25,
+        &[0, 1, 1, 0],
+        false,
+        false
+    );
+    multi_turn!(
+        Volleyball,
+        "volleyball",
+        75,
+        &[0, 0, 0, 1, 1, 1],
+        true,
+        false
+    );
+    multi_turn!(Kokose, "kokose", 160, &[0, 0, 0, 1, 1, 1], false, true);
 }
 
-#[cfg(any(feature = "nitesashishogi", feature = "volleyball"))]
+#[cfg(any(feature = "nitesashishogi", feature = "volleyball", feature = "kokose"))]
 pub use rules::*;

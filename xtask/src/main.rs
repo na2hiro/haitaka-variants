@@ -1005,6 +1005,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "duck" => 171,
         "shogi-vs-chess" => 167,
         "shogi-vs-go" => 104,
+        "kokose" => 160,
+        "all-in" => 161,
         _ => 0,
     }
 }
@@ -1079,6 +1081,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "duck" => Some("duck"),
         "shogi-vs-chess" => Some("shogi-vs-chess"),
         "shogi-vs-go" => Some("shogi-vs-go"),
+        "kokose" => Some("kokose"),
+        "all-in" => Some("all-in"),
         _ => None,
     }
 }

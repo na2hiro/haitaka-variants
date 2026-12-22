@@ -178,3 +178,5 @@ hanno = ["extended-json", "haitaka/hanno", "haitaka_wasm/hanno", "classical-nnue
 duck = ["extended-json", "haitaka/duck", "haitaka_wasm/duck", "classical-nnue"]
 shogi-vs-go = ["extended-json", "haitaka/shogi-vs-go", "haitaka_wasm/shogi-vs-go", "classical-nnue"]
 shogi-vs-chess = ["extended-json", "haitaka/shogi-vs-chess", "haitaka_wasm/shogi-vs-chess", "classical-nnue"]
+kokose = ["extended-json", "haitaka/kokose", "haitaka_wasm/kokose", "classical-nnue"]
+all-in = ["extended-json", "haitaka/all-in", "haitaka_wasm/all-in", "classical-nnue"]
