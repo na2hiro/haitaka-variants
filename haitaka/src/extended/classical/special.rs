@@ -220,6 +220,8 @@ macro_rules! special_rule {
             const CHECK: bool = matches!(Self::SPECIAL, Special::Hanno);
             const STALEMATE: bool = false;
             const NO_MOVE_LOSES: bool = Self::CHECK;
+            // A mated Speed side can still step, but never ends its turn.
+            const STUCK_LOSES: bool = Self::CHECK || matches!(Self::SPECIAL, Special::Speed);
             const ONLY_KINGS: bool = false;
             const LION: bool = false;
             const UCHIFU: Option<PieceId> = if Self::CHECK { Some(PAWN) } else { None };

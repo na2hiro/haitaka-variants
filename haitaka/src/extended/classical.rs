@@ -87,6 +87,9 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     /// The side to move loses when it has no legal move at all, in or out of
     /// check. Shogi-family default; a rule whose stalemate is not a loss opts out.
     const NO_MOVE_LOSES: bool = true;
+    /// Search has no move for the side to move, which therefore loses. Wider
+    /// than `NO_MOVE_LOSES` where legal steps remain but no turn can end.
+    const STUCK_LOSES: bool = Self::NO_MOVE_LOSES;
     const ONLY_KINGS: bool;
     const LION: bool;
     const LION_CAPTURE_RULES: bool = Self::LION;
@@ -3155,7 +3158,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     type Move = ClassicalMove<R>;
     const SCHEMA: u8 = 3;
     const MAY_FORCE_TACTICS: bool = R::CHECKER || R::SQUEEZE;
-    const NO_MOVE_LOSES: bool = R::NO_MOVE_LOSES;
+    const NO_MOVE_LOSES: bool = R::STUCK_LOSES;
     // A move to an empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool =
         R::CHECK && matches!(R::SPECIAL, Special::None) && !R::LION && !R::TRY && !R::FORCE_CAPTURE;

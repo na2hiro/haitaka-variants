@@ -441,6 +441,29 @@ fn speed_search_passes_within_a_few_steps() {
     }
 }
 
+/// A mated side has legal steps but no turn it may end: search has no move for
+/// it, and the winning side must see the mate.
+#[test]
+fn speed_search_knows_mate() {
+    let mut pieces = vec![
+        ([9, 9], "ah", 0),
+        ([1, 3], "aa", 0),
+        ([1, 1], "ah", 1),
+        ([2, 1], "ac", 1),
+        ([2, 2], "aa", 1),
+    ];
+    let mut mating = game::<Speed>(0, &pieces, json!({}), json!([{"ae": 1}, {}]));
+    let result = mating.search(2, u32::MAX, 0).unwrap();
+    assert!(result.score > 29_000, "score {}", result.score);
+
+    pieces.push(([1, 2], "ae", 0));
+    let mut mated = game::<Speed>(1, &pieces, json!({}), json!([{}, {}]));
+    assert_eq!(mated.outcome(), Outcome::ONGOING);
+    assert!(!mated.moves().is_empty());
+    let result = mated.search(2, u32::MAX, 0).unwrap();
+    assert!(result.best_move.is_none());
+}
+
 #[test]
 fn hanno_rejects_a_pawn_drop_that_blocks_the_last_anti_king_attack_and_mates() {
     let mut game = ClassicalGame::<Hanno>::start();

@@ -322,10 +322,10 @@ fn generate_game(
 }
 
 /// The winner when search finds no move although the game goes on. Search
-/// scores such a node as lost under `NO_MOVE_LOSES`; a Speed side that cannot
+/// scores such a node as lost under `STUCK_LOSES`; a Speed side that cannot
 /// end its turn with its king safe is one.
 fn stuck_winner(game: &CompiledGame) -> Option<u8> {
-    (Selected::NO_MOVE_LOSES && game.outcome().kind == "ongoing").then(|| game.side_to_move() ^ 1)
+    (Selected::STUCK_LOSES && game.outcome().kind == "ongoing").then(|| game.side_to_move() ^ 1)
 }
 
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
