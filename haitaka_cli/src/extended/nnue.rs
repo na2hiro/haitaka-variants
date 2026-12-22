@@ -19,6 +19,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 const ROW_CAPACITY: usize = row_capacity::<Selected>();
 const ROW_BYTES: usize = 12 + ROW_CAPACITY * 4;
+// Keep the 12-byte header. Large rows use two bytes per count and one pad byte.
+const WIDE_COUNTS: bool = ROW_CAPACITY > u8::MAX as usize;
+const RESULT_OFFSET: usize = if WIDE_COUNTS { 10 } else { 8 };
 const CHUNK_GAMES: u32 = 32;
 
 #[derive(Args, Debug)]
@@ -217,11 +220,18 @@ fn row(
     row[4] = game.side_to_move();
     row[5] = layout.bucket(game.current()) as u8;
     for side in 0..2 {
+        let mut count = 0u16;
         for (i, feature) in layout.rows(game.current(), side as u8).enumerate() {
             assert!(i < ROW_CAPACITY);
             let offset = 12 + 2 * (side * ROW_CAPACITY + i);
             row[offset..offset + 2].copy_from_slice(&feature.to_le_bytes());
-            row[6 + side] += 1;
+            count += 1;
+        }
+        if WIDE_COUNTS {
+            let offset = 6 + 2 * side;
+            row[offset..offset + 2].copy_from_slice(&count.to_le_bytes());
+        } else {
+            row[6 + side] = count as u8;
         }
     }
     row
@@ -304,7 +314,8 @@ fn generate_game(
             .or(adjudication.filter(|_| streak >= 4))
     };
     for mut row in rows {
-        row[8] = winner.map_or(0, |winner| if winner == row[4] { 1i8 } else { -1i8 }) as u8;
+        row[RESULT_OFFSET] =
+            winner.map_or(0, |winner| if winner == row[4] { 1i8 } else { -1i8 }) as u8;
         out.write_all(&row)?;
     }
     Ok(())

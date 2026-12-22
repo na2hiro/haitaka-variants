@@ -1007,6 +1007,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "shogi-vs-go" => 104,
         "kokose" => 160,
         "all-in" => 161,
+        "shogi-3d" => 166,
+        "minishogi-3d" => 170,
         _ => 0,
     }
 }
@@ -1083,6 +1085,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "shogi-vs-go" => Some("shogi-vs-go"),
         "kokose" => Some("kokose"),
         "all-in" => Some("all-in"),
+        "shogi-3d" => Some("shogi-3d"),
+        "minishogi-3d" => Some("minishogi-3d"),
         _ => None,
     }
 }

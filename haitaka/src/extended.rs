@@ -3,6 +3,8 @@
 use haitaka_types::fixed_bitboard::SquareSet;
 use haitaka_types::geometry::{BoardGeometry, Rect};
 use instant::Instant;
+mod layered;
+pub use layered::LayeredAttacks;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, marker::PhantomData};
 
@@ -246,13 +248,19 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     const PIECES: &'static [PieceDef];
     const INVENTORY: &'static [usize];
     const PROMOTION_RANKS: usize;
+    /// Local ranks in one layer. Two-dimensional rules have a single layer.
+    const LOCAL_RANKS: usize = Self::Geometry::HEIGHT;
+    /// Precomputed layered movement for cube boards.
+    fn layered_attacks() -> Option<&'static LayeredAttacks<<Self::Geometry as BoardGeometry>::Bits>>
+    {
+        None
+    }
     fn initial() -> Vec<Self::Placement>;
     /// Keep `Position`'s incremental key and evaluation terms. Rules with
     /// their own hashing (the large rules) turn this off; `evaluate` then
     /// sums every square instead.
     const INCREMENTAL_STATE: bool = true;
-    /// With `atoms`, also keep per-piece bitboards (`Position::kinds`). They
-    /// pay off where royal attacks are tested at every node.
+    /// Keep per-piece bitboards for reverse attack queries.
     const TRACK_KINDS: bool = false;
     /// Precomputed movement tables; `None` walks squares one by one.
     fn atoms() -> Option<&'static atoms::Atoms<Self::Geometry>> {
@@ -373,8 +381,7 @@ pub struct Position<R: CaptureRoyalRule> {
     key: u64,
     /// Each color's `evaluate` terms (board and reserve), kept with `key`.
     material: [i32; 2],
-    /// With movement tables and `TRACK_KINDS`: each piece's squares,
-    /// `kinds[piece * 2 + color]`. Empty otherwise.
+    /// With `TRACK_KINDS`: each piece's squares, `kinds[piece * 2 + color]`.
     kinds: Vec<<R::Geometry as BoardGeometry>::Bits>,
     rule: PhantomData<R>,
 }
@@ -476,11 +483,11 @@ impl<R: CaptureRoyalRule> Position<R> {
         &R::PIECES[cell.piece.0 as usize]
     }
     fn relative_rank(&self, i: usize, color: u8) -> usize {
-        let (_, y) = R::Geometry::coordinates(i).unwrap();
+        let y = i % R::LOCAL_RANKS;
         if color == 0 {
             y
         } else {
-            R::Geometry::HEIGHT - 1 - y
+            R::LOCAL_RANKS - 1 - y
         }
     }
     pub fn from_wire(wire: &WirePosition<R::State, R::Placement>) -> Result<Self, String> {
@@ -499,7 +506,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             royal_counts: [0; 2],
             key: 0,
             material: [0; 2],
-            kinds: if R::TRACK_KINDS && R::atoms().is_some() {
+            kinds: if R::TRACK_KINDS {
                 vec![<R::Geometry as BoardGeometry>::Bits::EMPTY; R::PIECES.len() * 2]
             } else {
                 Vec::new()
@@ -724,11 +731,20 @@ impl<R: CaptureRoyalRule> Position<R> {
         include_friendly: bool,
         out: &mut Vec<usize>,
     ) {
-        let Some(atoms) = R::atoms() else {
+        let start = out.len();
+        let mut set = if let Some(layered) = R::layered_attacks() {
+            layered.attacks(
+                cell.piece,
+                cell.color,
+                from,
+                self.occupied[0].union(self.occupied[1]),
+                <R::Geometry as BoardGeometry>::Bits::FULL,
+            )
+        } else if let Some(atoms) = R::atoms() {
+            self.geometric_attacks(atoms, from, cell)
+        } else {
             return self.geometric_targets_walk(from, cell, include_friendly, out);
         };
-        let start = out.len();
-        let mut set = self.geometric_attacks(atoms, from, cell);
         if !include_friendly {
             set = set.intersection(self.occupied[cell.color as usize].complement());
         }
@@ -737,7 +753,7 @@ impl<R: CaptureRoyalRule> Position<R> {
             out.push(to);
         }
         #[cfg(test)]
-        if R::TOPOLOGY == atoms::Topology::Flat {
+        if R::TOPOLOGY == atoms::Topology::Flat && R::LOCAL_RANKS == R::Geometry::HEIGHT {
             let mut walk = Vec::new();
             self.geometric_targets_walk(from, cell, include_friendly, &mut walk);
             walk.sort_unstable();
@@ -975,7 +991,7 @@ impl<R: CaptureRoyalRule> Position<R> {
         if d.royal || R::NEUTRAL_PIECE == Some(c.piece) {
             d.value
         } else {
-            d.value + (R::Geometry::HEIGHT - 1 - self.relative_rank(square, c.color)) as i32 * 2
+            d.value + (R::LOCAL_RANKS - 1 - self.relative_rank(square, c.color)) as i32 * 2
         }
     }
     fn evaluate(&self) -> i32 {
@@ -1001,7 +1017,7 @@ impl<R: CaptureRoyalRule> Position<R> {
                     let advance = if d.royal || R::NEUTRAL_PIECE == Some(c.piece) {
                         0
                     } else {
-                        (R::Geometry::HEIGHT - 1 - self.relative_rank(i, c.color)) as i32 * 2
+                        (R::LOCAL_RANKS - 1 - self.relative_rank(i, c.color)) as i32 * 2
                     };
                     (d.value + advance) * if c.color == self.side { 1 } else { -1 }
                 })
@@ -1310,6 +1326,8 @@ pub mod classical;
     feature = "shogi-vs-go",
     feature = "kokose",
     feature = "all-in",
+    feature = "shogi-3d",
+    feature = "minishogi-3d",
 ))]
 pub use classical::compiled;
 

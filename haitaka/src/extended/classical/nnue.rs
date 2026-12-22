@@ -7,7 +7,22 @@ pub const BUCKETS: usize = 8;
 pub const ROW_CAPACITY: usize = 96;
 
 pub const fn row_capacity<R: ClassicalRule>() -> usize {
-    if R::GO_HYBRID { 104 } else { ROW_CAPACITY }
+    if R::GO_HYBRID {
+        return 104;
+    }
+    if R::LOCAL_RANKS != R::Geometry::HEIGHT {
+        let mut inventory = 0;
+        let mut i = 0;
+        while i < R::INVENTORY.len() {
+            inventory += R::INVENTORY[i];
+            i += 1;
+        }
+        let capacity = inventory * R::INVENTORY_MULTIPLIER;
+        if capacity > ROW_CAPACITY {
+            return capacity;
+        }
+    }
+    ROW_CAPACITY
 }
 
 fn default_row_capacity(capacity: &usize) -> bool {
@@ -716,19 +731,22 @@ mod tests {
 
     struct Sentinel(FeatureLayout<Selected>);
 
+    // Both bytes of any u16 feature index must be valid sentinel lanes.
+    const SENTINEL_LANES: usize = 256;
+
     impl Network<Selected> for Sentinel {
-        type Accumulator = [i8; ROW_CAPACITY];
+        type Accumulator = [i16; SENTINEL_LANES];
 
         fn layout(&self) -> &FeatureLayout<Selected> {
             &self.0
         }
         fn empty(&self) -> Self::Accumulator {
-            [0; ROW_CAPACITY]
+            [0; SENTINEL_LANES]
         }
         fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool) {
             let row = usize::from(row);
-            acc[row % ROW_CAPACITY] += if add { 1 } else { -1 };
-            acc[row / ROW_CAPACITY] += if add { 1 } else { -1 };
+            acc[row % SENTINEL_LANES] += if add { 1 } else { -1 };
+            acc[row / SENTINEL_LANES] += if add { 1 } else { -1 };
         }
         fn evaluate(&self, _: &[Self::Accumulator; 2], _: u8, _: usize) -> i32 {
             0
@@ -755,7 +773,13 @@ mod tests {
         use compiled::v3 as compiled;
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let mut rng = StdRng::seed_from_u64(7);
-        for _ in 0..24 {
+        // Debug move generation also exercises the slow check oracle per candidate.
+        let (games, plies) = if row_capacity::<Selected>() > 255 {
+            (2, 16)
+        } else {
+            (24, 160)
+        };
+        for _ in 0..games {
             let mut game = start.clone();
             let root = refresh(&model, game.current());
             let mut wrapped = NnueGame {
@@ -764,7 +788,7 @@ mod tests {
                 stack: vec![root],
             };
             let mut depth = 0;
-            for _ in 0..160 {
+            for _ in 0..plies {
                 if SearchGame::outcome(&*wrapped.game, &mut || false).unwrap() != Outcome::ONGOING {
                     break;
                 }

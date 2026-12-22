@@ -6,6 +6,11 @@ use serde::{Deserializer, Serializer};
 #[cfg(feature = "classical-nnue")]
 pub mod nnue;
 
+#[cfg(any(feature = "shogi-3d", feature = "minishogi-3d"))]
+mod three_dimensional;
+#[cfg(any(feature = "shogi-3d", feature = "minishogi-3d"))]
+pub use three_dimensional::*;
+
 mod move_effects;
 pub use move_effects::{EffectNifu, MoveEffect};
 #[cfg(feature = "side-effect-rules")]
@@ -1136,9 +1141,8 @@ impl<R: ClassicalRule> Position<R> {
         if R::DIAGONAL_FILES {
             return self.diagonal_count(to, c.color, c.piece, None) <= limit;
         }
-        let (file, _) = R::Geometry::coordinates(to).unwrap();
-        let start = file * R::Geometry::HEIGHT;
-        self.cells[start..start + R::Geometry::HEIGHT]
+        let start = to / R::LOCAL_RANKS * R::LOCAL_RANKS;
+        self.cells[start..start + R::LOCAL_RANKS]
             .iter()
             .flatten()
             .filter(|v| v.color == c.color && Self::def(**v).id == Self::def(c).id)
@@ -1153,6 +1157,15 @@ impl<R: ClassicalRule> Position<R> {
             || self.cells[to].is_some_and(|v| v.color == c.color)
         {
             return false;
+        }
+        if let Some(layered) = R::layered_attacks() {
+            return layered.reaches(
+                c.piece,
+                c.color,
+                from,
+                to,
+                self.occupied[0].union(self.occupied[1]),
+            );
         }
         if let Some(atoms) = R::atoms() {
             if R::XIANGQI || R::cannon_modes(c.piece).is_some() {
@@ -1234,6 +1247,13 @@ impl<R: ClassicalRule> Position<R> {
     /// With `SUPPORT` false, capture-support conditions are ignored: then a
     /// royal can be attacked only where this reports an attack.
     fn classical_attacked_by<const SUPPORT: bool>(&self, color: u8) -> bool {
+        if let Some(layered) = R::layered_attacks() {
+            let own = self.occupied[color as usize];
+            let occupied = own.union(self.occupied[(color ^ 1) as usize]);
+            return layered
+                .royal_safety::<false>(color, &self.kinds, occupied, own)
+                .0;
+        }
         if R::CANNONS {
             // Adding or removing a screen can create a cannon attack.
             return self.classical_attacked_by_walk::<SUPPORT>(color);
@@ -1372,6 +1392,9 @@ impl<R: ClassicalRule> Position<R> {
         safety: Safety<R>,
         royal_map: Option<<R::Geometry as BoardGeometry>::Bits>,
     ) -> bool {
+        if R::LOCAL_RANKS != R::Geometry::HEIGHT {
+            return self.classical_attacked(color);
+        }
         let fast = (|| {
             let (in_check, pins) = safety?;
             if in_check {
@@ -1652,16 +1675,15 @@ impl<R: ClassicalRule> Position<R> {
                     .map(|(from, _)| from);
                 self.classical_simple_file(from, to, piece)
             } else {
-                let (file, _) = R::Geometry::coordinates(to).unwrap();
-                let start = file * R::Geometry::HEIGHT;
-                let mut count = self.cells[start..start + R::Geometry::HEIGHT]
+                let file = to / R::LOCAL_RANKS;
+                let start = file * R::LOCAL_RANKS;
+                let mut count = self.cells[start..start + R::LOCAL_RANKS]
                     .iter()
                     .flatten()
                     .filter(|c| c.color == color && c.piece == piece)
                     .count();
-                if previous.is_some_and(|(from, old)| {
-                    old == piece && R::Geometry::coordinates(from).unwrap().0 == file
-                }) {
+                if previous.is_some_and(|(from, old)| old == piece && from / R::LOCAL_RANKS == file)
+                {
                     count -= 1;
                 }
                 count + 1 <= limit
@@ -1771,9 +1793,8 @@ impl<R: ClassicalRule> Position<R> {
         if R::DIAGONAL_FILES {
             return self.diagonal_count(to, self.side, piece, from) < limit;
         }
-        let (file, _) = R::Geometry::coordinates(to).unwrap();
-        let start = file * R::Geometry::HEIGHT;
-        let count = self.cells[start..start + R::Geometry::HEIGHT]
+        let start = to / R::LOCAL_RANKS * R::LOCAL_RANKS;
+        let count = self.cells[start..start + R::LOCAL_RANKS]
             .iter()
             .enumerate()
             .filter(|(offset, cell)| {
@@ -1917,6 +1938,7 @@ impl<R: ClassicalRule> Position<R> {
         };
         let from = Self::idx(from);
         (R::CACHE_ROYALS
+            && R::LOCAL_RANKS == R::Geometry::HEIGHT
             && safety.is_some_and(|(in_check, _)| !in_check)
             && Self::def(self.cells[from].unwrap()).royal
             && path[..path.len() - 1]
@@ -2143,6 +2165,11 @@ impl<R: ClassicalRule> Position<R> {
         }
         let safety = if R::KOKOSE || R::ALL_IN {
             self.control_safety(self.active_color())
+        } else if let Some(layered) = R::layered_attacks() {
+            let color = self.side;
+            let own = self.occupied[color as usize];
+            let occupied = own.union(self.occupied[(color ^ 1) as usize]);
+            Some(layered.royal_safety::<true>(color, &self.kinds, occupied, own))
         } else {
             (R::CHECK
                 && R::SPECIAL == Special::None
@@ -2240,7 +2267,24 @@ impl<R: ClassicalRule> Position<R> {
             let only_captures =
                 TACTICAL && !R::HASAMI && !R::LION && Self::def(c).promotion.is_none();
             let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
-            if R::BITBOARD_MOVEGEN {
+            if let Some(layered) = R::layered_attacks() {
+                let enemies = self.occupied[(c.color ^ 1) as usize];
+                let promotion = layered.promotion[c.color as usize];
+                let allowed = if only_captures {
+                    enemies
+                } else if TACTICAL && !promotion.contains(from) {
+                    enemies.union(promotion)
+                } else {
+                    friends.complement()
+                };
+                reach = layered.attacks(
+                    c.piece,
+                    c.color,
+                    from,
+                    occupied,
+                    allowed.intersection(friends.complement()),
+                );
+            } else if R::BITBOARD_MOVEGEN {
                 reach = if R::RENSA {
                     Self::rensa_targets(from, friends, &direct)
                 } else if R::SPECIAL == Special::Alice {
@@ -3457,6 +3501,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "shogi-vs-go",
     feature = "kokose",
     feature = "all-in",
+    feature = "shogi-3d",
+    feature = "minishogi-3d",
 ))]
 pub mod compiled {
     use super::*;
@@ -3632,6 +3678,10 @@ pub mod compiled {
     pub type Selected = multi_turn::Kokose;
     #[cfg(feature = "all-in")]
     pub type Selected = piece_control::AllIn;
+    #[cfg(feature = "shogi-3d")]
+    pub type Selected = Shogi3d;
+    #[cfg(feature = "minishogi-3d")]
+    pub type Selected = Minishogi3d;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;
