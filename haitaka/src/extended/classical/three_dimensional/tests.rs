@@ -84,6 +84,34 @@ fn rook_rectangles_and_asymmetric_bishop_faces() {
 }
 
 #[test]
+fn batched_slider_attacks_match_destination_checks() {
+    use rand::{Rng, SeedableRng, rngs::StdRng};
+
+    let table = Selected::layered_attacks().unwrap();
+    let mut rng = StdRng::seed_from_u64(301);
+    for occupancy_probability in [0.10, 0.50] {
+        let mut occupied = Bits::EMPTY;
+        for square in 0..Bits::BITS {
+            if rng.random_bool(occupancy_probability) {
+                occupied.insert(square);
+            }
+        }
+        for from in (0..Bits::BITS).step_by(7) {
+            for piece in [BISHOP, ROOK, PieceId(12), PieceId(13)] {
+                for allowed in [Bits::FULL, occupied, occupied.complement()] {
+                    let attacks = table.attacks(piece, 0, from, occupied, allowed);
+                    for to in 0..Bits::BITS {
+                        let expected =
+                            allowed.contains(to) && table.reaches(piece, 0, from, to, occupied);
+                        assert_eq!(attacks.contains(to), expected, "{piece:?}: {from} -> {to}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn king_safety_tracks_rectangle_blockers() {
     let king = PieceId(7);
     let position = game(

@@ -5,6 +5,40 @@ struct Slide<B> {
     blockers: B,
 }
 
+/// Inverse of the path masks for one source and slider kind.
+struct SlideIndex<B> {
+    // Index in the source's slide list, or u16::MAX for a square outside its reach.
+    by_square: Box<[u16]>,
+    // Destinations excluded if the square at this index is occupied.
+    blocked_targets: Box<[B]>,
+}
+
+impl<B: SquareSet> SlideIndex<B> {
+    #[cfg(any(feature = "shogi-3d", feature = "minishogi-3d"))]
+    fn build(slides: &[Slide<B>]) -> Self {
+        let mut by_square = vec![u16::MAX; B::BITS];
+        let mut blocked_targets = vec![B::EMPTY; slides.len()];
+        for (index, slide) in slides.iter().enumerate() {
+            by_square[slide.to as usize] = index as u16;
+        }
+        for slide in slides {
+            // Every intervening square is itself a geometric destination.
+            let mut blockers = slide.blockers;
+            while let Some(square) = blockers.pop_first() {
+                blocked_targets[usize::from(by_square[square])].insert(slide.to as usize);
+            }
+        }
+        Self {
+            by_square: by_square.into_boxed_slice(),
+            blocked_targets: blocked_targets.into_boxed_slice(),
+        }
+    }
+
+    fn blocked_by(&self, square: usize) -> B {
+        self.blocked_targets[usize::from(self.by_square[square])]
+    }
+}
+
 /// Movement tables for a layered rule, keyed by the flattened source square.
 #[doc(hidden)]
 pub struct LayeredAttacks<B> {
@@ -13,6 +47,8 @@ pub struct LayeredAttacks<B> {
     // Bishop, rook, and one lance direction per color.
     sliders: [Vec<Box<[Slide<B>]>>; 4],
     slide_targets: [Vec<B>; 2],
+    // Wide boards use the forward path masks alone to limit startup and memory.
+    compact_slide_index: [Vec<SlideIndex<B>>; 2],
     pub(super) promotion: [B; 2],
 }
 
@@ -46,6 +82,10 @@ impl<B: SquareSet> LayeredAttacks<B> {
     ) -> B {
         let mut targets = self.step(piece, color, from).intersection(allowed);
         if let Some(slider) = Self::slider(piece, color) {
+            if B::BITS <= 128 && slider < 2 {
+                let allowed = allowed.intersection(targets.complement());
+                return targets.union(self.compact_slider_attacks(slider, from, occupied, allowed));
+            }
             for slide in &self.sliders[slider][from] {
                 let to = slide.to as usize;
                 if allowed.contains(to)
@@ -54,6 +94,30 @@ impl<B: SquareSet> LayeredAttacks<B> {
                 {
                     targets.insert(to);
                 }
+            }
+        }
+        targets
+    }
+
+    fn compact_slider_attacks(&self, slider: usize, from: usize, occupied: B, allowed: B) -> B {
+        let possible = self.slide_targets[slider][from];
+        let mut candidates = possible.intersection(allowed);
+        let index = &self.compact_slide_index[slider][from];
+        let slides = &self.sliders[slider][from];
+        let mut blockers = possible.intersection(occupied);
+        // Either subtract blocked destinations in bulk or test the few available paths.
+        if blockers.count() < candidates.count() {
+            while let Some(blocker) = blockers.pop_first() {
+                candidates = candidates.intersection(index.blocked_by(blocker).complement());
+            }
+            return candidates;
+        }
+
+        let mut targets = B::EMPTY;
+        while let Some(to) = candidates.pop_first() {
+            let path = &slides[usize::from(index.by_square[to])];
+            if !path.blockers.intersects(&occupied) {
+                targets.insert(to);
             }
         }
         targets
@@ -76,6 +140,10 @@ impl<B: SquareSet> LayeredAttacks<B> {
 
     fn blockers(&self, slider: usize, from: usize, to: usize) -> Option<B> {
         let slides = &self.sliders[slider][from];
+        if B::BITS <= 128 && slider < 2 {
+            let index = usize::from(self.compact_slide_index[slider][from].by_square[to]);
+            return slides.get(index).map(|slide| slide.blockers);
+        }
         let index = slides.binary_search_by_key(&(to as u16), |m| m.to).ok()?;
         Some(slides[index].blockers)
     }
@@ -164,6 +232,7 @@ impl<const N: usize> Cube<N> {
         let mut steps = Vec::with_capacity(B::BITS);
         let mut sliders = std::array::from_fn(|_| Vec::with_capacity(B::BITS));
         let mut slide_targets = std::array::from_fn(|_| Vec::with_capacity(B::BITS));
+        let mut compact_slide_index = std::array::from_fn(|_| Vec::new());
         let mut promotion = [B::EMPTY; 2];
         for from in 0..B::BITS {
             let source = Self::xyz(from);
@@ -226,6 +295,11 @@ impl<const N: usize> Cube<N> {
                 }
             }
             steps.push(local);
+            if B::BITS <= 128 {
+                for (indices, path) in compact_slide_index.iter_mut().zip(&paths) {
+                    indices.push(SlideIndex::build(path));
+                }
+            }
             for (lists, path) in sliders.iter_mut().zip(paths) {
                 lists.push(path.into_boxed_slice());
             }
@@ -244,6 +318,7 @@ impl<const N: usize> Cube<N> {
             steps,
             sliders,
             slide_targets,
+            compact_slide_index,
             promotion,
         }
     }
