@@ -4,7 +4,7 @@ use clap::Args;
 use haitaka::extended::quantum::{
     self, QNnue,
     nnue::{self, DatagenConfig, RECORD_BYTES, Rng},
-    search::Searcher,
+    search::{QPruning, QStats, Searcher},
 };
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
@@ -47,6 +47,19 @@ pub struct DatagenArgs {
     /// Second engine for `match`: a QNN1/QNQ1 file; handcrafted when absent.
     #[arg(long)]
     nnue_b: Option<std::path::PathBuf>,
+    /// Search pruning of engine A (match, bench), e.g. "base,-lmp" or "none".
+    #[arg(long, default_value = "base")]
+    pruning: String,
+    /// Search pruning of engine B (match); defaults to --pruning.
+    #[arg(long)]
+    pruning_b: Option<String>,
+    /// Time per move of engine B in ms (match); defaults to --timeout-ms.
+    #[arg(long)]
+    timeout_ms_b: Option<u32>,
+}
+
+fn pruning(spec: &str) -> Result<QPruning> {
+    QPruning::parse(spec).map_err(|e| anyhow!(e))
 }
 
 fn load(path: &Path) -> Result<QNnue> {
@@ -204,6 +217,160 @@ pub fn quantize(args: &DatagenArgs, net: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
+/// Searches `--count` positions spread over `--input` (raw rows) one by one
+/// and prints averages of the search statistics; with `--out`, one JSON line
+/// per position (best move, score, depth, nodes) for comparing settings.
+pub fn bench(
+    args: &DatagenArgs,
+    depth: u8,
+    nodes: u32,
+    timeout_ms: u32,
+    net: Option<&Path>,
+) -> Result<()> {
+    let input = args
+        .input
+        .as_ref()
+        .ok_or_else(|| anyhow!("bench needs --input"))?;
+    let net = net.map(load).transpose()?;
+    let pr = pruning(&args.pruning)?;
+    let mut bytes = vec![];
+    std::fs::File::open(input)?.read_to_end(&mut bytes)?;
+    let rows: Vec<&[u8]> = bytes.chunks_exact(RECORD_BYTES).collect();
+    let count = args.count.min(rows.len()).max(1);
+    let stride = rows.len() / count;
+    let mut out = args
+        .out
+        .as_ref()
+        .map(|p| std::fs::File::create(p).map(BufWriter::new))
+        .transpose()?;
+    let mut total = QStats::default();
+    let (mut depth_sum, mut nodes_sum, mut ms_sum) = (0u64, 0u64, 0f64);
+    for i in 0..count {
+        let (p, ..) = nnue::decode_record(rows[i * stride]).map_err(|e| anyhow!(e))?;
+        if p.winner.is_some() || p.moves().is_empty() {
+            continue;
+        }
+        let game = quantum::QGame { history: vec![p] };
+        let mut s = Searcher::new(timeout_ms, nodes, None)
+            .with_nnue(net.as_ref())
+            .with_pruning(pr);
+        let r = s
+            .run(&game, depth, timeout_ms, nodes, None)
+            .map_err(|e| anyhow!(e))?;
+        depth_sum += u64::from(r.completed_depth);
+        nodes_sum += r.states;
+        ms_sum += r.elapsed_ms;
+        let q = s.qstats;
+        macro_rules! add {
+            ($($f:ident),*) => { $(total.$f += q.$f;)* };
+        }
+        add!(
+            main_nodes,
+            q_nodes,
+            moves,
+            drops,
+            cuts,
+            cuts_first,
+            cut_index_sum,
+            cuts_drop,
+            tt_cuts,
+            rfp_cuts,
+            nmp_tries,
+            nmp_cuts,
+            fut_skips,
+            lmp_skips
+        );
+        if let Some(f) = out.as_mut() {
+            writeln!(
+                f,
+                "{}",
+                serde_json::json!({"i": i, "move": r.best_move.map(|m| format!("{m:?}")),
+                    "score": r.score, "depth": r.completed_depth, "nodes": r.states})
+            )?;
+        }
+    }
+    let t = total;
+    let f = |a: u64, b: u64| a as f64 / b.max(1) as f64;
+    println!(
+        "{}",
+        serde_json::json!({
+            "positions": count, "depth": f(depth_sum, count as u64), "nodes": f(nodes_sum, count as u64),
+            "nps": nodes_sum as f64 * 1000.0 / ms_sum.max(1e-9),
+            "qnode_share": f(t.q_nodes, t.q_nodes + t.main_nodes),
+            "moves_per_node": f(t.moves, t.main_nodes), "drop_share": f(t.drops, t.moves),
+            "cut_first": f(t.cuts_first, t.cuts), "cut_index": f(t.cut_index_sum, t.cuts),
+            "cut_drop": f(t.cuts_drop, t.cuts),
+            "per_main_node": {"tt_cut": f(t.tt_cuts, t.main_nodes), "rfp": f(t.rfp_cuts, t.main_nodes),
+                "nmp_try": f(t.nmp_tries, t.main_nodes), "nmp_cut": f(t.nmp_cuts, t.nmp_tries),
+                "fut_skip": f(t.fut_skips, t.main_nodes), "lmp_skip": f(t.lmp_skips, t.main_nodes)},
+        })
+    );
+    Ok(())
+}
+
+/// Static-evaluation change of quiet moves (study of futility margins):
+/// gain = -eval(child) - eval(parent), by the number of superposed pieces
+/// (mask with more than one kind) of the side to move, board moves vs drops.
+pub fn swing(args: &DatagenArgs, net: Option<&Path>) -> Result<()> {
+    let input = args
+        .input
+        .as_ref()
+        .ok_or_else(|| anyhow!("swing needs --input"))?;
+    let net = load(net.ok_or_else(|| anyhow!("swing needs --nnue"))?)?;
+    let mut bytes = vec![];
+    std::fs::File::open(input)?.read_to_end(&mut bytes)?;
+    let rows: Vec<&[u8]> = bytes.chunks_exact(RECORD_BYTES).collect();
+    let count = args.count.min(rows.len()).max(1);
+    let stride = rows.len() / count;
+    // [bucket][board/drop] -> gains
+    let mut gains: Vec<[Vec<i32>; 2]> = (0..5).map(|_| [vec![], vec![]]).collect();
+    for i in 0..count {
+        let (p, ..) = nnue::decode_record(rows[i * stride]).map_err(|e| anyhow!(e))?;
+        if p.winner.is_some() {
+            continue;
+        }
+        let sup = p
+            .world_ids(p.side as usize)
+            .chain(p.world_ids(p.side as usize ^ 1))
+            .filter(|&id| p.pieces[id].owner == p.side && p.pieces[id].mask.count_ones() > 1)
+            .count();
+        let b = (sup / 4).min(4);
+        let e0 = net.evaluate(&p);
+        for mv in p.moves() {
+            if mv.promotion || p.capture_value(mv) != 0 {
+                continue;
+            }
+            let c = p.play_unchecked(mv);
+            if c.winner.is_some() {
+                continue;
+            }
+            gains[b][mv.is_drop() as usize].push(-net.evaluate(&c) - e0);
+        }
+    }
+    for (b, g) in gains.iter_mut().enumerate() {
+        for (k, v) in g.iter_mut().enumerate() {
+            if v.is_empty() {
+                continue;
+            }
+            v.sort_unstable();
+            let q = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
+            println!(
+                "superposed {:>2}-{:<2} {} n {:>7} p50 {:>5} p90 {:>5} p95 {:>5} p99 {:>5} max {:>5}",
+                b * 4,
+                b * 4 + 3,
+                ["board", "drop "][k],
+                v.len(),
+                q(0.5),
+                q(0.9),
+                q(0.95),
+                q(0.99),
+                v[v.len() - 1]
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn annotate(args: &DatagenArgs) -> Result<()> {
     let input = args
         .input
@@ -250,6 +417,15 @@ pub fn play_match(
         balance: args.balance,
         rules: parse_rules(&args.rules)?,
     });
+    let prunings = [
+        pruning(&args.pruning)?,
+        pruning(args.pruning_b.as_deref().unwrap_or(&args.pruning))?,
+    ];
+    let times = [timeout_ms, args.timeout_ms_b.unwrap_or(timeout_ms)];
+    eprintln!(
+        "pruning A {:?}\npruning B {:?}\ntimes {times:?}",
+        prunings[0], prunings[1]
+    );
     let next = Arc::new(Mutex::new(0u32));
     let (tx, rx) = mpsc::channel();
     let mut handles = vec![];
@@ -259,8 +435,12 @@ pub fn play_match(
         handles.push(std::thread::spawn(move || -> Result<(), String> {
             let mut opener = Searcher::new(u32::MAX, 10_000, None);
             let mut engines = [
-                Searcher::new(timeout_ms, nodes, None).with_nnue(nets[0].as_deref()),
-                Searcher::new(timeout_ms, nodes, None).with_nnue(nets[1].as_deref()),
+                Searcher::new(times[0], nodes, None)
+                    .with_nnue(nets[0].as_deref())
+                    .with_pruning(prunings[0]),
+                Searcher::new(times[1], nodes, None)
+                    .with_nnue(nets[1].as_deref())
+                    .with_pruning(prunings[1]),
             ];
             loop {
                 let pair = {
@@ -290,7 +470,7 @@ pub fn play_match(
                             break None;
                         }
                         let e = usize::from(game.current().side != a_color);
-                        let r = engines[e].run(&game, 64, timeout_ms, nodes, None)?;
+                        let r = engines[e].run(&game, 64, times[e], nodes, None)?;
                         used[e] += r.states;
                         millis[e] += r.elapsed_ms;
                         let mv = r.best_move.ok_or("no move")?;

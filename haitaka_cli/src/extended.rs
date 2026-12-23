@@ -27,6 +27,12 @@ enum Action {
     /// Write --nnue as a quantized QNQ1 network to --out.
     #[cfg(feature = "quantum")]
     Quantize,
+    /// Search --count rows of --input with --pruning and print search statistics.
+    #[cfg(feature = "quantum")]
+    Bench,
+    /// Static-evaluation change of quiet moves of --count rows of --input.
+    #[cfg(feature = "quantum")]
+    Swing,
 }
 #[derive(Debug, Parser)]
 pub struct JsonArgs {
@@ -71,6 +77,18 @@ pub fn run(args: JsonArgs) -> Result<()> {
         Action::Annotate => return crate::extended_quantum::annotate(&args.datagen),
         Action::Quantize => {
             return crate::extended_quantum::quantize(&args.datagen, args.nnue.as_deref());
+        }
+        Action::Swing => {
+            return crate::extended_quantum::swing(&args.datagen, args.nnue.as_deref());
+        }
+        Action::Bench => {
+            return crate::extended_quantum::bench(
+                &args.datagen,
+                args.depth,
+                args.nodes,
+                args.timeout_ms,
+                args.nnue.as_deref(),
+            );
         }
         Action::Match => {
             return crate::extended_quantum::play_match(
