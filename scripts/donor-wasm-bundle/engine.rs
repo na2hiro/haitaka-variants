@@ -74,6 +74,16 @@ impl DonorEngine {
         self.session.load_sfnn(nn, progress, arch)
     }
 
+    /// Select the rule's selective search, e.g. "recommended". Like the loaded
+    /// evaluator, it lives in the rule's slot of this Wasm instance.
+    pub fn set_pruning(&self, spec: &str) -> Result<(), JsValue> {
+        dispatch!(&self.session, _, rule => rule::set_pruning(spec))
+    }
+
+    pub fn pruning(&self) -> String {
+        dispatch!(&self.session, _, rule => rule::pruning_spec())
+    }
+
     pub fn evaluate_nnue(&self, sfen: &str) -> Result<i32, JsValue> {
         dispatch!(&self.session, _, rule => rule::evaluate_nnue(sfen))
     }
