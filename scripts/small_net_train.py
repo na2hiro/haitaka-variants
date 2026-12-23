@@ -254,10 +254,38 @@ DEVICE = "cpu"
 
 
 def multi_hot(indices, counts, rows):
-    """Row counts per position: on a GPU a dense product beats EmbeddingBag."""
+    """Row counts per position."""
     mask = torch.arange(indices.shape[1], device=indices.device).unsqueeze(0) < counts.unsqueeze(1)
     hot = torch.zeros(len(counts), rows, device=indices.device)
     return hot.scatter_add_(1, indices.long() * mask, mask.float())
+
+
+class DenseBag(torch.autograd.Function):
+    """EmbeddingBag for a GPU, where a dense product is faster. The row counts
+    are built a slice at a time, again in the backward pass: a whole batch of
+    them would take gigabytes for a large board."""
+
+    CELLS = 1 << 27
+
+    @staticmethod
+    def slices(counts, rows):
+        size = max(1, DenseBag.CELLS // rows)
+        return [slice(i, i + size) for i in range(0, len(counts), size)]
+
+    @staticmethod
+    def forward(ctx, weight, indices, counts):
+        ctx.save_for_backward(indices, counts)
+        ctx.rows = len(weight)
+        return torch.cat([multi_hot(indices[s], counts[s], ctx.rows) @ weight
+                          for s in DenseBag.slices(counts, ctx.rows)])
+
+    @staticmethod
+    def backward(ctx, grad):
+        indices, counts = ctx.saved_tensors
+        total = torch.zeros(ctx.rows, grad.shape[1], device=grad.device)
+        for s in DenseBag.slices(counts, ctx.rows):
+            total += multi_hot(indices[s], counts[s], ctx.rows).T @ grad[s]
+        return total, None, None
 
 
 def bag_inputs(indices, counts):
@@ -333,9 +361,8 @@ class SmallNet(nn.Module):
             ab = self.ft(fb, ob)
             aw = self.ft(fw, ow)
         else:
-            weight = self.ft.weight
-            ab = multi_hot(black, nb, len(weight)) @ weight
-            aw = multi_hot(white, nw, len(weight)) @ weight
+            ab = DenseBag.apply(self.ft.weight, black, nb)
+            aw = DenseBag.apply(self.ft.weight, white, nw)
         black_to_move = (stm == 0).unsqueeze(1)
         us = torch.where(black_to_move, ab, aw)
         them = torch.where(black_to_move, aw, ab)
