@@ -4,7 +4,9 @@ use crate::extended::search::SearchResult;
 
 pub const WIDTH: usize = 256;
 pub const BUCKETS: usize = 8;
-pub const ROW_CAPACITY: usize = 96;
+/// Feature slots per side in a training row. Dai Shogi starts with 130 pieces;
+/// every other rule fits in 96, so their rows keep that width.
+pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") { 130 } else { 96 };
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -13,6 +15,8 @@ pub struct FeatureLayout<R: ClassicalRule> {
     pub feature_hash: u32,
     pub material: Vec<i32>,
     max_pieces: usize,
+    /// Width of the `.feat` rows, which the trainer reads.
+    row_capacity: usize,
     #[serde(skip)]
     hand_offsets: Vec<usize>,
     #[serde(skip)]
@@ -78,6 +82,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             feature_hash: hash,
             material,
             max_pieces,
+            row_capacity: ROW_CAPACITY,
             hand_offsets,
             rule: PhantomData,
         })
@@ -367,19 +372,20 @@ mod tests {
 
     struct Sentinel(FeatureLayout<Selected>);
 
+    // Two 256-wide digits of the u16 row, so every feature index has its own pair.
     impl Network<Selected> for Sentinel {
-        type Accumulator = [i8; ROW_CAPACITY];
+        type Accumulator = [i8; 512];
 
         fn layout(&self) -> &FeatureLayout<Selected> {
             &self.0
         }
         fn empty(&self) -> Self::Accumulator {
-            [0; ROW_CAPACITY]
+            [0; 512]
         }
         fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool) {
             let row = usize::from(row);
-            acc[row % ROW_CAPACITY] += if add { 1 } else { -1 };
-            acc[row / ROW_CAPACITY] += if add { 1 } else { -1 };
+            acc[row % 256] += if add { 1 } else { -1 };
+            acc[256 + row / 256] += if add { 1 } else { -1 };
         }
         fn evaluate(&self, _: &[Self::Accumulator; 2], _: u8, _: usize) -> i32 {
             0

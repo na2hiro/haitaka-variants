@@ -123,10 +123,15 @@ KZ_TRAIN_ROWS = KZ_ROWS + BASE  # + shared zone-free factorizer rows
 KING_ZONE9_A_HASH = 0x4B5A3941
 
 
+def classical_row_capacity():
+    # Rows are MAX_FEATURES wide unless the layout says otherwise (Dai Shogi: 130).
+    return CLASSICAL_LAYOUT.get("rowCapacity", MAX_FEATURES) if CLASSICAL_LAYOUT else MAX_FEATURES
+
+
 def row_dtype(family):
     king_free_width = MULTI_DONOR_RULES[RULE][2] if RULE in MULTI_DONOR_RULES else 96
     width, dtype = {"king-free": (king_free_width, "<u2"), "king-zone9": (128, "<u2"),
-                    "classical": (MAX_FEATURES, "<u2")}.get(family, (128, "<u4"))
+                    "classical": (classical_row_capacity(), "<u2")}.get(family, (128, "<u4"))
     return np.dtype([
         ("score", "<i2"), ("ply", "<u2"), ("stm", "u1"), ("bucket", "u1"),
         ("nb", "u1"), ("nw", "u1"), ("result", "i1"), ("pad", "u1", 3),
