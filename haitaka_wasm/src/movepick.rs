@@ -99,6 +99,25 @@ impl SearchOrdering {
         }
     }
 
+    /// Lower the history score of a quiet move that did not cause the cutoff.
+    pub fn record_quiet_malus(&mut self, side: Color, mv: Move, depth: u8) {
+        if !Self::is_quiet(mv) {
+            return;
+        }
+        let key = history_key(side, mv);
+        let malus = i32::from(depth.max(1)).pow(2);
+        self.history[key] = (self.history[key] - malus).max(-HISTORY_LIMIT);
+    }
+
+    /// Prepare tables kept from an earlier search: forget killers (their
+    /// plies refer to the old root) and halve the history scores.
+    pub fn age(&mut self) {
+        self.killers = [[None; KILLER_SLOTS]; MAX_SEARCH_PLY];
+        for score in &mut self.history {
+            *score /= 2;
+        }
+    }
+
     fn history_score(&self, side: Color, mv: Move) -> i32 {
         self.history[history_key(side, mv)]
     }
@@ -258,7 +277,8 @@ impl QsearchMovePicker {
     pub fn new_tactical(board: &Board) -> Self {
         let side = board.side_to_move();
         let mut moves = Vec::new();
-        board.generate_moves(|piece_moves| {
+        // Drops are never tactical (no capture, no promotion), so skip generating them.
+        board.generate_board_moves(|piece_moves| {
             moves.extend(piece_moves.into_iter().filter_map(|mv| {
                 let scored = ScoredMove::new(board, side, mv, None, [None; KILLER_SLOTS], 0);
                 scored.is_tactical().then_some(scored)

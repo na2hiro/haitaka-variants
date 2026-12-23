@@ -4,6 +4,7 @@ mod nnue;
 pub use nnue::classical::ClassicalNnue;
 #[doc(hidden)]
 pub mod nnue_kernels;
+mod pruning;
 /// SFNN model and incremental position state used by the search runtime.
 pub mod sfnn;
 #[cfg(feature = "sfnn-diagnostics")]
@@ -43,6 +44,9 @@ pub use nnue::{
     donor_receiver_pair_v2_stats, king_free_active_feature_indices,
     king_free_donor_single_active_feature_indices, king_zone9_donor_single_active_feature_indices,
     migrate_donor_single_to_receiver_pair_v2, r1_donor_single_active_feature_indices,
+};
+pub use pruning::{
+    PruneStats, SearchPruning, search_pruning, set_search_pruning, take_prune_stats,
 };
 use sfnn::{SfnnModel, SfnnPositionState};
 use tt::{Bound, SearchTtStats, TranspositionTable};
@@ -456,6 +460,13 @@ struct SearchContext<'a> {
     root_child_index: u32,
     artificial_eval_delay_micros: u64,
     history: PositionHistory,
+    pruning: SearchPruning,
+    /// Static evaluation per ply (`None` in check or when not computed).
+    static_evals: Vec<Option<i32>>,
+    /// Whether the move into each ply was a null move.
+    null_plies: Vec<bool>,
+    /// Quiet moves searched so far at each ply (for the history malus).
+    tried_quiets: Vec<Vec<Move>>,
 }
 
 #[derive(Debug, Default)]
@@ -565,7 +576,52 @@ impl SearchContext<'_> {
         if self.disable_pvs {
             return false;
         }
-        SEARCH_TRIALS_SUPPORTED && cfg!(feature = "search-pvs")
+        (SEARCH_TRIALS_SUPPORTED && cfg!(feature = "search-pvs")) || self.pruning.pvs
+    }
+
+    fn tt_key(&self) -> u64 {
+        if self.pruning.poskey {
+            position_tt_key(&self.history)
+        } else {
+            self.history.tt_key()
+        }
+    }
+
+    fn set_static_eval(&mut self, ply: i32, eval: Option<i32>) {
+        let ply = usize::try_from(ply).unwrap_or(0);
+        if self.static_evals.len() <= ply {
+            self.static_evals.resize(ply + 1, None);
+        }
+        self.static_evals[ply] = eval;
+    }
+
+    /// Whether the static eval improved on the side's previous one (two plies up).
+    fn improving(&self, ply: i32, eval: Option<i32>) -> bool {
+        let Some(eval) = eval else {
+            return false;
+        };
+        let Some(earlier) = usize::try_from(ply - 2)
+            .ok()
+            .and_then(|index| self.static_evals.get(index).copied().flatten())
+        else {
+            return true;
+        };
+        eval > earlier
+    }
+
+    fn null_ply(&self, ply: i32) -> bool {
+        usize::try_from(ply)
+            .ok()
+            .and_then(|index| self.null_plies.get(index).copied())
+            .unwrap_or(false)
+    }
+
+    fn set_null_ply(&mut self, ply: i32, value: bool) {
+        let ply = usize::try_from(ply).unwrap_or(0);
+        if self.null_plies.len() <= ply {
+            self.null_plies.resize(ply + 1, false);
+        }
+        self.null_plies[ply] = value;
     }
 
     fn pvs_trial(&self, depth: u8, alpha: i32, beta: i32, first_move: bool) -> ChildTrial {
@@ -1655,6 +1711,10 @@ fn search_board_with_strategy_tt_ordering_qsearch_limits_node_budget_and_history
         root_child_index: 0,
         artificial_eval_delay_micros,
         history: history.clone(),
+        pruning: search_pruning(),
+        static_evals: Vec::new(),
+        null_plies: Vec::new(),
+        tried_quiets: Vec::new(),
     };
     let emergency_move = (ctx.history.adjudication() == HistoryAdjudication::Ongoing)
         .then(|| legal_root_seed(board))
@@ -2147,6 +2207,11 @@ impl UsiSession {
             self.tt.clear();
             return Ok(());
         }
+        if name == "Pruning" {
+            let spec = tokens[value_index + 1..].join(",");
+            set_search_pruning(SearchPruning::parse(&spec)?);
+            return Ok(());
+        }
         if name != "Hash" {
             return Err(format!("unsupported option {name}"));
         }
@@ -2266,7 +2331,13 @@ impl UsiSession {
                         .best_move
                         .clone()
                         .unwrap_or_else(|| "resign".to_string());
-                    vec![
+                    let mut lines = Vec::new();
+                    let pruning = search_pruning();
+                    let stats = take_prune_stats();
+                    if pruning != SearchPruning::default() {
+                        lines.push(format!("info string pruning {pruning} {stats:?}"));
+                    }
+                    lines.extend([
                         format!(
                             "{}{} {} {}",
                             usi_info_line(
@@ -2282,7 +2353,8 @@ impl UsiSession {
                             usi_dfpn_fields(summary.dfpn.as_ref()),
                         ),
                         format!("bestmove {best_move}"),
-                    ]
+                    ]);
+                    lines
                 })
             }
             UsiSearchBudget::Nodes(nodes) => Ok(self.search_outputs_for_nodes(nodes)),
@@ -2814,7 +2886,12 @@ fn search_board_iterative_deepening_with_strategy_deadline_tt_and_history(
     let mut tt_stats = SearchTtStats::default();
     let mut ordering_stats = SearchOrderingStats::default();
     let mut qsearch_stats = SearchQsearchStats::default();
-    let mut ordering = SearchOrdering::default();
+    let keep_history = search_pruning().keephist;
+    let mut ordering = if keep_history {
+        take_kept_ordering()
+    } else {
+        SearchOrdering::default()
+    };
     let mut latest_best_move = None;
     let mut latest_best_score = None;
     let mut timed_out = false;
@@ -2876,6 +2953,9 @@ fn search_board_iterative_deepening_with_strategy_deadline_tt_and_history(
         }
     }
 
+    if keep_history {
+        keep_ordering(ordering);
+    }
     let elapsed_ms = elapsed_ms_since(started_at).max(0.0);
     let nps = if elapsed_ms > 0.0 {
         total_states as f64 / (elapsed_ms / 1_000.0)
@@ -3519,6 +3599,10 @@ pub fn r1d2_qsearch_handcrafted_with_history(
         root_child_index: 0,
         artificial_eval_delay_micros: 0,
         history: history.clone(),
+        pruning: search_pruning(),
+        static_evals: Vec::new(),
+        null_plies: Vec::new(),
+        tried_quiets: Vec::new(),
     };
     let score = quiescence(
         board,
@@ -3777,6 +3861,26 @@ pub fn set_hash_size_mb(size_mb: u32) -> Result<(), JsValue> {
     Ok(())
 }
 
+/// Select the selective search (see `SearchPruning::parse`), e.g. "poskey,lmr".
+#[cfg_attr(not(feature = "extended-json"), wasm_bindgen(js_name = set_pruning))]
+pub fn set_pruning(spec: &str) -> Result<(), JsValue> {
+    set_search_pruning(SearchPruning::parse(spec).map_err(|err| JsValue::from_str(&err))?);
+    Ok(())
+}
+
+/// The current selective search spec.
+#[cfg_attr(not(feature = "extended-json"), wasm_bindgen(js_name = pruning))]
+pub fn pruning_spec() -> String {
+    search_pruning().to_string()
+}
+
+/// The selective search measured as not harmful for this build's rule;
+/// `set_pruning("recommended")` selects it.
+#[cfg_attr(not(feature = "extended-json"), wasm_bindgen(js_name = recommended_pruning))]
+pub fn recommended_pruning() -> String {
+    pruning::recommended_spec().to_string()
+}
+
 #[cfg_attr(not(feature = "extended-json"), wasm_bindgen(js_name = clear_hash))]
 pub fn clear_hash() {
     search_tt_slot().write().unwrap().clear();
@@ -3953,7 +4057,7 @@ fn search_best_move(
         progress.best_score = Some(terminal);
         return Ok(());
     }
-    let key = ctx.history.tt_key();
+    let key = ctx.tt_key();
     ctx.tt_stats.tt_probes += 1;
     let probe = ctx.tt.probe(key, board.side_to_move());
     let tt_move = probe.data.and_then(|data| data.best_move);
@@ -4076,7 +4180,7 @@ fn negamax(
         );
     }
 
-    let key = ctx.history.tt_key();
+    let key = ctx.tt_key();
     let original_alpha = alpha;
     ctx.tt_stats.tt_probes += 1;
     let probe = ctx.tt.probe(key, board.side_to_move());
@@ -4093,6 +4197,89 @@ fn negamax(
         }
     }
 
+    let pruning = ctx.pruning;
+    let pv_node = beta > alpha + 1;
+    let in_check = !haitaka::hand_rules::allows_ignored_check() && !board.checkers().is_empty();
+    let static_eval = (pruning.needs_static_eval() && !in_check)
+        .then(|| pruning_static_eval(board, ply, ctx, eval_state))
+        .filter(|eval| !is_mate_score(*eval));
+    ctx.set_static_eval(ply, static_eval);
+    let improving = ctx.improving(ply, static_eval);
+    let mut depth = depth;
+    if let Some(eval) = static_eval
+        && !pv_node
+        && !is_mate_score(alpha)
+        && !is_mate_score(beta)
+    {
+        if pruning.rfp
+            && pruning.rfp_applies(depth)
+            && eval - pruning.rfp_margin(depth, improving) >= beta
+        {
+            pruning::record_prune(|stats| stats.rfp += 1);
+            ctx.set_training_leaf(board, ply, eval, false);
+            return Ok(eval);
+        }
+        if pruning.razor
+            && pruning.razor_applies(depth)
+            && eval + pruning.razor_margin(depth) <= alpha
+        {
+            pruning::record_prune(|stats| stats.razor_tries += 1);
+            let score = quiescence(
+                board,
+                alpha,
+                alpha + 1,
+                ply,
+                0,
+                ctx.qsearch_limits.check_budget,
+                ctx,
+                eval_state,
+            )?;
+            if score <= alpha {
+                pruning::record_prune(|stats| stats.razor_cuts += 1);
+                return Ok(score);
+            }
+        }
+        if pruning.nmp
+            && pruning.nmp_applies(depth)
+            && eval >= beta
+            && !ctx.null_ply(ply)
+            && !ctx.qsearch_soft_cap_reached
+            && let Some(null_board) = board.null_move()
+        {
+            pruning::record_prune(|stats| stats.nmp_tries += 1);
+            let reduction = pruning::null_move_reduction(depth, eval - beta);
+            let null_depth = depth.saturating_sub(1 + reduction);
+            ctx.history.push(null_board.clone());
+            ctx.set_null_ply(ply + 1, true);
+            let result = if let Some(terminal) = search_terminal_score(&null_board, ply + 1, ctx) {
+                Ok(-terminal)
+            } else {
+                negamax(
+                    &null_board,
+                    null_depth,
+                    -beta,
+                    -beta + 1,
+                    ply + 1,
+                    ctx,
+                    eval_state,
+                )
+                .map(|value| -value)
+            };
+            ctx.set_null_ply(ply + 1, false);
+            ctx.history.pop();
+            let score = result?;
+            if score >= beta {
+                pruning::record_prune(|stats| stats.nmp_cuts += 1);
+                ctx.clear_training_trace(ply);
+                return Ok(if is_mate_score(score) { beta } else { score });
+            }
+        }
+    }
+    if pruning.iir && tt_move.is_none() && pruning.iir_applies(depth) {
+        pruning::record_prune(|stats| stats.iir += 1);
+        depth -= 1;
+    }
+
     let ply_index = usize::try_from(ply).unwrap_or(usize::MAX);
     let mut move_picker = MovePicker::new(board, tt_move, &ctx.ordering, ply_index);
     if move_picker.is_empty() {
@@ -4100,6 +4287,7 @@ fn negamax(
     }
 
     let can_reduce = cfg!(feature = "search-lmr")
+        && !pruning.lmr
         && ctx.pvs_enabled()
         && depth >= 3
         && beta == alpha + 1
@@ -4108,6 +4296,13 @@ fn negamax(
         && board.checkers().is_empty();
     #[cfg(test)]
     let can_reduce = can_reduce && !ctx.disable_lmr;
+    let selective = pruning.lmr || pruning.futility || pruning.lmp || pruning.swing;
+    if pruning.histmalus {
+        if ctx.tried_quiets.len() <= ply_index {
+            ctx.tried_quiets.resize_with(ply_index + 1, Vec::new);
+        }
+        ctx.tried_quiets[ply_index].clear();
+    }
     let result = search_ordered_moves(
         ctx,
         std::iter::from_fn(|| move_picker.next()),
@@ -4119,14 +4314,82 @@ fn negamax(
             let mv = picked.mv;
             let mut child = board.clone();
             child.play_unchecked(mv);
+            let quiet = selective
+                && matches!(picked.source, MoveSource::History | MoveSource::Killer)
+                && (mv.is_drop() || (!mv.is_promotion() && board.piece_on(mv.to()).is_none()))
+                && child.checkers().is_empty();
+            let (alpha, beta) = node.window;
+            // Prune late quiet moves once a move has been searched and the
+            // node is not lost by force.
+            if quiet
+                && !in_check
+                && picked.source == MoveSource::History
+                && node.best_score > -MATE_TT_THRESHOLD
+                && !is_mate_score(alpha)
+            {
+                if pruning.lmp
+                    && pruning.lmp_applies(depth)
+                    && node.number > pruning.lmp_limit(depth, improving)
+                {
+                    pruning::record_prune(|stats| stats.lmp += 1);
+                    return Ok(Some(node.best_score));
+                }
+                if pruning.futility
+                    && let Some(eval) = static_eval
+                {
+                    let lmr_depth =
+                        i32::from(depth) - 1 - pruning.lmr_reduction(depth, node.number);
+                    if pruning.futility_applies(lmr_depth)
+                        && eval + pruning.futility_margin(lmr_depth) <= alpha
+                    {
+                        pruning::record_prune(|stats| stats.futility += 1);
+                        return Ok(Some(node.best_score));
+                    }
+                }
+            }
+            if pruning.histmalus
+                && matches!(picked.source, MoveSource::History | MoveSource::Killer)
+                && !mv.is_promotion()
+            {
+                ctx.tried_quiets[ply_index].push(mv);
+            }
             ctx.history.push(child.clone());
             let score = if let Some(terminal) = search_terminal_score(&child, ply + 1, ctx) {
                 ctx.set_training_leaf(&child, ply + 1, terminal, true);
                 Ok(Some(-terminal))
             } else {
                 let child_state = child_eval_state(ctx, board, &child, eval_state, mv);
-                let (alpha, beta) = node.window;
-                let trial = if can_reduce
+                if pruning.swing
+                    && quiet
+                    && !in_check
+                    && let Some(eval) = static_eval
+                {
+                    let child_eval =
+                        pruning_static_eval(&child, ply + 1, ctx, child_state.as_ref());
+                    if !is_mate_score(child_eval) {
+                        let bucket = ((-child_eval - eval).max(0) / 50).min(15) as usize;
+                        pruning::record_prune(|stats| stats.swing_hist[bucket] += 1);
+                    }
+                }
+                let reduction = if pruning.lmr
+                    && quiet
+                    && !in_check
+                    && depth >= 2
+                    && node.number > 1 + u32::from(pv_node)
+                    && !ctx.qsearch_soft_cap_reached
+                {
+                    let mut reduction = pruning.lmr_reduction(depth, node.number);
+                    reduction -= i32::from(pv_node);
+                    reduction += i32::from(!improving && static_eval.is_some());
+                    reduction -= i32::from(picked.source == MoveSource::Killer);
+                    reduction.clamp(0, i32::from(depth) - 2)
+                } else {
+                    0
+                };
+                let trial = if reduction > 0 {
+                    pruning::record_prune(|stats| stats.lmr += 1);
+                    ChildTrial::Reduced(reduction as u8)
+                } else if can_reduce
                     && !ctx.qsearch_soft_cap_reached
                     && node.number >= 5
                     && !is_mate_score(node.best_score)
@@ -4158,6 +4421,16 @@ fn negamax(
                 if update.number == 1 {
                     ctx.ordering_stats.first_move_cutoffs += 1;
                 }
+                if pruning != SearchPruning::default() {
+                    let bucket = pruning::cutoff_bucket(update.number);
+                    let quiet = matches!(picked.source, MoveSource::Killer | MoveSource::History);
+                    pruning::record_prune(|stats| {
+                        stats.cutoffs_at[bucket] += 1;
+                        if quiet {
+                            stats.quiet_cutoffs_at[bucket] += 1;
+                        }
+                    });
+                }
                 record_move_cutoff(ctx, picked.source);
                 if !matches!(picked.source, MoveSource::Hash | MoveSource::Tactical) {
                     ctx.ordering.record_beta_cutoff(
@@ -4166,6 +4439,14 @@ fn negamax(
                         depth,
                         ply_index,
                     );
+                    if pruning.histmalus {
+                        let tried = std::mem::take(&mut ctx.tried_quiets[ply_index]);
+                        for &mv in tried.iter().filter(|&&mv| mv != picked.mv) {
+                            ctx.ordering
+                                .record_quiet_malus(board.side_to_move(), mv, depth);
+                        }
+                        ctx.tried_quiets[ply_index] = tried;
+                    }
                 }
             }
             Ok(())
@@ -4214,6 +4495,7 @@ fn search_main_child(
     eval_state: Option<&EvaluationState>,
     trial: ChildTrial,
 ) -> Result<Option<i32>, SearchInterrupted> {
+    let window_depth = depth;
     search_child(
         depth,
         window,
@@ -4231,6 +4513,9 @@ fn search_main_child(
                 }
                 (ChildSearchPhase::Research, ChildTrial::Lmr) => {
                     ctx.ordering_stats.lmr_researches += 1
+                }
+                (_, ChildTrial::Reduced(_)) if depth == window_depth => {
+                    pruning::record_prune(|stats| stats.lmr_researches += 1)
                 }
                 _ => {}
             }
@@ -4300,6 +4585,7 @@ fn quiescence(
         let mv = picked.mv;
         if let Some(stand_pat) = stand_pat_for_delta {
             if !cfg!(feature = "hand-category")
+                && !ctx.pruning.nodelta
                 && qply >= ctx.qsearch_limits.delta_min_qply
                 && stand_pat
                     .saturating_add(picked.tactical_score.optimistic_delta)
@@ -4438,6 +4724,37 @@ fn store_tt_search_result(
     }
 }
 
+thread_local! {
+    static KEPT_ORDERING: std::cell::RefCell<Option<SearchOrdering>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn take_kept_ordering() -> SearchOrdering {
+    KEPT_ORDERING
+        .with(|cell| cell.borrow_mut().take())
+        .map(|mut ordering| {
+            ordering.age();
+            ordering
+        })
+        .unwrap_or_default()
+}
+
+fn keep_ordering(ordering: SearchOrdering) {
+    KEPT_ORDERING.with(|cell| *cell.borrow_mut() = Some(ordering));
+}
+
+/// TT key of the current position alone, plus how often it occurred before
+/// (capped at 3), so transpositions share entries while repetition-sensitive
+/// values stay apart.
+fn position_tt_key(history: &PositionHistory) -> u64 {
+    let current = history.current();
+    let (&hash, earlier) = history.hashes().split_last().expect("history is non-empty");
+    let repeats = earlier.iter().filter(|h| **h == hash).count().min(3) as u64;
+    let side = u64::from(current.side_to_move() == Color::White);
+    let key = hash ^ side.rotate_left(41) ^ (repeats + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (key ^ (key >> 31)).wrapping_mul(0x94d0_49bb_1331_11eb)
+}
+
 fn score_to_tt(score: i32, ply: i32) -> i32 {
     if score >= MATE_TT_THRESHOLD {
         score + ply
@@ -4524,7 +4841,30 @@ fn evaluate_or_mate(
     if our_mobility == 0 {
         return no_legal_moves_terminal_score(board, ply);
     }
+    evaluate_with_mobility(board, ctx, eval_state, our_mobility)
+}
 
+/// Static evaluation for interior-node pruning decisions: the node is not
+/// terminal (already checked) and its legal moves are generated anyway, so
+/// skip the terminal and legal-move checks unless the evaluator needs mobility.
+fn pruning_static_eval(
+    board: &Board,
+    ply: i32,
+    ctx: &SearchContext,
+    eval_state: Option<&EvaluationState>,
+) -> i32 {
+    match &ctx.evaluation {
+        EvaluationStrategy::Handcrafted => evaluate_or_mate(board, ply, ctx, eval_state),
+        _ => evaluate_with_mobility(board, ctx, eval_state, 1),
+    }
+}
+
+fn evaluate_with_mobility(
+    board: &Board,
+    ctx: &SearchContext,
+    eval_state: Option<&EvaluationState>,
+    our_mobility: usize,
+) -> i32 {
     // Decided Heian endgames: the nets saw few of them and shuffle there, so
     // every evaluator judges them by material and mobility plus the mop-up term.
     #[cfg(feature = "heian")]
@@ -4610,7 +4950,8 @@ fn heian_mop_up(board: &Board) -> Option<i32> {
     let weak_king = xy(board.king(!strong));
     // Twice the Manhattan distance from the centre: 0 there, w + h - 2 in a corner.
     let edge = (2 * weak_king.0 - (w - 1)).abs() + (2 * weak_king.1 - (h - 1)).abs();
-    let mut bonus = DECIDED + EDGE * edge + KING_NEAR * (far - chebyshev(xy(board.king(strong)), weak_king));
+    let mut bonus =
+        DECIDED + EDGE * edge + KING_NEAR * (far - chebyshev(xy(board.king(strong)), weak_king));
     for sq in board.colors(strong) & !board.pieces(Piece::King) {
         bonus += PIECE_NEAR * (far - chebyshev(xy(sq), weak_king));
     }
@@ -4907,6 +5248,10 @@ mod tests {
             root_child_index: 0,
             artificial_eval_delay_micros: 0,
             history: PositionHistory::new(board.clone()),
+            pruning: search_pruning(),
+            static_evals: Vec::new(),
+            null_plies: Vec::new(),
+            tried_quiets: Vec::new(),
         }
     }
 
