@@ -58,6 +58,11 @@ use delta::SquareChanges;
 #[cfg(test)]
 mod enumeration_reference;
 mod hash;
+#[cfg(all(
+    feature = "classical-nnue",
+    any(feature = "tenjiku-dai", feature = "dai-dai")
+))]
+mod nnue;
 mod prepared;
 mod selected;
 mod target_builder;
@@ -1080,6 +1085,22 @@ pub struct LargeGame {
     ancestor_bytes: usize,
 }
 impl LargeGame {
+    pub fn search(
+        &mut self,
+        max_depth: u8,
+        timeout_ms: u32,
+        node_budget: u32,
+    ) -> Result<search::SearchResult<LargeMove>, String> {
+        search::search_position(self, max_depth, timeout_ms, node_budget, None)
+    }
+    pub fn side_to_move(&self) -> u8 {
+        self.position.side
+    }
+    pub fn can_capture(&self) -> bool {
+        self.moves()
+            .into_iter()
+            .any(|m| SearchGame::capture_value(self, m) != 0)
+    }
     pub fn root(p: Pos) -> Result<Self, String> {
         validate_state(&p)?;
         Ok(Self {
@@ -1462,6 +1483,7 @@ impl SearchGame for LargeGame {
 pub mod compiled {
     use super::*;
     pub type CompiledGame = LargeGame;
+    pub type Selected = LargeRule;
     pub const PROTOCOL: &str = super::PROTOCOL;
     pub const NAME: &str = super::NAME;
     pub const RULE_ID: u32 = super::RULE_ID;
