@@ -4,6 +4,8 @@ use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
 #[cfg(feature = "classical-nnue")]
 mod nnue;
+#[cfg(feature = "random-shogi")]
+mod random_lab;
 mod self_match;
 
 #[derive(Debug, Subcommand)]
@@ -18,6 +20,12 @@ enum Action {
     Oracle,
     /// Paired self-play between two JSON search settings (`--candidate-pruning`).
     SelfMatch(self_match::SelfMatchArgs),
+    /// Compare random shogi search shapes and evaluations by self-play.
+    #[cfg(feature = "random-shogi")]
+    RandomMatch(random_lab::MatchArgs),
+    /// Compare search shapes by the value they lose against a wider search.
+    #[cfg(feature = "random-shogi")]
+    RandomRegret(random_lab::RegretArgs),
     #[cfg(feature = "classical-nnue")]
     NnueLayout,
     #[cfg(feature = "classical-nnue")]
@@ -77,6 +85,12 @@ pub fn run(args: JsonArgs) -> Result<()> {
             Action::NnueMatch(options) => return nnue::play_match(options, args.nnue.as_deref()),
             _ => {}
         }
+    }
+    #[cfg(feature = "random-shogi")]
+    match args.action {
+        Action::RandomMatch(options) => return random_lab::play_match(options),
+        Action::RandomRegret(options) => return random_lab::regret(options),
+        _ => {}
     }
     if matches!(args.action, Action::Startpos) {
         println!("{}", start_position_json());

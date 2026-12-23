@@ -85,6 +85,14 @@ impl AffineKernel {
             return;
         }
 
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        if self.0 == AffineBackend::WasmSimd128
+            // This variant only exists in binaries compiled with simd128.
+            && unsafe { forward_wasm_clipped(input, weights, biases, padded_input_dimensions, output) }
+        {
+            return;
+        }
+
         for (row, (bias, out)) in biases.iter().zip(output).enumerate() {
             let offset = row * padded_input_dimensions;
             let row_weights = &weights[offset..offset + input.len()];
@@ -178,12 +186,19 @@ unsafe fn forward_avx2_clipped(
     use std::arch::x86_64::*;
 
     let len = input.len();
-    if len == 0 || len % 32 != 0 || output.len() % 4 != 0 {
+    if len == 0 || len % 16 != 0 || output.len() % 4 != 0 {
         return false;
     }
+    let whole = len - len % 32;
     unsafe {
-        let mut high = _mm256_setzero_si256();
-        for offset in (0..len).step_by(32) {
+        // The last 16 bytes of an odd length, in a register of their own.
+        let tail = if whole < len {
+            _mm256_zextsi128_si256(_mm_loadu_si128(input.as_ptr().add(whole).cast::<__m128i>()))
+        } else {
+            _mm256_setzero_si256()
+        };
+        let mut high = tail;
+        for offset in (0..whole).step_by(32) {
             high = _mm256_or_si256(
                 high,
                 _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>()),
@@ -195,7 +210,7 @@ unsafe fn forward_avx2_clipped(
         let ones = _mm256_set1_epi16(1);
         for group in (0..output.len()).step_by(4) {
             let mut sums = [_mm256_setzero_si256(); 4];
-            for offset in (0..len).step_by(32) {
+            for offset in (0..whole).step_by(32) {
                 let values = _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>());
                 for (k, sum) in sums.iter_mut().enumerate() {
                     let row = weights
@@ -203,6 +218,16 @@ unsafe fn forward_avx2_clipped(
                         .add((group + k) * padded_input_dimensions + offset);
                     let products =
                         _mm256_maddubs_epi16(values, _mm256_loadu_si256(row.cast::<__m256i>()));
+                    *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(products, ones));
+                }
+            }
+            if whole < len {
+                for (k, sum) in sums.iter_mut().enumerate() {
+                    let row = weights
+                        .as_ptr()
+                        .add((group + k) * padded_input_dimensions + whole);
+                    let row = _mm256_zextsi128_si256(_mm_loadu_si128(row.cast::<__m128i>()));
+                    let products = _mm256_maddubs_epi16(tail, row);
                     *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(products, ones));
                 }
             }
@@ -296,6 +321,61 @@ unsafe fn dot_neon(input: &[u8], weights: &[i8]) -> i32 {
         }
         sum
     }
+}
+
+/// `forward_into` for activations in 0..=127, four rows at a time. Both
+/// halves of 16 products fit one i16 sum there (at most 2 * 127 * 128), so a
+/// row needs a single widening addition. Returns false, writing nothing, when
+/// the input has a value above 127 or the shape does not fit.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[target_feature(enable = "simd128")]
+unsafe fn forward_wasm_clipped(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    output: &mut [i32],
+) -> bool {
+    use std::arch::wasm32::*;
+
+    let len = input.len();
+    if len == 0 || len % 16 != 0 || output.len() % 4 != 0 {
+        return false;
+    }
+    unsafe {
+        let load = |offset: usize| v128_load(input.as_ptr().add(offset).cast::<v128>());
+        let mut high = u8x16_splat(0);
+        for offset in (0..len).step_by(16) {
+            high = v128_or(high, load(offset));
+        }
+        if u8x16_bitmask(high) != 0 {
+            return false;
+        }
+        for group in (0..output.len()).step_by(4) {
+            let rows =
+                [0, 1, 2, 3].map(|k| weights.as_ptr().add((group + k) * padded_input_dimensions));
+            let mut sums = [i32x4_splat(0); 4];
+            for offset in (0..len).step_by(16) {
+                let x = load(offset);
+                for k in 0..4 {
+                    let row = v128_load(rows[k].add(offset).cast::<v128>());
+                    let products = i16x8_add(
+                        i16x8_extmul_low_i8x16(x, row),
+                        i16x8_extmul_high_i8x16(x, row),
+                    );
+                    sums[k] = i32x4_add(sums[k], i32x4_extadd_pairwise_i16x8(products));
+                }
+            }
+            for k in 0..4 {
+                let sum = i32x4_extract_lane::<0>(sums[k])
+                    .wrapping_add(i32x4_extract_lane::<1>(sums[k]))
+                    .wrapping_add(i32x4_extract_lane::<2>(sums[k]))
+                    .wrapping_add(i32x4_extract_lane::<3>(sums[k]));
+                output[group + k] = biases[group + k].wrapping_add(sum);
+            }
+        }
+    }
+    true
 }
 
 #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]

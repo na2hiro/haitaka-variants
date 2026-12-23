@@ -130,6 +130,8 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const GO_HYBRID: bool = false;
     const KOKOSE: bool = false;
     const ALL_IN: bool = false;
+    /// A move names a piece; its landing square is uniformly random.
+    const RANDOM_DESTINATION: bool = false;
 
     fn forbidden_return(_state: &Self::State) -> Option<[[u16; 2]; 2]> {
         None
@@ -456,6 +458,8 @@ mod hybrid;
 pub use hybrid::{ChessPromotion, ChessState, ShogiVsChess, ShogiVsGo};
 mod multi_turn;
 mod piece_control;
+#[cfg(feature = "random-shogi")]
+pub mod random;
 mod shogitter;
 mod xiangqi;
 
@@ -2699,6 +2703,10 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         timeout_ms: u32,
         node_budget: u32,
     ) -> Result<SearchResult<ClassicalMove<R>>, String> {
+        #[cfg(feature = "random-shogi")]
+        if R::RANDOM_DESTINATION {
+            return random::search(self, &random::Handcrafted, max_depth, timeout_ms, node_budget);
+        }
         search::search_position(self, max_depth, timeout_ms, node_budget, None)
     }
 
@@ -3506,6 +3514,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "all-in",
     feature = "shogi-3d",
     feature = "minishogi-3d",
+    feature = "random-shogi",
 ))]
 pub mod compiled {
     use super::*;
@@ -3685,6 +3694,8 @@ pub mod compiled {
     pub type Selected = Shogi3d;
     #[cfg(feature = "minishogi-3d")]
     pub type Selected = Minishogi3d;
+    #[cfg(feature = "random-shogi")]
+    pub type Selected = random::RandomShogi;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;
@@ -3726,6 +3737,9 @@ pub mod compiled {
         node_budget: u32,
     ) -> Result<String, String> {
         let mut game = CompiledGame::parse(json)?;
+        #[cfg(feature = "random-shogi")]
+        return game.search(max_depth, timeout_ms, node_budget)?.to_json();
+        #[cfg(not(feature = "random-shogi"))]
         search::search_json(&mut game, max_depth, timeout_ms, node_budget)
     }
 }

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
-use haitaka::extended::classical::ClassicalRule;
 use haitaka::extended::classical::nnue::{self, FeatureLayout, row_capacity};
+use haitaka::extended::classical::{ClassicalMove, ClassicalRule};
 #[cfg(feature = "shoshogi")]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
@@ -125,6 +125,19 @@ fn rng(seed: u64, index: u32) -> StdRng {
     bytes[..8].copy_from_slice(&seed.to_le_bytes());
     bytes[8..12].copy_from_slice(&index.to_le_bytes());
     StdRng::from_seed(bytes)
+}
+
+/// What playing `mv` turns into: under random shogi, one of the landings of
+/// the chosen piece; otherwise `mv` itself (and `rng` stays untouched).
+#[cfg_attr(not(feature = "random-shogi"), allow(unused_variables))]
+fn realize(
+    game: &CompiledGame,
+    mv: ClassicalMove<Selected>,
+    rng: &mut StdRng,
+) -> ClassicalMove<Selected> {
+    #[cfg(feature = "random-shogi")]
+    let mv = *game.realizations(mv).choose(rng).unwrap();
+    mv
 }
 
 fn opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<Option<CompiledGame>> {
@@ -303,7 +316,8 @@ fn generate_game(
                 .choose(&mut rng)
                 .context("search returned a move in a terminal position")?;
         }
-        game.play(mv).map_err(|e| anyhow!(e))?;
+        game.play(realize(&game, mv, &mut rng))
+            .map_err(|e| anyhow!(e))?;
     }
     let winner = if args.board_compatible && streak >= 4 {
         adjudication
@@ -423,6 +437,7 @@ struct MatchSearch {
 
 fn timed_game(
     mut game: CompiledGame,
+    index: u32,
     candidate_side: u8,
     candidate: &ClassicalNnue,
     opponent: Option<&ClassicalNnue>,
@@ -439,6 +454,7 @@ fn timed_game(
     ];
     // Each player keeps its own table between its moves (`keeptt`).
     let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
+    let mut rng = rng(args.seed ^ 0x5eed_1a4d, index);
     while plies < args.max_plies {
         let is_candidate = game.side_to_move() == candidate_side;
         let seat = usize::from(!is_candidate);
@@ -475,7 +491,8 @@ fn timed_game(
         counters.nodes += result.states;
         counters.elapsed_ms += result.elapsed_ms;
         counters.depth_zero += u32::from(result.completed_depth == 0);
-        game.play(mv).map_err(|e| anyhow!(e))?;
+        game.play(realize(&game, mv, &mut rng))
+            .map_err(|e| anyhow!(e))?;
         plies += 1;
     }
     let outcome = game.outcome();
@@ -520,8 +537,8 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
             let games = [
-                timed_game(initial.clone(), 0, &candidate, opponent, &args)?,
-                timed_game(initial, 1, &candidate, opponent, &args)?,
+                timed_game(initial.clone(), 2 * i, 0, &candidate, opponent, &args)?,
+                timed_game(initial, 2 * i + 1, 1, &candidate, opponent, &args)?,
             ];
             write_atomic(&path, |out| {
                 serde_json::to_writer(out, &games)?;

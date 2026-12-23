@@ -27,3 +27,44 @@ fn detected_wasm_kernel_matches_scalar() {
         }
     }
 }
+
+/// Whole layers: extremes of the clipped path (activations up to 127), and
+/// its fallbacks for larger values and odd shapes.
+#[wasm_bindgen_test]
+fn wasm_layers_match_scalar() {
+    let kernel = AffineKernel::detected();
+    for &(inputs, padded, outputs) in &[
+        (512, 512, 16),
+        (16, 32, 32),
+        (32, 32, 1),
+        (32, 32, 6),
+        (24, 32, 4),
+    ] {
+        for max in [127, 255] {
+            for trial in 0..4 {
+                let input: Vec<u8> = (0..inputs)
+                    .map(|i| {
+                        if trial < 2 {
+                            max
+                        } else {
+                            ((i * 37 + trial) % (max as usize + 1)) as u8
+                        }
+                    })
+                    .collect();
+                let weights: Vec<i8> = (0..padded * outputs)
+                    .map(|i| match trial {
+                        0 => -128,
+                        1 => 127,
+                        _ => ((i * 29 + 7 * trial) & 255) as u8 as i8,
+                    })
+                    .collect();
+                let biases: Vec<i32> = (0..outputs).map(|i| i as i32 * 1_001 - 3).collect();
+                let mut scalar = vec![0; outputs];
+                let mut optimized = vec![0; outputs];
+                AffineKernel::scalar().forward_into(&input, &weights, &biases, padded, &mut scalar);
+                kernel.forward_into(&input, &weights, &biases, padded, &mut optimized);
+                assert_eq!(optimized, scalar, "{inputs}x{outputs} max {max}");
+            }
+        }
+    }
+}
