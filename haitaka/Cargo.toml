@@ -169,3 +169,10 @@ underwater = ["side-effect-rules"]
 nuclear = ["side-effect-rules"]
 epoxy = ["side-effect-rules"]
 atomic = ["side-effect-rules"]
+
+# Shogitter 9×9 variants.
+additional-rules = ["classical-rules"]
+gyaku = ["additional-rules"]
+footwork = ["additional-rules"]
+doukin = ["additional-rules"]
+shishi = ["additional-rules"]

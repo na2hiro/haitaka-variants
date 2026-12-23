@@ -310,7 +310,11 @@ const _: () = assert!(
         + cfg!(feature = "underwater") as u8
         + cfg!(feature = "nuclear") as u8
         + cfg!(feature = "epoxy") as u8
-        + cfg!(feature = "atomic") as u8)
+        + cfg!(feature = "atomic") as u8
+        + cfg!(feature = "gyaku") as u8
+        + cfg!(feature = "footwork") as u8
+        + cfg!(feature = "doukin") as u8
+        + cfg!(feature = "shishi") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

@@ -68,6 +68,12 @@ pub trait ClassicalRule:
     const ONLY_KINGS: bool;
     const LION: bool;
     const LION_CAPTURE_RULES: bool = Self::LION;
+    const FOXON_LION_CAPTURES: bool = false;
+    const NO_RECAPTURE: bool = false;
+    /// These rules detect check with fixed steps and unlimited rays.
+    const UNRESTRICTED_CHECK_ATTACKS: bool = false;
+    /// The atom table and continuation already emit strictly increasing moves.
+    const SORTED_MOVES: bool = false;
     const UCHIFU: Option<PieceId>;
     const INITIAL_SIDE: u8 = 0;
     const TRY: bool = false;
@@ -188,6 +194,10 @@ include!("classical/defs.rs");
 include!("classical/sho.rs");
 #[cfg(test)]
 mod mop_up_tests;
+#[cfg(feature = "additional-rules")]
+mod additional;
+#[cfg(feature = "additional-rules")]
+pub use additional::*;
 #[cfg(any(
     feature = "narazu",
     feature = "nifu-ari",
@@ -536,6 +546,32 @@ impl<R: ClassicalRule> Position<R> {
         if victim.color == mover.color || !self.capture_allowed_at(from, to) {
             return false;
         }
+        // The king may recapture when the ordinary king-safety test passes.
+        if R::NO_RECAPTURE
+            && !Self::def(mover).royal
+            && self.state.last_destination() == Some(Self::at(to))
+        {
+            return false;
+        }
+        if R::FOXON_LION_CAPTURES && lion::<R>(mover) && lion::<R>(victim) {
+            let behind = if victim.color == 0 { 1 } else { -1 };
+            let pawn = |cell: Cell| Self::def(cell).id == "aa";
+            if let Some((_, first_victim)) = first {
+                // The pawn behind the lion may have been removed by hop one.
+                let behind_to = R::Geometry::offset(to, 0, behind);
+                return !behind_to.is_some_and(|at| self.cells[at].is_some_and(pawn))
+                    && !first_victim.is_some_and(|cell| {
+                        pawn(cell)
+                            && R::Geometry::offset(from, 0, if cell.color == 0 { -1 } else { 1 })
+                                == Some(to)
+                    });
+            }
+            let (x, y) = R::Geometry::coordinates(from).unwrap();
+            let (u, v) = R::Geometry::coordinates(to).unwrap();
+            return x.abs_diff(u).max(y.abs_diff(v)) == 1
+                || !R::Geometry::offset(to, 0, behind)
+                    .is_some_and(|at| self.cells[at].is_some_and(pawn));
+        }
         if !R::LION_CAPTURE_RULES || !lion::<R>(victim) {
             return true;
         }
@@ -608,6 +644,13 @@ impl<R: ClassicalRule> Position<R> {
             let legal = self.play_with_effects::<true>(mv, None);
             debug_assert!(legal);
             return;
+        }
+        if R::NO_RECAPTURE {
+            let to = match mv {
+                ClassicalMove::Move { path, .. } => *path.last().unwrap(),
+                ClassicalMove::Drop { to, .. } => to,
+            };
+            self.state.set_last_destination(to);
         }
         let next = self;
         match mv {
@@ -706,7 +749,9 @@ impl<R: ClassicalRule> Position<R> {
             (tx as isize - fx as isize) * sign,
             (ty as isize - fy as isize) * sign,
         );
-        if def.steps.contains(&(x, y)) {
+        if (R::WRAP_ROYAL_FILES && def.royal && def.steps.iter().any(|&(dx, dy)| {
+            R::step_destination(c.piece, from, dx * sign, dy * sign) == Some(to)
+        })) || def.steps.contains(&(x, y)) {
             return true;
         }
         for &(dx, dy) in def.rays {
@@ -769,6 +814,13 @@ impl<R: ClassicalRule> Position<R> {
             let mut royals = self.kinds[id * 2 + color as usize];
             while let Some(to) = royals.first() {
                 royals = royals.without(to);
+                if R::UNRESTRICTED_CHECK_ATTACKS {
+                    if atoms.any_unrestricted_attacker(&self.kinds, &self.cells, color, to, occupied) {
+                        attacked = true;
+                        break 'royals;
+                    }
+                    continue;
+                }
                 let mut attackers = atoms.attackers(&self.kinds, color, to, occupied);
                 while let Some(from) = attackers.first() {
                     attackers = attackers.without(from);
@@ -1632,13 +1684,12 @@ impl<R: ClassicalRule> Position<R> {
                 }
             }
         }
-        // Effect rules only emit single hops from increasing sources to
-        // increasing destinations, then drops in piece ID and square order.
-        if R::MOVE_EFFECTS.is_empty() {
+        if R::SORTED_MOVES || !R::MOVE_EFFECTS.is_empty() {
+            debug_assert!(out.windows(2).all(|pair| pair[0] < pair[1]));
+        } else {
+            // Equal moves are identical, so an unstable sort gives the same list.
             out.sort_unstable();
             out.dedup();
-        } else {
-            debug_assert!(out.windows(2).all(|pair| pair[0] < pair[1]));
         }
         Some(out)
     }
@@ -1803,7 +1854,17 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             .iter()
             .enumerate()
             // The last entry is `p` itself; skip comparing it with itself.
-            .filter(|&(i, q)| q.key == p.key && (i + 1 == self.history.len() || q == p))
+            .filter(|&(i, q)| {
+                q.key == p.key
+                    && (i + 1 == self.history.len()
+                        || if R::NO_RECAPTURE {
+                            // Shogitter repeats on board, hands and side even
+                            // when the last destination is different.
+                            q.side == p.side && q.cells == p.cells && q.hands == p.hands
+                        } else {
+                            q == p
+                        })
+            })
             .map(|(i, _)| i);
         let first = matches.next().unwrap();
         if matches.count() < 3 {
@@ -1844,7 +1905,13 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         self.outcome_cancel(&mut || false).unwrap()
     }
     pub fn moves(&self) -> Vec<ClassicalMove<R>> {
-        if self.basic_outcome() != Outcome::ONGOING {
+        let outcome = if R::WRAP_ROYAL_FILES && R::CHECKMATE && !R::CHECK {
+            // Footwork allows leaving the king in check but still ends at mate.
+            self.outcome()
+        } else {
+            self.basic_outcome()
+        };
+        if outcome != Outcome::ONGOING {
             vec![]
         } else {
             self.paths(usize::MAX, &mut || false).unwrap()
@@ -1987,25 +2054,18 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let ClassicalMove::Move { from, path, .. } = mv else {
             return 0;
         };
-        if let [to] = path[..]
-            && to != from
-        {
-            return self.current().cells[Position::<R>::idx(to)]
-                .map_or(0, |c| Position::<R>::def(c).value);
-        }
-        let from = Position::<R>::idx(from);
-        let mut taken = vec![];
-        let mut value = 0;
-        for &at in path.iter() {
-            let i = Position::<R>::idx(at);
-            if i != from && !taken.contains(&i) {
-                if let Some(c) = self.current().cells[i] {
-                    value += Position::<R>::def(c).value;
-                }
-                taken.push(i);
+        let victim_value = |at| {
+            if at == from {
+                return 0;
             }
+            self.current().cells[Position::<R>::idx(at)]
+                .map_or(0, |c| Position::<R>::def(c).value)
+        };
+        match *path {
+            [to] => victim_value(to),
+            [via, to] => victim_value(via) + if to == via { 0 } else { victim_value(to) },
+            _ => unreachable!("a classical path has one or two hops"),
         }
-        value
     }
     fn promotion(mv: Self::Move) -> bool {
         mv.promotes()
@@ -2126,6 +2186,10 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "nuclear",
     feature = "epoxy",
     feature = "atomic",
+    feature = "gyaku",
+    feature = "footwork",
+    feature = "doukin",
+    feature = "shishi",
 ))]
 pub mod compiled {
     use super::*;
@@ -2231,6 +2295,15 @@ pub mod compiled {
     pub type Selected = Epoxy;
     #[cfg(feature = "atomic")]
     pub type Selected = Atomic;
+
+    #[cfg(feature = "gyaku")]
+    pub type Selected = Gyaku;
+    #[cfg(feature = "footwork")]
+    pub type Selected = Footwork;
+    #[cfg(feature = "doukin")]
+    pub type Selected = Doukin;
+    #[cfg(feature = "shishi")]
+    pub type Selected = Shishi;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;
