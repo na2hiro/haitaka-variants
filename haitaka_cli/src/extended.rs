@@ -4,6 +4,7 @@ use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
 #[cfg(feature = "classical-nnue")]
 mod nnue;
+mod self_match;
 
 #[derive(Debug, Subcommand)]
 enum Action {
@@ -15,6 +16,8 @@ enum Action {
     Perft,
     Search,
     Oracle,
+    /// Paired self-play between two JSON search settings (`--candidate-pruning`).
+    SelfMatch(self_match::SelfMatchArgs),
     #[cfg(feature = "classical-nnue")]
     NnueLayout,
     #[cfg(feature = "classical-nnue")]
@@ -43,6 +46,13 @@ pub struct JsonArgs {
     nnue: Option<std::path::PathBuf>,
 }
 pub fn run(args: JsonArgs) -> Result<()> {
+    if let Action::SelfMatch(options) = args.action {
+        #[cfg(any(feature = "chushogi", feature = "classical-nnue"))]
+        let nnue = args.nnue.as_deref();
+        #[cfg(not(any(feature = "chushogi", feature = "classical-nnue")))]
+        let nnue = None;
+        return self_match::run(options, nnue);
+    }
     #[cfg(feature = "chushogi")]
     anyhow::ensure!(
         args.nnue.is_none() || matches!(args.action, Action::Search),

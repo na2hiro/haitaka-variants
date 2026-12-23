@@ -288,6 +288,27 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     fn key(&self) -> u64 {
         self.game.key()
     }
+    fn position_key(&self) -> u64 {
+        self.game.position_key()
+    }
+    fn history_key(&self, mv: Self::Move) -> Option<u32> {
+        self.game.history_key(mv)
+    }
+    fn reducible(&self, mv: Self::Move) -> bool {
+        self.game.reducible(mv)
+    }
+    fn push_null(&mut self) -> bool {
+        // Passing changes no feature, only the side to move.
+        let pushed = self.game.push_null();
+        if pushed {
+            self.stack.push(*self.stack.last().unwrap());
+        }
+        pushed
+    }
+    fn pop_null(&mut self) {
+        self.game.pop_null();
+        self.stack.pop();
+    }
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.tactical_moves(stop)
     }
@@ -388,7 +409,9 @@ mod tests {
                     break;
                 }
                 let moves = wrapped.game.moves();
-                let Some(&mv) = moves.choose(&mut rng) else { break };
+                let Some(&mv) = moves.choose(&mut rng) else {
+                    break;
+                };
                 wrapped.push(mv);
                 depth += 1;
                 assert!(model.0.rows(wrapped.game.current(), 0).count() <= ROW_CAPACITY);
