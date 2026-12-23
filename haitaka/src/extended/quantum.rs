@@ -1,5 +1,5 @@
-//! Quantum shogi (Shogitter rule 108). Its handicap and pawn-fixed variants
-//! (129-137, 157, 173) are separate rules and not supported here.
+//! Quantum shogi (Shogitter rule 108) and its handicap variants (129-137,
+//! 157). The pawn-fixed variant (173) is not supported.
 //!
 //! Every piece is a superposition of the eight unpromoted kinds, kept as an
 //! 8-bit mask. A side's twenty pieces (its "world", which a piece keeps after
@@ -125,6 +125,10 @@ pub struct QRule {
     pub caps: [[u8; 256]; 2],
     /// Kinds with a non-zero count, per world.
     pub all: [u8; 2],
+    /// Missing white starting squares (handicap), `(x, y)`.
+    pub holes: &'static [(u8, u8)],
+    /// Side to move first: white (the handicap giver) in handicap games.
+    pub first: u8,
 }
 const DEFAULT_COUNTS: [u8; 8] = [9, 2, 2, 2, 2, 1, 1, 1];
 /// Kind index of the ordinary shogi start position for `color` at `(x, y)`.
@@ -138,12 +142,78 @@ const fn start_kind(color: u8, x: u8, y: u8) -> Option<usize> {
         _ => None,
     }
 }
-pub static RULES: [QRule; 1] = [QRule {
-    id: 108,
-    counts: [DEFAULT_COUNTS, DEFAULT_COUNTS],
-    caps: [caps_of(DEFAULT_COUNTS), caps_of(DEFAULT_COUNTS)],
-    all: [0xff, 0xff],
-}];
+const fn rule(id: u32, holes: &'static [(u8, u8)], first: u8) -> QRule {
+    let mut white = DEFAULT_COUNTS;
+    let mut i = 0;
+    while i < holes.len() {
+        let (x, y) = holes[i];
+        match start_kind(1, x, y) {
+            Some(k) => white[k] -= 1,
+            None => panic!("hole is not a starting square"),
+        }
+        i += 1;
+    }
+    let mut all = [0u8; 2];
+    let mut k = 0;
+    while k < 8 {
+        if DEFAULT_COUNTS[k] > 0 {
+            all[0] |= 1 << k;
+        }
+        if white[k] > 0 {
+            all[1] |= 1 << k;
+        }
+        k += 1;
+    }
+    QRule {
+        id,
+        counts: [DEFAULT_COUNTS, white],
+        caps: [caps_of(DEFAULT_COUNTS), caps_of(white)],
+        all,
+        holes,
+        first,
+    }
+}
+pub static RULES: [QRule; 11] = [
+    rule(108, &[], 0),
+    rule(129, &[(1, 1)], 1),
+    rule(130, &[(2, 2)], 1),
+    rule(131, &[(8, 2)], 1),
+    rule(132, &[(8, 2), (1, 1)], 1),
+    rule(133, &[(2, 2), (8, 2)], 1),
+    rule(134, &[(1, 1), (9, 1), (2, 2), (8, 2)], 1),
+    rule(135, &[(1, 1), (2, 1), (8, 1), (9, 1), (2, 2), (8, 2)], 1),
+    rule(
+        136,
+        &[
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (7, 1),
+            (8, 1),
+            (9, 1),
+            (2, 2),
+            (8, 2),
+        ],
+        1,
+    ),
+    rule(
+        137,
+        &[
+            (1, 1),
+            (2, 1),
+            (3, 1),
+            (4, 1),
+            (6, 1),
+            (7, 1),
+            (8, 1),
+            (9, 1),
+            (2, 2),
+            (8, 2),
+        ],
+        1,
+    ),
+    rule(157, &[(7, 1)], 1),
+];
 pub fn rule_by_id(id: u32) -> Option<&'static QRule> {
     RULES.iter().find(|r| r.id == id)
 }
@@ -533,11 +603,13 @@ const PROMOTED_VALUE: [i32; 8] = [520, 500, 500, 540, 0, 1000, 1200, 0];
 
 impl QPosition {
     pub fn start(rule: &'static QRule) -> Self {
-        let mut p = Self::empty(rule, 0);
+        let mut p = Self::empty(rule, rule.first);
         for color in 0..2u8 {
             for y in 1..=9u8 {
                 for x in 1..=9u8 {
-                    if start_kind(color, x, y).is_none() {
+                    if start_kind(color, x, y).is_none()
+                        || (color == 1 && rule.holes.contains(&(x, y)))
+                    {
                         continue;
                     }
                     let mask = rule.all[color as usize];

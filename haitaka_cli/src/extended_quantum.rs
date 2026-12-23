@@ -41,7 +41,7 @@ pub struct DatagenArgs {
     /// Retry random openings scored beyond this by a depth-1 search.
     #[arg(long, default_value_t = 300)]
     balance: i32,
-    /// Rule ids with weights, e.g. "108:1" (only 108 is supported).
+    /// Rule ids with weights, e.g. "108:10,129:1" (108, 129-137 and 157).
     #[arg(long, default_value = "108:1")]
     rules: String,
     /// Second engine for `match`: a QNN1/QNQ1 file; handcrafted when absent.
