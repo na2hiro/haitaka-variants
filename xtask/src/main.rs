@@ -1009,6 +1009,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "all-in" => 161,
         "shogi-3d" => 166,
         "minishogi-3d" => 170,
+        "kerorinmura" => 120,
+        "medamagaeru" => 121,
         _ => 0,
     }
 }
@@ -1087,6 +1089,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "all-in" => Some("all-in"),
         "shogi-3d" => Some("shogi-3d"),
         "minishogi-3d" => Some("minishogi-3d"),
+        "kerorinmura" => Some("kerorinmura"),
+        "medamagaeru" => Some("medamagaeru"),
         _ => None,
     }
 }

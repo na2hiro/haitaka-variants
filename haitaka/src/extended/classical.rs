@@ -130,6 +130,9 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     const GO_HYBRID: bool = false;
     const KOKOSE: bool = false;
     const ALL_IN: bool = false;
+    /// Numbered king-moving pieces that capture in a ring; see `numbers`.
+    const NUMBERS: Option<&'static numbers::NumberTables<<Self::Geometry as BoardGeometry>::Bits>> =
+        None;
 
     fn forbidden_return(_state: &Self::State) -> Option<[[u16; 2]; 2]> {
         None
@@ -455,6 +458,7 @@ mod hasami;
 mod hybrid;
 pub use hybrid::{ChessPromotion, ChessState, ShogiVsChess, ShogiVsGo};
 mod multi_turn;
+mod numbers;
 mod piece_control;
 mod shogitter;
 mod xiangqi;
@@ -1107,6 +1111,8 @@ impl<R: ClassicalRule> Position<R> {
     fn classical_capture_outcome(&self) -> Outcome {
         if R::SPECIAL == Special::Tokoyo {
             self.tokoyo_outcome()
+        } else if R::NUMBERS.is_some() {
+            self.number_outcome()
         } else if R::HASAMI {
             for color in 0..2 {
                 if self.occupied[color].count() <= 4 {
@@ -1358,6 +1364,9 @@ impl<R: ClassicalRule> Position<R> {
         false
     }
     fn classical_attacked(&self, color: u8) -> bool {
+        if R::NUMBERS.is_some() {
+            return self.number_threatened(color);
+        }
         if R::SPECIAL != Special::None {
             return self.special_threatened(color);
         }
@@ -2144,6 +2153,12 @@ impl<R: ClassicalRule> Position<R> {
         if self.classical_capture_outcome() != Outcome::ONGOING || limit == 0 {
             return Some(vec![]);
         }
+        if R::NUMBERS.is_some() {
+            let mut out = self.number_moves::<TACTICAL>();
+            out.retain(|&mv| keep.is_none_or(|keep| keep(mv)));
+            out.truncate(limit);
+            return Some(out);
+        }
         if self.mandatory_special() {
             return if TACTICAL {
                 Some(vec![])
@@ -2605,6 +2620,8 @@ pub struct ClassicalGame<R: ClassicalRule> {
     spare: Spare<Position<R>>,
     /// `contexts[i]` folds the search keys of `history[..=i]`.
     contexts: Vec<u64>,
+    /// How often each position key occurs in `history`; `NUMBERS` rules only.
+    repeats: numbers::KeyCounts,
 }
 const CONTEXT_SEED: u64 = 0x6a09e667f3bcc909;
 #[inline]
@@ -2708,6 +2725,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             pending: None,
             pending_ply: 0,
             contexts: vec![fold_context(CONTEXT_SEED, position.search_key())],
+            repeats: numbers::KeyCounts::new(R::NUMBERS.is_some(), position.key),
             spare: Spare(Vec::new()),
             history: vec![position],
         }
@@ -2757,6 +2775,9 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         let captured = p.classical_capture_outcome();
         if captured != Outcome::ONGOING {
             return captured;
+        }
+        if R::NUMBERS.is_some() {
+            return self.number_history_outcome();
         }
         if R::TRY {
             if let Some(ClassicalMove::Move { path, .. }) = self.played.last() {
@@ -2967,11 +2988,17 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             let last = *self.contexts.last().unwrap();
             self.contexts.push(fold_context(last, next.search_key()));
         }
+        if R::NUMBERS.is_some() {
+            self.repeats.add(next.key);
+        }
         self.history.push(next);
         self.played.push(mv);
     }
     fn pop(&mut self) {
         if let Some(p) = self.history.pop() {
+            if R::NUMBERS.is_some() {
+                self.repeats.remove(p.key);
+            }
             self.spare.0.push(p);
         }
         if self.contexts.len() > self.history.len() {
@@ -3219,6 +3246,9 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn evaluate(&self) -> i32 {
         let position = self.current();
+        if R::NUMBERS.is_some() {
+            return position.number_evaluate();
+        }
         position
             .decided_evaluate()
             .unwrap_or_else(|| position.evaluate())
@@ -3314,6 +3344,10 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
                 .map_or(0, |c| capture_sign * Position::<R>::def(c).value)
         };
         match *path {
+            [to] if R::NUMBERS.is_some() => match victim_value(to) {
+                0 => self.current().number_goal_value(Position::<R>::idx(to)),
+                value => value,
+            },
             [to] => victim_value(to),
             [via, to] => victim_value(via) + if to == via { 0 } else { victim_value(to) },
             _ => unreachable!("a classical path has one or two hops"),
@@ -3329,7 +3363,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         matches!(mv, ClassicalMove::Move { path, promotion: false, .. }
             if (path.len() == 1 || Self::speed_turn_end(mv).is_some()) && self.pending().is_none()
                 && self.current().cells[Position::<R>::idx(path[0])].is_none()
-                && (!R::HASAMI || self.capture_value(mv) == 0))
+                && (!(R::HASAMI || R::NUMBERS.is_some()) || self.capture_value(mv) == 0))
     }
     fn royal_threatened(&self, side: u8) -> bool {
         let color = if R::KOKOSE && side == self.current().side {
@@ -3344,6 +3378,9 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let mut current = p.search_key();
         if let Some(pending) = self.pending() {
             current = fold_pending(pending, current);
+        }
+        if R::NUMBERS.is_some() && self.repeats.at_most(p.key) == 1 {
+            return search::repetition_key(current, 0);
         }
         let earlier = self.history[..self.history.len() - 1]
             .iter()
@@ -3383,6 +3420,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         // passing unsound. A pending prefix must be completed. A scheduled
         // or timed rule cannot pass by merely flipping the side.
         if R::TRY
+            || R::NUMBERS.is_some()
             || R::ALL_IN
             || R::FORCE_CAPTURE
             || !R::TURN_SCHEDULE.is_empty()
@@ -3506,6 +3544,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "all-in",
     feature = "shogi-3d",
     feature = "minishogi-3d",
+    feature = "kerorinmura",
+    feature = "medamagaeru",
 ))]
 pub mod compiled {
     use super::*;
@@ -3685,6 +3725,10 @@ pub mod compiled {
     pub type Selected = Shogi3d;
     #[cfg(feature = "minishogi-3d")]
     pub type Selected = Minishogi3d;
+    #[cfg(feature = "kerorinmura")]
+    pub type Selected = numbers::Kerorinmura;
+    #[cfg(feature = "medamagaeru")]
+    pub type Selected = numbers::Medamagaeru;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;

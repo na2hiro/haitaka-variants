@@ -7,6 +7,10 @@ pub const BUCKETS: usize = 8;
 pub const ROW_CAPACITY: usize = 96;
 
 pub const fn row_capacity<R: ClassicalRule>() -> usize {
+    if R::NUMBERS.is_some() {
+        // Ten pieces: small rows keep the training data eight times smaller.
+        return 10;
+    }
     if R::GO_HYBRID {
         return 104;
     }
@@ -52,7 +56,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
     pub fn new() -> Result<Self, String> {
         // Existing no-hand networks use twice the inventory sum in their
         // serialized layout. Hasami counts both armies in its inventory.
-        let multiplier = if R::Hands::ENABLED || R::HASAMI {
+        let multiplier = if R::Hands::ENABLED || R::HASAMI || R::NUMBERS.is_some() {
             R::INVENTORY_MULTIPLIER
         } else {
             2
@@ -366,6 +370,10 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             .iter()
             .map(|&bits| bits.count() as usize)
             .sum::<usize>();
+        if R::NUMBERS.is_some() {
+            // Six to ten pieces play on; the third capture ends the game.
+            return pieces.saturating_sub(6).min(4);
+        }
         ((pieces.saturating_sub(1) * BUCKETS) / self.max_pieces).min(BUCKETS - 1)
     }
 

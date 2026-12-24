@@ -1328,6 +1328,8 @@ pub mod classical;
     feature = "all-in",
     feature = "shogi-3d",
     feature = "minishogi-3d",
+    feature = "kerorinmura",
+    feature = "medamagaeru",
 ))]
 pub use classical::compiled;
 
