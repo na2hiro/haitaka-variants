@@ -861,6 +861,12 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     fn reducible(&self, mv: Self::Move) -> bool {
         self.game.reducible(mv)
     }
+    fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
+        self.game.landing(mv)
+    }
+    fn captures_royal(&self, mv: Self::Move) -> bool {
+        self.game.captures_royal(mv)
+    }
     fn push_null(&mut self) -> bool {
         // Passing changes no feature, only the side to move.
         let pushed = self.game.push_null();

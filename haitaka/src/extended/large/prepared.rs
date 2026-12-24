@@ -30,7 +30,7 @@ impl Hint {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Entry {
     pub mv: LargeMove,
     pub hint: Hint,
@@ -41,6 +41,8 @@ pub(super) struct Batch {
     key: u64,
     prefix: Option<Pending>,
     entries: Vec<Entry>,
+    /// `entries` holds the captures and promotions only.
+    tactical: bool,
     effects: EffectContext,
     bytes: usize,
 }
@@ -73,7 +75,7 @@ impl LargeGame {
         if let Some(b) = self
             .prepared
             .get()
-            .filter(|b| limit == usize::MAX && self.cache_matches(b))
+            .filter(|b| limit == usize::MAX && !b.tactical && self.cache_matches(b))
         {
             let mut out = Vec::with_capacity(limit.min(b.entries.len()));
             for e in b.entries.iter().take(limit) {
@@ -85,7 +87,7 @@ impl LargeGame {
             return Some(out);
         }
         let (entries, effects) =
-            enumerate_entries(&self.position, self.prefix(), None, limit, stop)?;
+            enumerate_entries(&self.position, self.prefix(), None, limit, false, stop)?;
         let moves: Vec<_> = entries.iter().map(|e| e.mv).collect();
         #[cfg(test)]
         assert_eq!(
@@ -100,21 +102,62 @@ impl LargeGame {
             .unwrap()
         );
         // Limited/cancelled enumerations never claim to contain the complete list.
+        if limit == usize::MAX {
+            self.prepare(entries, effects, false);
+        }
+        Some(moves)
+    }
+    /// The captures and promotions of `generated_moves`, in the same order.
+    pub(super) fn generated_tactical_moves(
+        &self,
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<LargeMove>> {
+        let keep = |m: &LargeMove| m.promotion || capture_value(&self.position, *m) != 0;
+        if let Some(b) = self
+            .prepared
+            .get()
+            .filter(|b| ENABLED && self.cache_matches(b))
+        {
+            return Some(b.entries.iter().map(|e| e.mv).filter(keep).collect());
+        }
+        let (entries, effects) =
+            enumerate_entries(&self.position, self.prefix(), None, usize::MAX, true, stop)?;
+        let moves: Vec<_> = entries.iter().map(|e| e.mv).collect();
+        #[cfg(test)]
+        {
+            let (mut all, _) = enumerate_entries(
+                &self.position,
+                self.prefix(),
+                None,
+                usize::MAX,
+                false,
+                &mut || false,
+            )
+            .unwrap();
+            all.retain(|e| keep(&e.mv));
+            assert_eq!(entries, all);
+        }
+        if ENABLED {
+            self.prepare(entries, effects, true);
+        }
+        Some(moves)
+    }
+    fn prepare(&self, entries: Vec<Entry>, effects: EffectContext, tactical: bool) {
         let bytes = std::mem::size_of::<Batch>()
             + entries.capacity() * std::mem::size_of::<Entry>()
             + effects.heap_bytes();
-        if limit == usize::MAX && self.ancestor_bytes.saturating_add(bytes) <= CACHE_LIMIT {
+        if self.ancestor_bytes.saturating_add(bytes) <= CACHE_LIMIT {
             let _ = self.prepared.set(Box::new(Batch {
                 owner: self.owner.clone(),
                 epoch: self.epoch,
                 key: self.context_key(),
                 prefix: self.prefix(),
                 entries,
+                tactical,
                 effects,
                 bytes,
             }));
         }
-        Some(moves)
     }
     pub(super) fn push_cached(&mut self, m: LargeMove) {
         if !ENABLED {
@@ -273,6 +316,40 @@ mod tests {
         assert!(!Arc::ptr_eq(&g.owner, &cloned.owner));
         assert!(cloned.prepared.get().is_none());
         assert_eq!(cloned.to_json(), g.to_json());
+    }
+    #[test]
+    fn tactical_moves_are_the_captures_and_promotions_of_the_full_list() {
+        use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
+        let mut rng = StdRng::seed_from_u64(11);
+        let mut g = root();
+        let mut tactical_turns = 0;
+        for _ in 0..if Geometry::SQUARES > 400 { 12 } else { 80 } {
+            let mut tactical = g.clone().generated_tactical_moves(&mut || false).unwrap();
+            let all = g.moves();
+            for &m in &all {
+                let value = enumeration_reference::capture_value(&g.position, m);
+                assert_eq!(capture_value(&g.position, m), value);
+                assert_eq!(tactical.contains(&m), value != 0 || m.promotion);
+            }
+            // Served from the complete list this time.
+            assert_eq!(g.generated_tactical_moves(&mut || false).unwrap(), tactical);
+            // A tactical list must not answer for the complete one.
+            let h = g.clone();
+            h.generated_tactical_moves(&mut || false).unwrap();
+            assert_eq!(h.moves(), all);
+            // Prefer captures, so the pieces meet early.
+            tactical.retain(|&m| !g.captures_royal(m));
+            tactical_turns += usize::from(!tactical.is_empty());
+            let Some(&m) = tactical.choose(&mut rng).or_else(|| all.choose(&mut rng)) else {
+                break;
+            };
+            g.generated_tactical_moves(&mut || false).unwrap();
+            g.push(m);
+            if g.outcome() != Outcome::ONGOING {
+                break;
+            }
+        }
+        assert!(Geometry::SQUARES > 400 || tactical_turns > 5);
     }
     #[test]
     fn foreign_and_stale_generation_hints_are_never_trusted() {

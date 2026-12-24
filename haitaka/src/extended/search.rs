@@ -75,11 +75,21 @@ pub struct JsonPruning {
     /// played together against the mover, instead of MaxN. The other options
     /// only act in singles together with this one. No effect elsewhere.
     pub paranoid: bool,
+    /// Quiescence skips a capture that cannot raise alpha even if the captured
+    /// pieces are never paid for. Not in `all`.
+    pub qdelta: bool,
+    /// Quiescence reads only recaptures on the last landing square from its
+    /// third ply on. Not in `all`.
+    pub qrecap: bool,
 }
 
+/// Slack of `qdelta` for what a capture gains beyond the captured pieces.
+const QDELTA_MARGIN: i32 = 200;
+
 impl JsonPruning {
-    pub const NAMES: [&'static str; 9] = [
+    pub const NAMES: [&'static str; 11] = [
         "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder", "paranoid",
+        "qdelta", "qrecap",
     ];
     pub const ALL: Self = Self {
         poskey: true,
@@ -91,6 +101,8 @@ impl JsonPruning {
         partial: false,
         reorder: false,
         paranoid: false,
+        qdelta: false,
+        qrecap: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -103,6 +115,8 @@ impl JsonPruning {
             "partial" => &mut self.partial,
             "reorder" => &mut self.reorder,
             "paranoid" => &mut self.paranoid,
+            "qdelta" => &mut self.qdelta,
+            "qrecap" => &mut self.qrecap,
             _ => return None,
         })
     }
@@ -110,12 +124,15 @@ impl JsonPruning {
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
         let paranoid = RECOMMENDED_SINGLES.contains(&rule);
-        if paranoid || RECOMMENDED.contains(&rule) {
+        let quiescence = RECOMMENDED_QUIESCENCE.contains(&rule);
+        if paranoid || quiescence || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
                 // A Volleyball turn is three actions, mostly in any order.
                 reorder: rule == "volleyball",
                 paranoid,
+                qdelta: quiescence,
+                qrecap: quiescence,
                 ..Self::ALL
             }
         } else {
@@ -157,6 +174,10 @@ impl JsonPruning {
         self.poskey || self.keeptt
     }
 }
+
+/// The large rules measured with `all,partial,qdelta,qrecap` against `none`
+/// (handcrafted evaluation, 100 ms per move; see plans/search-pruning/json.md).
+const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "tenjiku-dai"];
 
 /// Rules where `all` measured not significantly worse than `none` and
 /// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
@@ -438,6 +459,14 @@ pub(super) trait SearchGame {
     fn history_key(&self, _mv: Self::Move) -> Option<u32> {
         None
     }
+    /// The square `mv` ends on, for `qrecap`; `None` keeps every capture.
+    fn landing(&self, _mv: Self::Move) -> Option<[u16; 2]> {
+        None
+    }
+    /// `mv` captures a royal piece, which `qdelta` never skips.
+    fn captures_royal(&self, _mv: Self::Move) -> bool {
+        true
+    }
     /// A move that `lmr` may reduce: not a capture, promotion or lion turn.
     fn reducible(&self, mv: Self::Move) -> bool {
         self.quiet_for_reduction(mv)
@@ -622,6 +651,8 @@ fn lmr_reduction(depth: u8, number: u32) -> i32 {
     (0.75 + d * n / 2.25) as i32
 }
 
+/// Capture plies read beyond the nominal depth.
+const QSEARCH_PLIES: u8 = 4;
 const TT_CAPACITY: usize = 65536;
 const KEPT_TT_CAPACITY: usize = 1 << 18;
 
@@ -738,6 +769,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         beta: i32,
         left: u8,
         ply: i32,
+        last: Option<[u16; 2]>,
     ) -> i32 {
         if self.expired() {
             return 0;
@@ -763,7 +795,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 let (mut best, mut alpha) = (-MATE - 1, alpha);
                 for mv in by_priority(g, moves, None) {
                     g.push(mv);
-                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1);
+                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1, None);
                     g.pop();
                     if self.stopped {
                         return 0;
@@ -781,6 +813,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         let full_width = (G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left))
             || (left > 0 && g.must_evade_check());
         let mut window = QuiescenceWindow::new(alpha, beta, false);
+        // The static score where captures are optional, so `qdelta` and
+        // `qrecap` may skip some.
+        let mut optional = None;
         if !full_width {
             let stand_pat = self.eval(g);
             // If the static score cannot raise alpha, the obligation does not
@@ -793,6 +828,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             if left == 0 {
                 return window.alpha();
             }
+            optional = (!forced).then_some(stand_pat);
         }
         let moves = match generated {
             _ if full_width => match g.quiescence_turn_moves(&mut || self.expired()) {
@@ -823,14 +859,27 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         self.set_wide(ply, full_width);
         let side = g.side();
+        // Only the landing square of the previous capture stays contested.
+        let recapture = last.filter(|_| self.pruning.qrecap && left <= QSEARCH_PLIES - 2);
         for mv in by_priority(g, moves, None) {
+            let landing = g.landing(mv);
+            if let Some(stand_pat) = optional
+                && !is_mate_score(window.alpha())
+                && ((recapture.is_some() && landing.is_some() && landing != recapture)
+                    || (self.pruning.qdelta
+                        && !G::promotion(mv)
+                        && stand_pat + g.capture_value(mv) + QDELTA_MARGIN <= window.alpha()))
+                && !g.captures_royal(mv)
+            {
+                continue;
+            }
             g.push(mv);
             let (child_alpha, child_beta) = window.child_window();
             let next_left = left.saturating_sub(1);
             let v = if G::MAY_KEEP_SIDE && g.side() == side {
-                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1)
+                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1, landing)
             } else {
-                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1)
+                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1, landing)
             };
             g.pop();
             if self.stopped {
@@ -861,7 +910,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return (0, None);
         }
         if depth == 0 {
-            return (self.qsearch(g, alpha, beta, 4, ply), None);
+            return (self.qsearch(g, alpha, beta, QSEARCH_PLIES, ply, None), None);
         }
         let pruning = self.pruning;
         let relative = pruning.ply_relative_mates();
@@ -924,7 +973,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             self.null_plies[child] = true;
             let score = if null_depth == 0 {
-                -self.qsearch(g, -beta, -beta + 1, 4, ply + 1)
+                -self.qsearch(g, -beta, -beta + 1, QSEARCH_PLIES, ply + 1, None)
             } else {
                 -self.negamax(g, null_depth, -beta, -beta + 1, ply + 1).0
             };
@@ -1249,4 +1298,14 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
     assert_eq!(search.stats.lmr_researches, 0);
     assert!(!search.tt.contains_key(&key));
     assert_eq!(game.to_json(), before);
+}
+
+#[test]
+fn recommended_json_pruning_by_rule() {
+    let spec = |rule| JsonPruning::recommended(rule).to_string();
+    let all = "poskey,keeptt,order,lmr,rfp,partial";
+    assert_eq!(spec("chushogi"), all);
+    assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("taikyoku"), "none");
 }

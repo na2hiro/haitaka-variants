@@ -853,6 +853,73 @@ fn next_promotion(p: &Pos, from: usize, to: usize, prior: Option<PieceId>) -> Op
         })
     })
 }
+/// The mover can take every piece it passes over in some direction.
+fn flies(c: Cell) -> bool {
+    MOVEMENT[c.piece.0 as usize]
+        .root
+        .iter()
+        .any(|p| p.kind == 100)
+}
+/// The value a completed turn captures from `p`: on its hops, by flying over
+/// (own pieces count against it) and by the fire of the mover.
+fn capture_value(p: &Pos, m: LargeMove) -> i32 {
+    let from = Pos::index(m.from).unwrap();
+    let c = p.cells[from].unwrap();
+    // Every square is counted once: the hops, the passed squares, the fire.
+    let mut seen = [from; MAX_HOPS + 1];
+    let mut value = 0;
+    for (n, &at) in m.path.iter().enumerate() {
+        let i = Pos::index(at).unwrap();
+        if !seen.contains(&i) {
+            seen[n + 1] = i;
+            value += p.cells[i].map_or(0, |v| Pos::def(v).value);
+        }
+    }
+    let end = Pos::index(*m.path.last().unwrap()).unwrap();
+    let mut passed = vec![];
+    if m.path.len() == 1 && flies(c) {
+        let (x, y) = Geometry::coordinates(from).unwrap();
+        let (u, v) = Geometry::coordinates(end).unwrap();
+        let sign = if c.color == 0 { 1 } else { -1 };
+        let dir = (
+            ((u as isize - x as isize).signum()) * sign,
+            ((v as isize - y as isize).signum()) * sign,
+        );
+        if MOVEMENT[c.piece.0 as usize]
+            .root
+            .iter()
+            .any(|p| p.kind == 100 && p.delta == dir)
+        {
+            passed = through_squares(from, end);
+            for &i in &passed {
+                if let Some(v) = p.cells[i] {
+                    let gain = Pos::def(v).value;
+                    value += if v.color == c.color { -gain } else { gain };
+                }
+            }
+        }
+    }
+    let promoted = if m.promotion {
+        Pos::def(c).promotion.map(|id| Cell {
+            piece: id,
+            color: c.color,
+        })
+    } else {
+        None
+    };
+    if fire(c) || promoted.is_some_and(fire) {
+        for &(dx, dy) in KING {
+            if let Some(i) = Geometry::offset(end, dx, dy)
+                && !seen.contains(&i)
+                && !passed.contains(&i)
+                && let Some(v) = p.cells[i].filter(|v| v.color != c.color)
+            {
+                value += Pos::def(v).value;
+            }
+        }
+    }
+    value
+}
 struct Enumeration<'a> {
     original: &'a Pos,
     effects: EffectContext,
@@ -860,6 +927,8 @@ struct Enumeration<'a> {
     wanted: Option<LargeMove>,
     stop: &'a mut dyn FnMut() -> bool,
     limit: usize,
+    /// Keep only captures and promotions, dropped before they are validated.
+    tactical: bool,
     out: Vec<GeneratedEntry>,
 }
 impl Enumeration<'_> {
@@ -887,6 +956,9 @@ impl Enumeration<'_> {
                     .pending
                     .is_some_and(|v| mv.from != v.from || !mv.path.starts_with(&v.path))
             {
+                continue;
+            }
+            if self.tactical && !promotion && capture_value(self.original, mv) == 0 {
                 continue;
             }
             if (self.stop)() {
@@ -932,6 +1004,12 @@ impl Enumeration<'_> {
             .wanted
             .and_then(|w| w.path.get(path.len()).copied())
             .and_then(|at| Pos::index(at).ok());
+        // A plain step to an empty square captures nothing unless the mover
+        // burns or takes the pieces it flies over.
+        let skip_steps = self.tactical && path.is_empty() && {
+            let c = p.cells[from].unwrap();
+            !fire(c) && !flies(c)
+        };
         for t in targets_with_active(p, from, status, None, wanted, Some(&self.effects.actives)) {
             if (self.stop)() {
                 return None;
@@ -951,6 +1029,9 @@ impl Enumeration<'_> {
             }
             let c = p.cells[from].unwrap();
             let eligible = next_promotion(p, from, t.to, target);
+            if skip_steps && t.next.is_none() && eligible.is_none() && p.cells[t.to].is_none() {
+                continue;
+            }
             #[cfg(feature = "taikyoku")]
             if status.is_none()
                 && path.is_empty()
@@ -968,7 +1049,9 @@ impl Enumeration<'_> {
                         continue;
                     }
                     let mv = LargeMove::new(root, &[Pos::at(t.to)], promotion);
-                    if self.wanted.is_some_and(|w| w != mv) {
+                    if self.wanted.is_some_and(|w| w != mv)
+                        || self.tactical && !promotion && capture_value(self.original, mv) == 0
+                    {
                         continue;
                     }
                     if (self.stop)() {
@@ -1020,6 +1103,7 @@ fn enumerate_entries(
     pending: Option<Pending>,
     wanted: Option<LargeMove>,
     limit: usize,
+    tactical: bool,
     stop: &mut dyn FnMut() -> bool,
 ) -> Option<(Vec<GeneratedEntry>, EffectContext)> {
     if capture_outcome(p) != Outcome::ONGOING || limit == 0 {
@@ -1033,6 +1117,7 @@ fn enumerate_entries(
         wanted,
         stop,
         limit,
+        tactical,
         out: vec![],
     };
     let mut occupied = p.occupied[p.side as usize];
@@ -1066,7 +1151,7 @@ fn enumerate(
     limit: usize,
     stop: &mut dyn FnMut() -> bool,
 ) -> Option<Vec<LargeMove>> {
-    enumerate_entries(p, pending, wanted, limit, stop)
+    enumerate_entries(p, pending, wanted, limit, false, stop)
         .map(|(rows, _)| rows.into_iter().map(|r| r.mv).collect())
 }
 pub struct LargeGame {
@@ -1411,70 +1496,29 @@ impl SearchGame for LargeGame {
     fn reducible(&self, mv: LargeMove) -> bool {
         self.prefix().is_none() && !mv.promotion && self.capture_value(mv) == 0
     }
+    fn landing(&self, mv: LargeMove) -> Option<[u16; 2]> {
+        mv.path.last().copied()
+    }
+    fn captures_royal(&self, mv: LargeMove) -> bool {
+        let p = &self.position;
+        let c = p.cells[Pos::index(mv.from).unwrap()].unwrap();
+        let royal = |i: usize| p.cells[i].is_some_and(|v| v.color != c.color && Pos::def(v).royal);
+        // Fly-overs cannot pass a royal, so it falls to a hop or to the fire.
+        mv.path.iter().any(|&at| royal(Pos::index(at).unwrap()))
+            || (fire(c) || mv.promotion) && {
+                let end = Pos::index(*mv.path.last().unwrap()).unwrap();
+                KING.iter()
+                    .any(|&(dx, dy)| Geometry::offset(end, dx, dy).is_some_and(royal))
+            }
+    }
     fn royal_threatened(&self, side: u8) -> bool {
         attacked(&self.position, side)
     }
     fn capture_value(&self, m: LargeMove) -> i32 {
-        let p = &self.position;
-        let from = Pos::index(m.from).unwrap();
-        let c = p.cells[from].unwrap();
-        let mut seen = BTreeSet::new();
-        let mut value = 0;
-        for &at in m.path.iter() {
-            let i = Pos::index(at).unwrap();
-            if i != from && seen.insert(i) {
-                if let Some(v) = p.cells[i] {
-                    value += Pos::def(v).value;
-                }
-            }
-        }
-        let end = Pos::index(*m.path.last().unwrap()).unwrap();
-        if m.path.len() == 1 {
-            let (x, y) = Geometry::coordinates(from).unwrap();
-            let (u, v) = Geometry::coordinates(end).unwrap();
-            let sign = if c.color == 0 { 1 } else { -1 };
-            let dir = (
-                ((u as isize - x as isize).signum()) * sign,
-                ((v as isize - y as isize).signum()) * sign,
-            );
-            if MOVEMENT[c.piece.0 as usize]
-                .root
-                .iter()
-                .any(|p| p.kind == 100 && p.delta == dir)
-            {
-                for i in through_squares(from, end) {
-                    if seen.insert(i) {
-                        if let Some(v) = p.cells[i] {
-                            value += if v.color == c.color {
-                                -Pos::def(v).value
-                            } else {
-                                Pos::def(v).value
-                            };
-                        }
-                    }
-                }
-            }
-        }
-        let promoted = if m.promotion {
-            Pos::def(c).promotion.map(|id| Cell {
-                piece: id,
-                color: c.color,
-            })
-        } else {
-            None
-        };
-        if fire(c) || promoted.is_some_and(fire) {
-            for &(dx, dy) in KING {
-                if let Some(i) = Geometry::offset(end, dx, dy) {
-                    if i != from && seen.insert(i) {
-                        if let Some(v) = p.cells[i].filter(|v| v.color != c.color) {
-                            value += Pos::def(v).value;
-                        }
-                    }
-                }
-            }
-        }
-        value
+        capture_value(&self.position, m)
+    }
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<LargeMove>> {
+        self.generated_tactical_moves(stop)
     }
     fn promotion(m: LargeMove) -> bool {
         m.promotion
