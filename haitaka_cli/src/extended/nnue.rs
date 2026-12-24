@@ -483,6 +483,9 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
 #[derive(Serialize, Deserialize)]
 struct MatchGame {
     winner: Option<u8>,
+    /// Singles: where the candidate finished, from 1 (first) to 0 (last).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    placement: Option<f64>,
     plies: u16,
     capped: bool,
     #[serde(default)]
@@ -559,10 +562,35 @@ fn timed_game(
     let outcome = game.outcome();
     Ok(MatchGame {
         winner: outcome.winner.or(stuck),
+        #[cfg(feature = "four-player")]
+        placement: game.placement(candidate_side).filter(|_| SOLO),
+        #[cfg(not(feature = "four-player"))]
+        placement: None,
         plies,
         capped: outcome.kind == "ongoing" && stuck.is_none(),
         search,
     })
+}
+
+/// The candidate's mean finishing place over the finished games of singles: 1
+/// is always first, 0 always last and 0.5 even. The rotations of one opening
+/// are averaged first, so the interval counts openings and not games.
+pub(super) fn placement_summary(rotations: &[Vec<Option<f64>>]) -> serde_json::Value {
+    let means: Vec<f64> = rotations
+        .iter()
+        .filter_map(|games| {
+            let known: Vec<f64> = games.iter().flatten().copied().collect();
+            (!known.is_empty()).then(|| known.iter().sum::<f64>() / known.len() as f64)
+        })
+        .collect();
+    let n = means.len() as f64;
+    if means.len() < 2 {
+        return serde_json::Value::Null;
+    }
+    let mean = means.iter().sum::<f64>() / n;
+    let variance = means.iter().map(|m| (m - mean).powi(2)).sum::<f64>() / (n - 1.);
+    let margin = 1.96 * (variance / n).sqrt();
+    json!({"mean": mean, "ci95": [mean - margin, mean + margin], "openings": means.len()})
 }
 
 pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
@@ -617,12 +645,14 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     let (mut wins, mut draws, mut losses, mut capped) = (0, 0, 0, 0);
     let mut bins = vec![0; 2 * CANDIDATE_SEATS.len() + 1];
     let mut search: [MatchSearch; 2] = Default::default();
+    let mut placements = Vec::new();
     for i in 0..args.pairs {
         let games: Vec<MatchGame> = serde_json::from_reader(File::open(pair_path(i))?)?;
         ensure!(
             games.len() == CANDIDATE_SEATS.len(),
             "invalid number of match games"
         );
+        placements.push(games.iter().map(|game| game.placement).collect::<Vec<_>>());
         let mut bin = 0;
         for (&candidate_side, game) in CANDIDATE_SEATS.iter().zip(games) {
             match game.winner {
@@ -652,6 +682,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     });
     if SOLO {
         report["rotationScoreBins"] = json!(bins);
+        report["placement"] = placement_summary(&placements);
     } else {
         let bins: [u32; 5] = bins.try_into().unwrap();
         let (_, elo, ci) = crate::paired_rating(bins);

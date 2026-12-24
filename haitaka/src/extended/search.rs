@@ -345,6 +345,10 @@ pub(super) trait SearchGame {
         mv
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
+    /// The mover's score of an outcome without a winner.
+    fn draw_score(&self) -> i32 {
+        0
+    }
     fn side(&self) -> u8;
     fn evaluate(&self) -> i32;
     fn push(&mut self, mv: Self::Move);
@@ -639,13 +643,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if outcome == Outcome::ONGOING {
             None
         } else {
-            Some(outcome.winner.map_or(0, |w| {
-                if w == g.side() {
-                    MATE - ply
-                } else {
-                    -MATE + ply
-                }
-            }))
+            Some(outcome.winner.map_or_else(
+                || g.draw_score(),
+                |w| {
+                    if w == g.side() {
+                        MATE - ply
+                    } else {
+                        -MATE + ply
+                    }
+                },
+            ))
         }
     }
     fn qsearch<G: SearchGame<Move = M>>(

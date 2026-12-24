@@ -351,7 +351,8 @@ const _: () = assert!(
         + cfg!(feature = "yonin-shogi") as u8
         + cfg!(feature = "yonin-doubles") as u8
         + cfg!(feature = "yonin-true-doubles") as u8
-        + cfg!(feature = "goban-yonin-shogi") as u8)
+        + cfg!(feature = "goban-yonin-shogi") as u8
+        + cfg!(feature = "yonin-medamagaeru") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

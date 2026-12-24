@@ -1219,6 +1219,10 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
 }
 
 #[cfg(feature = "four-player")]
+#[cfg_attr(
+    feature = "yonin-medamagaeru",
+    path = "extended/four_player/numbers.rs"
+)]
 pub mod four_player;
 #[cfg(feature = "four-player")]
 pub use four_player::compiled;

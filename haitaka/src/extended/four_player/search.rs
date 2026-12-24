@@ -2,7 +2,9 @@ use super::*;
 use crate::extended::search::{
     SearchGame, SearchResult, iteration_stop_factor, json_pruning, repetition_key, search_position,
 };
+use instant::Instant;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::time::Duration;
 
 pub(super) trait Evaluation {
@@ -14,24 +16,9 @@ pub(super) trait Evaluation {
 
 pub(super) struct Material;
 impl Evaluation for Material {
+    const EXPENSIVE: bool = LAZY_SCORES;
     fn score(&self, position: &Position, seat: u8) -> i32 {
-        let own = position.material[seat as usize];
-        if TEAMS {
-            let partner = position.material[(seat ^ 1) as usize];
-            let opponent =
-                position.material[(seat ^ 2) as usize] + position.material[(seat ^ 3) as usize];
-            (own + partner - opponent) / 2
-        } else {
-            let mut others = 0;
-            let mut count = 0;
-            for opponent in 0..4 {
-                if opponent != seat && position.royals & seat_bit(opponent) != 0 {
-                    others += position.material[opponent as usize];
-                    count += 1;
-                }
-            }
-            own - others / count.max(1)
-        }
+        position.handmade_score(seat)
     }
 }
 
@@ -65,7 +52,7 @@ impl Game {
     pub fn other_view(&self, pick: impl FnOnce(usize) -> usize) -> Option<u8> {
         let seats: Vec<u8> = (0..4)
             .filter(|&seat| {
-                !TEAMS && seat != self.position.side && self.position.royals & seat_bit(seat) != 0
+                !TEAMS && seat != self.position.side && self.position.live() & seat_bit(seat) != 0
             })
             .collect();
         (!seats.is_empty()).then(|| seats[pick(seats.len())])
@@ -87,18 +74,17 @@ impl Game {
 
     pub(super) fn tree<E: Evaluation>(&self, evaluator: E) -> Tree<E> {
         let (&current, earlier) = self.reached.split_last().unwrap();
-        let mut played = HashMap::new();
-        for &key in earlier {
-            *played.entry(key).or_insert(0) += 1;
+        let mut played: HashMap<_, _, BuildHasherDefault<KeyHasher>> = HashMap::default();
+        for (ply, &key) in earlier.iter().enumerate() {
+            played.entry(key).or_insert((0, ply)).0 += 1;
         }
+        let root_ply = earlier.len();
         Tree {
             position: self.position.clone(),
             evaluator,
             history: Vec::new(),
-            root: Visit {
-                key: current,
-                earlier: played.get(&current).copied().unwrap_or(0),
-            },
+            root: Visit::new(current, root_ply, played.get(&current).copied()),
+            root_ply,
             played,
         }
     }
@@ -120,7 +106,7 @@ impl Game {
         }
         // A mate that several opponents could only force together says little
         // about the game: every seat would give up. Let MaxN use what is left.
-        let doomed = result.score <= -29_000 && self.position.royals.count_ones() > 2;
+        let doomed = result.score <= -29_000 && self.position.live().count_ones() > 2;
         let left_ms = ms.saturating_sub(result.elapsed_ms.ceil() as u32);
         let left_nodes = u64::from(budget).saturating_sub(result.states) as u32;
         if doomed && left_ms > 0 && (budget == 0 || left_nodes > 0) {
@@ -142,15 +128,43 @@ pub(super) struct Tree<E> {
     evaluator: E,
     history: Vec<(Move, Undo, Visit)>,
     root: Visit,
-    /// How often the game reached each position before the root.
-    played: HashMap<u64, usize>,
+    root_ply: usize,
+    /// How often and when first the game reached each position before the root.
+    played: HashMap<u64, (usize, usize), BuildHasherDefault<KeyHasher>>,
+}
+
+/// Position keys are hashes already.
+#[derive(Default)]
+struct KeyHasher(u64);
+impl Hasher for KeyHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, _bytes: &[u8]) {
+        unreachable!("only u64 keys are hashed");
+    }
+    fn write_u64(&mut self, key: u64) {
+        self.0 = key;
+    }
 }
 
 #[derive(Clone, Copy)]
 struct Visit {
     key: u64,
-    /// Occurrences of this position before this one.
-    earlier: usize,
+    repetition: Repetition,
+}
+impl Visit {
+    /// `earlier`: how often the position occurred before `ply`, and when first.
+    fn new(key: u64, ply: usize, earlier: Option<(usize, usize)>) -> Self {
+        let (count, first) = earlier.unwrap_or((0, ply));
+        Self {
+            key,
+            repetition: Repetition {
+                count: count + 1,
+                window: ply - first,
+            },
+        }
+    }
 }
 
 impl<E: Evaluation> Tree<E> {
@@ -160,17 +174,26 @@ impl<E: Evaluation> Tree<E> {
         };
         self.evaluator.push(&self.position, mv, &undo);
         let key = self.position.repetition_key(undo.seat);
-        let earlier = self.played.get(&key).copied().unwrap_or(0)
-            + usize::from(self.root.key == key)
-            + self.history.iter().filter(|(.., v)| v.key == key).count();
-        self.history.push((mv, undo, Visit { key, earlier }));
+        let mut earlier = self.played.get(&key).copied();
+        let visits = std::iter::once(&self.root).chain(self.history.iter().map(|(.., v)| v));
+        for (i, _) in visits.enumerate().filter(|(_, v)| v.key == key) {
+            earlier.get_or_insert((0, self.root_ply + i)).0 += 1;
+        }
+        let ply = self.root_ply + self.history.len() + 1;
+        self.history.push((mv, undo, Visit::new(key, ply, earlier)));
         true
     }
-    fn earlier(&self) -> usize {
-        self.history.last().map_or(self.root, |&(.., v)| v).earlier
+    fn repetition(&self) -> Repetition {
+        self.history
+            .last()
+            .map_or(self.root, |&(.., v)| v)
+            .repetition
     }
     pub(super) fn outcome(&self) -> Outcome {
-        self.position.outcome_after(self.earlier() + 1)
+        self.position.outcome_after(self.repetition())
+    }
+    fn settled(&self, seat: u8) -> Option<i32> {
+        self.position.settled(seat, self.repetition())
     }
     fn pop_move(&mut self) {
         let (mv, undo, _) = self.history.pop().unwrap();
@@ -188,7 +211,7 @@ impl<E: Evaluation> SearchGame for Tree<E> {
         self.position.moves(false, limit, stop)
     }
     fn must_evade_check(&self) -> bool {
-        self.position.checks & seat_bit(self.position.side) != 0
+        self.position.threatened(seat_bit(self.position.side))
     }
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Move>> {
         self.position.moves(true, usize::MAX, stop)
@@ -215,8 +238,8 @@ impl<E: Evaluation> SearchGame for Tree<E> {
         self.pop_move();
     }
     fn key(&self) -> u64 {
-        let position = self.position.key ^ mix64(u64::from(self.position.side) << 30);
-        repetition_key(position, self.earlier())
+        let position = self.position.state_key() ^ mix64(u64::from(self.position.side) << 30);
+        repetition_key(position, self.repetition().count - 1)
     }
     fn capture_value(&self, mv: Move) -> i32 {
         self.position.capture_value(mv)
@@ -225,27 +248,13 @@ impl<E: Evaluation> SearchGame for Tree<E> {
         mv.promotes()
     }
     fn royal_threatened(&self, side: u8) -> bool {
-        self.position.checks & (3 << (side * 2)) != 0
+        self.position.threatened(3 << (side * 2))
     }
     fn history_key(&self, mv: Move) -> Option<u32> {
         Some(self.position.history_key(mv))
     }
     fn reducible(&self, mv: Move) -> bool {
         self.position.quiet(mv)
-    }
-}
-
-impl Position {
-    fn history_key(&self, mv: Move) -> u32 {
-        let source = match mv.drop_piece() {
-            Some(piece) => SQUARES as u32 + u32::from(piece),
-            None => u32::from(mv.from().unwrap()),
-        };
-        let mover = u32::from(self.side) * (SQUARES + HAND_KINDS) as u32 + source;
-        mover * SQUARES as u32 + u32::from(mv.to)
-    }
-    fn quiet(&self, mv: Move) -> bool {
-        mv != Move::RESIGN && !mv.promotes() && self.cells[mv.to as usize] == EMPTY
     }
 }
 
@@ -276,10 +285,7 @@ impl<E: Evaluation> SearchGame for Paranoid<E> {
         let mut moves = position.moves(true, usize::MAX, stop)?;
         if position.side != self.root {
             // Exchanges among the other seats do not concern the root.
-            moves.retain(|&mv| {
-                let target = position.cells[mv.to as usize];
-                target != EMPTY && color(target) == self.root
-            });
+            moves.retain(|&mv| position.captures_from(mv, self.root));
         }
         Some(moves)
     }
@@ -287,14 +293,16 @@ impl<E: Evaluation> SearchGame for Paranoid<E> {
         if stop() {
             return None;
         }
-        let position = &self.tree.position;
-        Some(if position.royals & seat_bit(self.root) == 0 {
-            Outcome::win(1)
-        } else {
-            let mut outcome = self.tree.outcome();
-            outcome.winner = outcome.winner.map(|_| 0);
-            outcome
+        Some(match self.tree.settled(self.root) {
+            None => Outcome::ONGOING,
+            Some(MATE) => Outcome::win(0),
+            Some(value) if value == -MATE => Outcome::win(1),
+            Some(_) => Outcome::DRAW,
         })
+    }
+    fn draw_score(&self) -> i32 {
+        let score = self.tree.settled(self.root).unwrap_or(0);
+        if self.side() == 0 { score } else { -score }
     }
     fn side(&self) -> u8 {
         u8::from(self.tree.position.side != self.root)
@@ -326,7 +334,7 @@ impl<E: Evaluation> SearchGame for Paranoid<E> {
     fn royal_threatened(&self, side: u8) -> bool {
         let root = seat_bit(self.root);
         let seats = if side == 0 { root } else { !root };
-        self.tree.position.checks & seats != 0
+        self.tree.position.threatened(seats)
     }
     fn history_key(&self, mv: Move) -> Option<u32> {
         Some(self.tree.position.history_key(mv))
@@ -431,7 +439,7 @@ impl MaxN {
                 return None;
             }
             self.nodes += 1;
-            let value = score(game, ply + 1, seat, game.outcome());
+            let value = score(game, ply + 1, seat);
             game.pop_move();
             if value > best_value {
                 best = Some(mv);
@@ -443,12 +451,11 @@ impl MaxN {
         }
         let mv = best.unwrap_or(Move::RESIGN);
         assert!(game.push_move(mv));
-        let outcome = game.outcome();
         let values = std::array::from_fn(|index| {
             if index == seat && best.is_some() {
                 best_value
             } else {
-                score(game, ply + 1, index, outcome)
+                score(game, ply + 1, index)
             }
         });
         game.pop_move();
@@ -456,24 +463,19 @@ impl MaxN {
     }
 }
 
-fn score(game: &Tree<impl Evaluation>, ply: i32, seat: usize, outcome: Outcome) -> i32 {
-    let position = &game.position;
-    if outcome == Outcome::DRAW {
-        0
-    } else if outcome.winner == Some(seat as u8) {
-        MATE - ply
-    } else if position.royals & seat_bit(seat as u8) == 0 {
-        -MATE + ply
-    } else {
-        game.evaluator
-            .score(position, seat as u8)
-            .clamp(-28_999, 28_999)
+fn score(game: &Tree<impl Evaluation>, ply: i32, seat: usize) -> i32 {
+    match game.settled(seat as u8) {
+        // Win early and lose late.
+        Some(result) => result - result.signum() * ply,
+        None => game
+            .evaluator
+            .score(&game.position, seat as u8)
+            .clamp(-28_999, 28_999),
     }
 }
 
 fn scores(game: &Tree<impl Evaluation>, ply: i32) -> [i32; 4] {
-    let outcome = game.outcome();
-    std::array::from_fn(|seat| score(game, ply, seat, outcome))
+    std::array::from_fn(|seat| score(game, ply, seat))
 }
 
 fn max_n(

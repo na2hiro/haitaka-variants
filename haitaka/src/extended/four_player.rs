@@ -1,12 +1,14 @@
 //! The four directional armies use Shogitter's direction IDs, including on the wire.
 use super::{MATE, Outcome, PieceDef, PlacedPiece, RuleState, SHO_PIECES, mix64};
 use haitaka_types::fixed_bitboard::{MultiBitBoard, SquareSet};
-use instant::Instant;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, sync::OnceLock};
 
+mod game;
 pub mod nnue;
 mod search;
+pub use game::{Game, compiled};
+use game::{NEXT, Repetition, clockwise, seat_bit};
 
 pub const RULE_ID: u32 = if cfg!(feature = "yonin-doubles") {
     118
@@ -28,6 +30,8 @@ const FIRST_MATE: bool = RULE_ID == 118;
 const GHOSTS: bool = RULE_ID == 124;
 pub const TEAMS: bool = FIRST_MATE || GHOSTS;
 pub const CANDIDATE_SEATS: &[u8] = if TEAMS { &[0, 2] } else { &[0, 1, 2, 3] };
+/// Search scores a seat only where its value is needed. Material is free.
+const LAZY_SCORES: bool = false;
 const SIZE: usize = if CROSS { 27 } else { 9 };
 const SQUARES: usize = if CROSS { 405 } else { 81 };
 const WORDS: usize = SQUARES.div_ceil(64);
@@ -45,7 +49,6 @@ const GHOST: u8 = 14;
 const DROP: u16 = 1 << 15;
 const PROMOTE: u16 = 1 << 14;
 const HAND_KINDS: usize = 8;
-const NEXT: [u8; 4] = [2, 3, 1, 0];
 const PIECES: [&str; 15] = [
     "aa", "ab", "ac", "ad", "af", "ag", "ae", "ah", "ai", "aj", "ak", "al", "am", "an", "yz",
 ];
@@ -57,10 +60,6 @@ const INVENTORY: [u8; 8] = if CROSS {
 
 fn def(piece: u8) -> &'static PieceDef {
     &SHO_PIECES[piece as usize]
-}
-
-const fn seat_bit(seat: u8) -> u8 {
-    1 << seat
 }
 
 pub const fn same_side(a: u8, b: u8) -> bool {
@@ -646,13 +645,57 @@ impl Position {
         }
     }
 
-    /// `outcome`, for a position reached for the `count`th time in the game. As
-    /// in Shogitter, continuous checks do not lose with four seats.
-    fn outcome_after(&self, count: usize) -> Outcome {
+    /// `outcome`, with the fourfold repetition rule. As in Shogitter,
+    /// continuous checks do not lose with four seats.
+    fn outcome_after(&self, repetition: Repetition) -> Outcome {
         match self.outcome() {
-            Outcome::ONGOING if count >= 4 => Outcome::DRAW,
+            Outcome::ONGOING if repetition.count >= 4 => Outcome::DRAW,
             outcome => outcome,
         }
+    }
+
+    /// The result for `seat` once it is decided: a win, a loss or a draw.
+    fn settled(&self, seat: u8, repetition: Repetition) -> Option<i32> {
+        let outcome = self.outcome_after(repetition);
+        if outcome == Outcome::DRAW {
+            Some(0)
+        } else if outcome.winner == Some(seat) {
+            Some(MATE)
+        } else {
+            (self.live() & seat_bit(seat) == 0).then_some(-MATE)
+        }
+    }
+
+    fn describe_result(
+        &self,
+        repetition: Repetition,
+        eliminated: &[u8],
+        json: &mut serde_json::Value,
+    ) {
+        if let Some(winner) = self.outcome_after(repetition).winner {
+            if TEAMS {
+                json["winners"] = serde_json::json!([winner, winner ^ 1]);
+            } else if eliminated.len() == 3 {
+                let ranking: Vec<_> = std::iter::once(winner)
+                    .chain(eliminated.iter().rev().copied())
+                    .collect();
+                json["ranking"] = serde_json::json!(ranking);
+            }
+        }
+    }
+
+    fn live(&self) -> u8 {
+        self.royals
+    }
+    fn state_key(&self) -> u64 {
+        self.key
+    }
+    fn same_state(&self, other: &Self) -> bool {
+        self == other
+    }
+    /// Whether any seat of `seats` is in check.
+    fn threatened(&self, seats: u8) -> bool {
+        self.checks & seats != 0
     }
 
     /// Shogitter counts a repetition when the same seat moved into the position.
@@ -969,6 +1012,42 @@ impl Position {
         }
     }
 
+    fn history_key(&self, mv: Move) -> u32 {
+        let source = match mv.drop_piece() {
+            Some(piece) => SQUARES as u32 + u32::from(piece),
+            None => u32::from(mv.from().unwrap()),
+        };
+        let mover = u32::from(self.side) * (SQUARES + HAND_KINDS) as u32 + source;
+        mover * SQUARES as u32 + u32::from(mv.to)
+    }
+    fn quiet(&self, mv: Move) -> bool {
+        mv != Move::RESIGN && !mv.promotes() && self.cells[mv.to as usize] == EMPTY
+    }
+    /// Whether `mv` captures a piece of `seat`.
+    fn captures_from(&self, mv: Move, seat: u8) -> bool {
+        let target = self.cells[mv.to as usize];
+        target != EMPTY && color(target) == seat
+    }
+
+    fn handmade_score(&self, seat: u8) -> i32 {
+        let own = self.material[seat as usize];
+        if TEAMS {
+            let partner = self.material[(seat ^ 1) as usize];
+            let opponent = self.material[(seat ^ 2) as usize] + self.material[(seat ^ 3) as usize];
+            (own + partner - opponent) / 2
+        } else {
+            let mut others = 0;
+            let mut count = 0;
+            for opponent in 0..4 {
+                if opponent != seat && self.royals & seat_bit(opponent) != 0 {
+                    others += self.material[opponent as usize];
+                    count += 1;
+                }
+            }
+            own - others / count.max(1)
+        }
+    }
+
     fn moves(
         &self,
         tactical: bool,
@@ -1009,228 +1088,11 @@ struct Undo {
     flipped: [Square; 4],
 }
 
-fn clockwise(seat: u8, mask: u8) -> impl Iterator<Item = u8> {
-    let a = NEXT[seat as usize];
-    let b = seat ^ 1;
-    let c = a ^ 1;
-    [a, b, c, seat]
-        .into_iter()
-        .filter(move |&s| mask & seat_bit(s) != 0)
-}
-
 fn material(cell: u8) -> i32 {
     match kind(cell) {
         GHOST => 0,
         KING => 2200,
         piece => def(piece).value,
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Request {
-    schema_version: u8,
-    rule_id: u32,
-    position: WirePosition,
-    history: Option<WireHistory>,
-    pending: Option<serde_json::Value>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WireHistory {
-    initial: WirePosition,
-    moves: Vec<WireMove>,
-}
-
-#[derive(Clone)]
-pub struct Game {
-    initial: Position,
-    position: Position,
-    played: Vec<Move>,
-    eliminated: Vec<u8>,
-    context: u64,
-    /// Every position reached so far, as `repetition_key`s.
-    reached: Vec<u64>,
-}
-
-impl Game {
-    pub fn start() -> Self {
-        Self::root(Position::start())
-    }
-    fn root(position: Position) -> Self {
-        let context = mix64(position.key ^ u64::from(position.side));
-        let mover = NEXT.iter().position(|&next| next == position.side).unwrap() as u8;
-        Self {
-            initial: position.clone(),
-            reached: vec![position.repetition_key(mover)],
-            position,
-            played: Vec::new(),
-            eliminated: Vec::new(),
-            context,
-        }
-    }
-    pub fn parse(json: &str) -> Result<Self, String> {
-        let req: Request = serde_json::from_str(json).map_err(|e| e.to_string())?;
-        if req.schema_version != 3 || req.rule_id != RULE_ID {
-            return Err("unsupported schemaVersion or ruleId".into());
-        }
-        if req.pending.is_some() {
-            return Err("four-player rules have no pending action".into());
-        }
-        let current = Position::from_wire(req.position)?;
-        let Some(history) = req.history else {
-            return Ok(Self::root(current));
-        };
-        let mut game = Self::root(Position::from_wire(history.initial)?);
-        for mv in history.moves {
-            game.play(mv.internal(game.side_to_move())?)?;
-        }
-        if game.position != current {
-            return Err("history must end at position".into());
-        }
-        Ok(game)
-    }
-    pub fn current(&self) -> &Position {
-        &self.position
-    }
-    pub fn side_to_move(&self) -> u8 {
-        self.position.side
-    }
-    pub fn position_hash(&self) -> u64 {
-        mix64(self.position.key ^ ((u64::from(self.position.side) + 1) << 32))
-    }
-    pub fn context_key(&self) -> u64 {
-        self.context
-    }
-    pub fn to_json(&self) -> String {
-        serde_json::json!({
-            "schemaVersion": 3, "ruleId": RULE_ID, "position": self.position.to_wire(),
-            "history": WireHistory { initial: self.initial.to_wire(), moves: self.played.iter().map(|m| m.wire()).collect() },
-        }).to_string()
-    }
-    pub fn outcome(&self) -> Outcome {
-        let last = self.reached.last().unwrap();
-        let count = self.reached.iter().filter(|&key| key == last).count();
-        self.position.outcome_after(count)
-    }
-    fn outcome_json(&self) -> serde_json::Value {
-        let outcome = self.outcome();
-        let mut json = serde_json::to_value(outcome).unwrap();
-        if let Some(winner) = outcome.winner {
-            if TEAMS {
-                json["winners"] = serde_json::json!([winner, winner ^ 1]);
-            } else if self.eliminated.len() == 3 {
-                let ranking: Vec<_> = std::iter::once(winner)
-                    .chain(self.eliminated.iter().rev().copied())
-                    .collect();
-                json["ranking"] = serde_json::json!(ranking);
-            }
-        }
-        json
-    }
-    pub fn moves(&self) -> Vec<Move> {
-        if self.outcome() != Outcome::ONGOING {
-            return Vec::new();
-        }
-        self.position
-            .moves(false, usize::MAX, &mut || false)
-            .unwrap()
-    }
-    pub fn can_capture(&self) -> bool {
-        self.moves()
-            .into_iter()
-            .any(|mv| self.position.capture_value(mv) != 0)
-    }
-    pub fn play(&mut self, mv: Move) -> Result<(), String> {
-        if self.outcome() != Outcome::ONGOING
-            || !(!TEAMS && mv == Move::RESIGN
-                || self
-                    .position
-                    .for_pseudo(self.position.side, false, |legal| legal == mv))
-        {
-            return Err("illegal move".into());
-        }
-        let prior = self.position.royals;
-        let undo = self.position.push(mv).ok_or("illegal move")?;
-        self.eliminated
-            .extend(clockwise(undo.seat, prior & !self.position.royals));
-        self.played.push(mv);
-        self.reached.push(self.position.repetition_key(undo.seat));
-        self.context = self.context.rotate_left(7) ^ self.position_hash();
-        Ok(())
-    }
-
-    pub fn perft(&mut self, depth: u8) -> u64 {
-        fn count(position: &mut Position, depth: u8) -> u64 {
-            if depth == 0 {
-                return 1;
-            }
-            if position.outcome() != Outcome::ONGOING {
-                return 0;
-            }
-            let mut pseudo = Vec::new();
-            position.for_pseudo(position.side, false, |mv| {
-                pseudo.push(mv);
-                false
-            });
-            let mut nodes = 0;
-            for mv in pseudo {
-                if let Some(undo) = position.push(mv) {
-                    nodes += count(position, depth - 1);
-                    position.pop(mv, undo);
-                }
-            }
-            nodes
-        }
-        count(&mut self.position, depth)
-    }
-}
-
-pub mod compiled {
-    use super::*;
-    pub use super::{Game as CompiledGame, NAME, RULE_ID};
-
-    pub const PROTOCOL: &str = "haitaka-json-v3";
-
-    pub fn start_position_json() -> String {
-        Game::start().to_json()
-    }
-    pub fn validate_position_json(json: &str) -> Result<String, String> {
-        Ok(Game::parse(json)?.to_json())
-    }
-    pub fn inspect_json(json: &str) -> Result<String, String> {
-        let game = Game::parse(json)?;
-        Ok(serde_json::json!({
-            "schemaVersion": 3, "positionHash": format!("{:016x}", game.position_hash()),
-            "contextHash": format!("{:016x}", game.context_key()), "outcome": game.outcome_json(),
-        })
-        .to_string())
-    }
-    pub fn legal_moves_json(json: &str) -> Result<String, String> {
-        serde_json::to_string(&Game::parse(json)?.moves()).map_err(|e| e.to_string())
-    }
-    pub fn apply_move_json(json: &str, mv: &str) -> Result<String, String> {
-        let mut game = Game::parse(json)?;
-        game.play(
-            serde_json::from_str::<WireMove>(mv)
-                .map_err(|e| e.to_string())?
-                .internal(game.side_to_move())?,
-        )?;
-        Ok(game.to_json())
-    }
-    pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
-        if depth > 4 {
-            return Err("four-player perft depth must be <= 4".into());
-        }
-        let mut game = Game::parse(json)?;
-        let start = Instant::now();
-        let nodes = game.perft(depth);
-        let ms = start.elapsed().as_secs_f64() * 1000.;
-        Ok(serde_json::json!({"nodes":nodes, "elapsedMs":ms, "nps":(nodes as f64 * 1000. / ms.max(0.001)) as u64}).to_string())
-    }
-    pub fn search_json(json: &str, depth: u8, ms: u32, nodes: u32) -> Result<String, String> {
-        Game::parse(json)?.search(depth, ms, nodes)?.to_json()
     }
 }
 

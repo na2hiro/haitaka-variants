@@ -4,6 +4,7 @@
 - `kyoto`, `kinkei-mai`, `microshogi`, `kyoto-minishogi`: the remaining reversible small-board games, Shogitter IDs 19, 123, 98 and 125. See [rules, JSON and validation](flip-small-shogi.md).
 - `minishogi`: 5五将棋 (Shogitter rule 51), with a compact 64-bit board, a one-rank promotion zone, and Shogitter-compatible repetition. See [the rule and storage documentation](minishogi.md).
 - `yonin-shogi`, `yonin-doubles`, `yonin-true-doubles`, `goban-yonin-shogi`: 四人将棋, 四人将棋（ダブルス）, 四人将棋（真ダブルス）, and 五盤四人将棋 (Shogitter IDs 27, 118, 124 and 169). See [rules, JSON, and NNUE training](four-player-shogi.md).
+- `yonin-medamagaeru`: 四人めだまがえる (Shogitter ID 122). See [the ranking rules, JSON and validation](four-player-shogi.md#四人めだまがえる).
 - `shogi-3d`, `minishogi-3d`: 三次元将棋 and 三次元5五将棋 (Shogitter IDs 166 and 170). See [coordinates, training and benchmarks](movement-rules.md#三次元将棋三次元5五将棋).
 - `annan`: 安南将棋. When a piece B is placed behind a piece A and they're on the same side, A moves as if it's B.
 - `anhoku`: 安北将棋. When a piece B is placed in front of a piece A and they're on the same side, A moves as if it's B.

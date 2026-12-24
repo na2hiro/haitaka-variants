@@ -57,6 +57,18 @@ struct Played {
     capped: bool,
     plies: u32,
     counters: [Counters; 2],
+    /// Singles: where the candidate finished, from 1 (first) to 0 (last).
+    placement: Option<f64>,
+}
+
+#[cfg(feature = "four-player")]
+fn placement(position: &str, seat: u8) -> Result<Option<f64>> {
+    let game = CompiledGame::parse(position).map_err(|e| anyhow!(e))?;
+    Ok(game.placement(seat).filter(|_| CANDIDATE_SEATS.len() == 4))
+}
+#[cfg(not(feature = "four-player"))]
+fn placement(_position: &str, _seat: u8) -> Result<Option<f64>> {
+    Ok(None)
 }
 
 fn outcome(position: &str) -> Result<Value> {
@@ -109,6 +121,7 @@ fn play(
                 capped: false,
                 plies,
                 counters,
+                placement: placement(&position, candidate_side)?,
             });
         }
         if plies >= args.max_plies {
@@ -117,6 +130,7 @@ fn play(
                 capped: true,
                 plies,
                 counters,
+                placement: None,
             });
         }
         let seat = usize::from(!same_side(side_to_move(&position)?, candidate_side));
@@ -144,6 +158,7 @@ fn play(
                 capped: false,
                 plies,
                 counters,
+                placement: None,
             });
         }
         position = apply_move_json(&position, &mv.to_string()).map_err(|e| anyhow!(e))?;
@@ -247,6 +262,14 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
     });
     if CANDIDATE_SEATS.len() == 4 {
         report["rotationScoreBins"] = json!(bins);
+        #[cfg(feature = "four-player")]
+        {
+            let placements: Vec<Vec<_>> = games
+                .iter()
+                .map(|(_, played)| played.iter().map(|game| game.placement).collect())
+                .collect();
+            report["placement"] = super::nnue::placement_summary(&placements);
+        }
     } else {
         let bins: [u32; 5] = bins.try_into().unwrap();
         let (_, elo, ci) = crate::paired_rating(bins);

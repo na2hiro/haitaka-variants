@@ -441,6 +441,7 @@ fn package(args: PackageArgs) -> Result<()> {
                 | "yonin-doubles"
                 | "yonin-true-doubles"
                 | "goban-yonin-shogi"
+                | "yonin-medamagaeru"
         ) && env::var_os(wasm_rustflags).is_none()
         {
             command.env(wasm_rustflags, "-C target-feature=+simd128");
@@ -1021,6 +1022,7 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "yonin-doubles" => 118,
         "yonin-true-doubles" => 124,
         "goban-yonin-shogi" => 169,
+        "yonin-medamagaeru" => 122,
         "minishogi-3d" => 170,
         _ => 0,
     }
@@ -1103,6 +1105,7 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "yonin-doubles" => Some("yonin-doubles"),
         "yonin-true-doubles" => Some("yonin-true-doubles"),
         "goban-yonin-shogi" => Some("goban-yonin-shogi"),
+        "yonin-medamagaeru" => Some("yonin-medamagaeru"),
         "minishogi-3d" => Some("minishogi-3d"),
         _ => None,
     }
