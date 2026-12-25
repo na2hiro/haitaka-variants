@@ -1959,7 +1959,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         let mut game = if let Some(h) = req.history {
             let mut g = Self::root(Position::from_wire(&h.initial)?);
             for mv in h.moves {
-                g.play(mv)?;
+                g.replay(mv)?;
             }
             g
         } else {
@@ -2225,6 +2225,22 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         self.push(mv);
         Ok(())
+    }
+    /// A move already played on Shogitter. Where a king may be left in check,
+    /// Shogitter goes on after some mates, such as a double check with one
+    /// capturable checker, so a mated side may still have moved.
+    fn replay(&mut self, mv: ClassicalMove<R>) -> Result<(), String> {
+        self.play(mv).or_else(|error| {
+            if mv.version() == 3
+                && self.basic_outcome() == Outcome::ONGOING
+                && self.paths(usize::MAX, &mut || false).unwrap().contains(&mv)
+            {
+                self.push(mv);
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
     }
     fn push(&mut self, mv: ClassicalMove<R>) {
         let next = match self.spare.0.pop() {
