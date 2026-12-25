@@ -433,7 +433,16 @@ fn package(args: PackageArgs) -> Result<()> {
         let mut command = Command::new("wasm-pack");
         command.args(wasm_pack_args(features.as_deref()));
         let wasm_rustflags = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
-        if matches!(base_ruleset, "queen-king" | "narazu") && env::var_os(wasm_rustflags).is_none() {
+        if matches!(
+            base_ruleset,
+            "queen-king"
+                | "narazu"
+                | "yonin-shogi"
+                | "yonin-doubles"
+                | "yonin-true-doubles"
+                | "goban-yonin-shogi"
+        ) && env::var_os(wasm_rustflags).is_none()
+        {
             command.env(wasm_rustflags, "-C target-feature=+simd128");
         }
         run_child(command, "build wasm-bindgen package")?;
@@ -1008,6 +1017,10 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "kokose" => 160,
         "all-in" => 161,
         "shogi-3d" => 166,
+        "yonin-shogi" => 27,
+        "yonin-doubles" => 118,
+        "yonin-true-doubles" => 124,
+        "goban-yonin-shogi" => 169,
         "minishogi-3d" => 170,
         _ => 0,
     }
@@ -1086,6 +1099,10 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "kokose" => Some("kokose"),
         "all-in" => Some("all-in"),
         "shogi-3d" => Some("shogi-3d"),
+        "yonin-shogi" => Some("yonin-shogi"),
+        "yonin-doubles" => Some("yonin-doubles"),
+        "yonin-true-doubles" => Some("yonin-true-doubles"),
+        "goban-yonin-shogi" => Some("goban-yonin-shogi"),
         "minishogi-3d" => Some("minishogi-3d"),
         _ => None,
     }

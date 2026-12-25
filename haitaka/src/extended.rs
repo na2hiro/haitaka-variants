@@ -1218,6 +1218,11 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
     Ok(serde_json::json!({"nodes":nodes,"elapsedMs":elapsed,"nps":(nodes as f64*1000./elapsed.max(0.001)) as u64}).to_string())
 }
 
+#[cfg(feature = "four-player")]
+pub mod four_player;
+#[cfg(feature = "four-player")]
+pub use four_player::compiled;
+
 pub mod atoms;
 pub mod path;
 mod search;

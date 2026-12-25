@@ -1,4 +1,4 @@
-#[cfg(feature = "classical-nnue")]
+#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 pub mod classical;
 
 use haitaka::RuleSpec;

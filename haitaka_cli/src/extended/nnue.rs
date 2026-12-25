@@ -1,11 +1,36 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
+#[cfg(not(feature = "four-player"))]
 use haitaka::extended::classical::ClassicalRule;
-use haitaka::extended::classical::nnue::{self, FeatureLayout, row_capacity};
+#[cfg(not(feature = "four-player"))]
+use haitaka::extended::classical::nnue::{self, row_capacity};
+#[cfg(feature = "four-player")]
+use haitaka::extended::four_player::{
+    CANDIDATE_SEATS, NAME, TEAMS,
+    nnue::{self, FeatureLayout as Layout, ROW_CAPACITY},
+    same_side,
+};
+#[cfg(not(feature = "four-player"))]
+type Layout = nnue::FeatureLayout<Selected>;
+#[cfg(not(feature = "four-player"))]
+const NAME: &str = Selected::NAME;
+#[cfg(not(feature = "four-player"))]
+const TEAMS: bool = false;
+
+#[cfg(not(feature = "four-player"))]
+fn same_side(a: u8, b: u8) -> bool {
+    a == b
+}
+
+const SOLO: bool = cfg!(feature = "four-player") && !TEAMS;
+#[cfg(not(feature = "four-player"))]
+const CANDIDATE_SEATS: &[u8] = &[0, 1];
+#[cfg(not(any(feature = "shoshogi", feature = "four-player")))]
+use haitaka::extended::compiled::Selected;
 #[cfg(feature = "shoshogi")]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
-use haitaka::extended::compiled::{CompiledGame, Selected, start_position_json};
+use haitaka::extended::compiled::{CompiledGame, start_position_json};
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
@@ -17,6 +42,7 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+#[cfg(not(feature = "four-player"))]
 const ROW_CAPACITY: usize = row_capacity::<Selected>();
 const ROW_BYTES: usize = 12 + ROW_CAPACITY * 4;
 // Keep the 12-byte header. Large rows use two bytes per count and one pad byte.
@@ -43,7 +69,7 @@ pub struct GenerateArgs {
     board_compatible: bool,
     /// Score that ends a game after four searches in a row (raise it for rules
     /// whose start position is already lopsided in material).
-    #[arg(long, default_value_t = if Selected::GO_HYBRID { 12_000 } else { 3_000 })]
+    #[arg(long, default_value_t = default_adjudicate_score())]
     adjudicate_score: i32,
     /// Record no position where the side to move can capture. Under forced
     /// captures quiescence never evaluates such positions (it must search the
@@ -79,6 +105,9 @@ pub struct MatchArgs {
     /// Search a fixed number of nodes per move instead of `move_ms` (0: use time).
     #[arg(long, default_value_t = 0)]
     nodes_per_move: u32,
+    /// With `nodes_per_move`: the opponent's own node count (0: the same).
+    #[arg(long, default_value_t = 0, requires = "nodes_per_move")]
+    opponent_nodes_per_move: u32,
     #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(7..))]
     max_plies: u16,
     /// Search the opponent without the decided-endgame score (experiments).
@@ -96,8 +125,15 @@ pub struct MatchArgs {
     opponent_pruning: String,
 }
 
+fn default_adjudicate_score() -> i32 {
+    #[cfg(not(feature = "four-player"))]
+    if Selected::GO_HYBRID {
+        return 12_000;
+    }
+    3000
+}
 pub fn layout() -> Result<()> {
-    let layout = FeatureLayout::<Selected>::new().map_err(|e| anyhow!(e))?;
+    let layout = Layout::new().map_err(|e| anyhow!(e))?;
     println!("{}", serde_json::to_string(&layout)?);
     Ok(())
 }
@@ -208,20 +244,28 @@ fn parallel(count: u32, jobs: u32, work: impl Fn(u32) -> Result<()> + Sync) -> R
     })
 }
 
-fn row(
-    game: &CompiledGame,
-    layout: &FeatureLayout<Selected>,
-    ply: u16,
-    score: i32,
-) -> [u8; ROW_BYTES] {
+/// Seats labelled per position: paranoid singles add one that is not on move.
+fn label_views(pruning: JsonPruning) -> u32 {
+    if SOLO && pruning.paranoid { 2 } else { 1 }
+}
+
+/// A training row from the view of `seat`, the side to move except in singles.
+fn row(game: &CompiledGame, layout: &Layout, ply: u16, score: i32, seat: u8) -> [u8; ROW_BYTES] {
     let mut row = [0; ROW_BYTES];
     row[..2].copy_from_slice(&(score.clamp(-12_000, 12_000) as i16).to_le_bytes());
     row[2..4].copy_from_slice(&ply.to_le_bytes());
-    row[4] = game.side_to_move();
+    row[4] = seat;
     row[5] = layout.bucket(game.current()) as u8;
-    for side in 0..2 {
+    #[cfg(feature = "four-player")]
+    let perspectives = Layout::perspectives(seat);
+    #[cfg(not(feature = "four-player"))]
+    let perspectives = [Some(0), Some(1)];
+    for (side, perspective) in perspectives.into_iter().enumerate() {
         let mut count = 0u16;
-        for (i, feature) in layout.rows(game.current(), side as u8).enumerate() {
+        let features = perspective
+            .into_iter()
+            .flat_map(|seat| layout.rows(game.current(), seat));
+        for (i, feature) in features.enumerate() {
             assert!(i < ROW_CAPACITY);
             let offset = 12 + 2 * (side * ROW_CAPACITY + i);
             row[offset..offset + 2].copy_from_slice(&feature.to_le_bytes());
@@ -240,15 +284,16 @@ fn row(
 fn generate_game(
     args: &GenerateArgs,
     initial: &CompiledGame,
-    layout: &FeatureLayout<Selected>,
+    layout: &Layout,
     teacher: Option<&ClassicalNnue>,
     index: u32,
     out: &mut impl Write,
 ) -> Result<()> {
     haitaka::extended::set_iteration_stop_factor(args.iteration_stop_factor);
-    set_json_pruning(
-        JsonPruning::parse_for(&args.pruning, Some(Selected::NAME)).map_err(|e| anyhow!(e))?,
-    );
+    let pruning = JsonPruning::parse_for(&args.pruning, Some(NAME)).map_err(|e| anyhow!(e))?;
+    set_json_pruning(pruning);
+    #[cfg(feature = "four-player")]
+    let views = label_views(pruning);
     // Each game starts with an empty table, so chunks stay reproducible.
     put_kept_table(None);
     let mut rng = if args.board_compatible {
@@ -281,10 +326,31 @@ fn generate_game(
         };
         if result.completed_depth > 0 {
             if result.score.abs() < 29_000 && !(args.skip_capture_positions && game.can_capture()) {
-                rows.push(row(&game, layout, ply, result.score));
+                rows.push(row(&game, layout, ply, result.score, game.side_to_move()));
             }
-            let leader = (result.score.abs() >= args.adjudicate_score)
-                .then(|| game.side_to_move() ^ u8::from(result.score < 0));
+            #[cfg(feature = "four-player")]
+            if views > 1
+                && let Some(seat) = game.other_view(|count| rng.random_range(0..count))
+            {
+                let nodes = args.nodes_per_move / 2;
+                let view = if let Some(model) = teacher {
+                    game.search_view_with_nnue(seat, nodes, model)
+                } else {
+                    game.search_view(seat, nodes)
+                }
+                .map_err(|e| anyhow!(e))?;
+                if view.completed_depth > 0 && view.score.abs() < 29_000 {
+                    rows.push(row(&game, layout, ply, view.score, seat));
+                }
+            }
+            let leader = (!SOLO && result.score.abs() >= args.adjudicate_score).then(|| {
+                let seat = game.side_to_move();
+                if TEAMS {
+                    (seat & 2) ^ (2 * u8::from(result.score < 0))
+                } else {
+                    seat ^ u8::from(result.score < 0)
+                }
+            });
             streak = if leader.is_none() {
                 0
             } else if args.board_compatible || leader == adjudication {
@@ -298,10 +364,8 @@ fn generate_game(
             }
         }
         if rng.random_bool(0.05) {
-            mv = *game
-                .moves()
-                .choose(&mut rng)
-                .context("search returned a move in a terminal position")?;
+            // A four-player seat without a legal move resigns; there is no other choice.
+            mv = game.moves().choose(&mut rng).copied().unwrap_or(mv);
         }
         game.play(mv).map_err(|e| anyhow!(e))?;
     }
@@ -314,8 +378,14 @@ fn generate_game(
             .or(adjudication.filter(|_| streak >= 4))
     };
     for mut row in rows {
-        row[RESULT_OFFSET] =
-            winner.map_or(0, |winner| if winner == row[4] { 1i8 } else { -1i8 }) as u8;
+        row[RESULT_OFFSET] = winner.map_or(
+            0,
+            |winner| if same_side(winner, row[4]) { 1i8 } else { -1i8 },
+        ) as u8;
+        // The four-player row already stores its perspectives in eval order.
+        if cfg!(feature = "four-player") {
+            row[4] = 0;
+        }
         out.write_all(&row)?;
     }
     Ok(())
@@ -324,13 +394,19 @@ fn generate_game(
 /// The winner when search finds no move although the game goes on. Search
 /// scores such a node as lost under `STUCK_LOSES`; a Speed side that cannot
 /// end its turn with its king safe is one.
+#[cfg(not(feature = "four-player"))]
 fn stuck_winner(game: &CompiledGame) -> Option<u8> {
     (Selected::STUCK_LOSES && game.outcome().kind == "ongoing").then(|| game.side_to_move() ^ 1)
 }
 
+#[cfg(feature = "four-player")]
+fn stuck_winner(_game: &CompiledGame) -> Option<u8> {
+    None
+}
+
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     let teacher = teacher.map(load_identified).transpose()?;
-    let layout = FeatureLayout::new().map_err(|e| anyhow!(e))?;
+    let layout = Layout::new().map_err(|e| anyhow!(e))?;
     let mut settings = json!({
         "version":1, "layoutHash":layout.feature_hash, "games":args.games,
         "seed":args.seed, "nodesPerMove":args.nodes_per_move, "maxPlies":args.max_plies,
@@ -350,10 +426,12 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
         settings["adjudicateScore"] = json!(args.adjudicate_score);
     }
     // Absent when `none`, so runs written before the option keep matching.
-    let pruning =
-        JsonPruning::parse_for(&args.pruning, Some(Selected::NAME)).map_err(|e| anyhow!(e))?;
+    let pruning = JsonPruning::parse_for(&args.pruning, Some(NAME)).map_err(|e| anyhow!(e))?;
     if pruning != JsonPruning::default() {
         settings["pruning"] = json!(pruning.to_string());
+    }
+    if label_views(pruning) > 1 {
+        settings["labelViews"] = json!(label_views(pruning));
     }
     let _lock = run_directory(&args.output, &settings)?;
     let initial = CompiledGame::parse(&start_position_json()).map_err(|e| anyhow!(e))?;
@@ -432,15 +510,13 @@ fn timed_game(
     let mut stuck = None;
     let mut search: [MatchSearch; 2] = Default::default();
     let pruning = [
-        JsonPruning::parse_for(&args.candidate_pruning, Some(Selected::NAME))
-            .map_err(|e| anyhow!(e))?,
-        JsonPruning::parse_for(&args.opponent_pruning, Some(Selected::NAME))
-            .map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.candidate_pruning, Some(NAME)).map_err(|e| anyhow!(e))?,
+        JsonPruning::parse_for(&args.opponent_pruning, Some(NAME)).map_err(|e| anyhow!(e))?,
     ];
     // Each player keeps its own table between its moves (`keeptt`).
     let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
     while plies < args.max_plies {
-        let is_candidate = game.side_to_move() == candidate_side;
+        let is_candidate = same_side(game.side_to_move(), candidate_side);
         let seat = usize::from(!is_candidate);
         set_json_pruning(pruning[seat]);
         put_kept_table(tables[seat].take());
@@ -450,10 +526,12 @@ fn timed_game(
             opponent
         };
         let (timeout, nodes) = if args.nodes_per_move > 0 {
-            (u32::MAX, args.nodes_per_move)
+            let own = [args.nodes_per_move, args.opponent_nodes_per_move][seat];
+            (u32::MAX, if own > 0 { own } else { args.nodes_per_move })
         } else {
             (args.move_ms, 0)
         };
+        #[cfg(not(feature = "four-player"))]
         haitaka::extended::classical::set_mop_up_enabled(if is_candidate {
             !args.candidate_no_mop_up
         } else {
@@ -499,11 +577,17 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     if args.nodes_per_move > 0 {
         settings["nodesPerMove"] = args.nodes_per_move.into();
     }
+    if args.opponent_nodes_per_move > 0 {
+        settings["opponentNodesPerMove"] = args.opponent_nodes_per_move.into();
+    }
+    if cfg!(feature = "four-player") {
+        settings["candidateSeats"] = json!(CANDIDATE_SEATS);
+    }
     for (name, spec) in [
         ("candidatePruning", &args.candidate_pruning),
         ("opponentPruning", &args.opponent_pruning),
     ] {
-        let spec = JsonPruning::parse_for(spec, Some(Selected::NAME)).map_err(|e| anyhow!(e))?;
+        let spec = JsonPruning::parse_for(spec, Some(NAME)).map_err(|e| anyhow!(e))?;
         if spec != JsonPruning::default() {
             settings[name] = spec.to_string().into();
         }
@@ -519,10 +603,10 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             let mut opening_rng = rng(args.seed, i);
             let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
-            let games = [
-                timed_game(initial.clone(), 0, &candidate, opponent, &args)?,
-                timed_game(initial, 1, &candidate, opponent, &args)?,
-            ];
+            let games: Vec<_> = CANDIDATE_SEATS
+                .iter()
+                .map(|&seat| timed_game(initial.clone(), seat, &candidate, opponent, &args))
+                .collect::<Result<_>>()?;
             write_atomic(&path, |out| {
                 serde_json::to_writer(out, &games)?;
                 Ok(())
@@ -531,14 +615,18 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
         Ok(())
     })?;
     let (mut wins, mut draws, mut losses, mut capped) = (0, 0, 0, 0);
-    let mut bins = [0; 5];
+    let mut bins = vec![0; 2 * CANDIDATE_SEATS.len() + 1];
     let mut search: [MatchSearch; 2] = Default::default();
     for i in 0..args.pairs {
-        let games: [MatchGame; 2] = serde_json::from_reader(File::open(pair_path(i))?)?;
+        let games: Vec<MatchGame> = serde_json::from_reader(File::open(pair_path(i))?)?;
+        ensure!(
+            games.len() == CANDIDATE_SEATS.len(),
+            "invalid number of match games"
+        );
         let mut bin = 0;
-        for (candidate_side, game) in games.into_iter().enumerate() {
+        for (&candidate_side, game) in CANDIDATE_SEATS.iter().zip(games) {
             match game.winner {
-                Some(winner) if winner as usize == candidate_side => {
+                Some(winner) if same_side(winner, candidate_side) => {
                     wins += 1;
                     bin += 2;
                 }
@@ -558,12 +646,19 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
         }
         bins[bin] += 1;
     }
-    let (_, elo, ci) = crate::paired_rating(bins);
-    let report = json!({
+    let mut report = json!({
         "settings":settings, "wins":wins, "draws":draws, "losses":losses, "capped":capped,
-        "pairScoreBins":bins, "elo":elo, "elo95Ci":ci,
         "search":{"candidate":search[0],"opponent":search[1]},
     });
+    if SOLO {
+        report["rotationScoreBins"] = json!(bins);
+    } else {
+        let bins: [u32; 5] = bins.try_into().unwrap();
+        let (_, elo, ci) = crate::paired_rating(bins);
+        report["pairScoreBins"] = json!(bins);
+        report["elo"] = json!(elo);
+        report["elo95Ci"] = json!(ci);
+    }
     write_atomic(&args.output.join("report.json"), |out| {
         serde_json::to_writer_pretty(out, &report)?;
         Ok(())

@@ -42,6 +42,10 @@ pub fn set_iteration_stop_factor(factor: u32) {
     ITERATION_STOP_FACTOR.with(|c| c.set(factor));
 }
 
+pub(super) fn iteration_stop_factor() -> u32 {
+    ITERATION_STOP_FACTOR.with(Cell::get)
+}
+
 /// Runtime-selectable search options for the JSON engines. Everything is off
 /// by default, so the default search is unchanged. A spec is a comma-separated
 /// list of names (`none`, `all`, or [`JsonPruning::NAMES`]); `-name` removes one.
@@ -64,11 +68,16 @@ pub struct JsonPruning {
     /// Play a root move that beat the first move in an interrupted
     /// iteration instead of the last completed iteration's move. Not in `all`.
     pub partial: bool,
+    /// Four-player singles: search with alpha-beta as if the three other seats
+    /// played together against the mover, instead of MaxN. The other options
+    /// only act in singles together with this one. No effect elsewhere.
+    pub paranoid: bool,
 }
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 7] =
-        ["poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial"];
+    pub const NAMES: [&'static str; 8] = [
+        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "paranoid",
+    ];
     pub const ALL: Self = Self {
         poskey: true,
         keeptt: true,
@@ -77,6 +86,7 @@ impl JsonPruning {
         rfp: true,
         nmp: false,
         partial: false,
+        paranoid: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -87,6 +97,7 @@ impl JsonPruning {
             "rfp" => &mut self.rfp,
             "nmp" => &mut self.nmp,
             "partial" => &mut self.partial,
+            "paranoid" => &mut self.paranoid,
             _ => return None,
         })
     }
@@ -1009,7 +1020,7 @@ pub(super) fn search_position<G: SearchGame>(
     let mut completed_move = None;
     let mut completed_depth = 0;
     let mut score = search.terminal(game, 0).unwrap_or_else(|| game.evaluate());
-    let stop_factor = ITERATION_STOP_FACTOR.with(Cell::get);
+    let stop_factor = iteration_stop_factor();
     // Nodes used after the previous completed iteration and that iteration's cost.
     let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     if outcome == Outcome::ONGOING && fallback.is_some() {

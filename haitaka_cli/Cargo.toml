@@ -182,3 +182,9 @@ kokose = ["extended-json", "haitaka/kokose", "haitaka_wasm/kokose", "classical-n
 all-in = ["extended-json", "haitaka/all-in", "haitaka_wasm/all-in", "classical-nnue"]
 shogi-3d = ["extended-json", "haitaka/shogi-3d", "haitaka_wasm/shogi-3d", "classical-nnue"]
 minishogi-3d = ["extended-json", "haitaka/minishogi-3d", "haitaka_wasm/minishogi-3d", "classical-nnue"]
+
+four-player = ["extended-json", "haitaka/four-player", "haitaka_wasm/four-player"]
+yonin-shogi = ["four-player", "haitaka/yonin-shogi", "haitaka_wasm/yonin-shogi"]
+yonin-doubles = ["four-player", "haitaka/yonin-doubles", "haitaka_wasm/yonin-doubles"]
+yonin-true-doubles = ["four-player", "haitaka/yonin-true-doubles", "haitaka_wasm/yonin-true-doubles"]
+goban-yonin-shogi = ["four-player", "haitaka/goban-yonin-shogi", "haitaka_wasm/goban-yonin-shogi"]
