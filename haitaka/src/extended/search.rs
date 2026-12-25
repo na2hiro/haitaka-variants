@@ -219,6 +219,7 @@ const RECOMMENDED: &[&str] = &[
     "torishogi",
     "toruichi",
     "totsugeki",
+    "volleyball",
     "washogi",
     "xiangqi",
     "zarikani",
