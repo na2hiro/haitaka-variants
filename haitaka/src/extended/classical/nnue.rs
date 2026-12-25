@@ -434,6 +434,14 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             }
             return;
         }
+        if before.shrinks_next() {
+            // The move and the vanishing rim can change any square.
+            for square in 0..R::Geometry::SQUARES {
+                board(square);
+            }
+            self.hand_update(before, after, before.side, &mut change);
+            return;
+        }
         match mv {
             ClassicalMove::Drop { to, .. } | ClassicalMove::MirrorDrop { to, .. } => {
                 board(Position::<R>::idx(to))
