@@ -356,3 +356,10 @@ fn material_rows_add_up_to_the_handmade_score() {
     }
     assert!(seen[2] > 100 && seen[3] > 100, "{seen:?}");
 }
+
+#[test]
+fn recommended_pruning_is_paranoid_in_singles_only() {
+    let spec = crate::extended::JsonPruning::parse_for("recommended", Some(NAME)).unwrap();
+    let expected = "all,partial,paranoid";
+    assert_eq!(spec, crate::extended::JsonPruning::parse(expected).unwrap());
+}

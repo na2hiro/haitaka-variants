@@ -477,3 +477,14 @@ fn a_view_scores_the_position_for_a_seat_not_on_move() {
         assert_eq!(game.other_view(|n| pick % n), Some([1, 2, 3][pick]));
     }
 }
+
+#[test]
+fn recommended_pruning_is_paranoid_in_singles_only() {
+    let spec = crate::extended::JsonPruning::parse_for("recommended", Some(NAME)).unwrap();
+    let expected = if TEAMS {
+        "all,partial"
+    } else {
+        "all,partial,paranoid"
+    };
+    assert_eq!(spec, crate::extended::JsonPruning::parse(expected).unwrap());
+}

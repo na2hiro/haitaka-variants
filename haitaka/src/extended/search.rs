@@ -104,9 +104,11 @@ impl JsonPruning {
     /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
-        if RECOMMENDED.contains(&rule) {
+        let paranoid = RECOMMENDED_SINGLES.contains(&rule);
+        if paranoid || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
+                paranoid,
                 ..Self::ALL
             }
         } else {
@@ -200,9 +202,16 @@ const RECOMMENDED: &[&str] = &[
     "toruichi",
     "totsugeki",
     "washogi",
+    "yonin-doubles",
+    "yonin-true-doubles",
     "zarikani",
     "zarikani-tonbo",
 ];
+
+/// Four-player singles, measured the same way. They get
+/// `all,partial,paranoid`: without `paranoid` they search with MaxN, where the
+/// other options do nothing.
+const RECOMMENDED_SINGLES: &[&str] = &["goban-yonin-shogi", "yonin-medamagaeru", "yonin-shogi"];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
