@@ -415,6 +415,66 @@ fn speed_search_moves_are_whole_turns() {
     }
 }
 
+/// Two walks to the same square leave different squares to walk on to, so a
+/// table entry kept (`keeptt`) from one must not answer for the other: its
+/// best move can be a turn that `root_move` cannot find a walk for.
+#[test]
+fn speed_position_key_separates_walks() {
+    let pieces = [([5, 9], "ah", 0), ([5, 1], "ah", 1), ([5, 8], "ae", 0)];
+    let walk = |squares: &[[u16; 2]]| {
+        let mut game = game::<Speed>(0, &pieces, json!({}), json!([{}, {}]));
+        for step in squares.windows(2) {
+            game.play(mv(step[0], step[1])).unwrap();
+        }
+        game
+    };
+    let left = walk(&[[5, 8], [4, 7], [5, 6]]);
+    let right = walk(&[[5, 8], [6, 7], [5, 6]]);
+    assert!(left.current().continuing_speed());
+    let turns = |g: &ClassicalGame<Speed>| SearchGame::moves(g, usize::MAX, &mut || false).unwrap();
+    assert_ne!(turns(&left), turns(&right));
+    assert_ne!(left.position_key(), right.position_key());
+    // The order of the squares does not matter, and a finished turn forgets them.
+    let one = walk(&[[5, 8], [4, 7], [5, 7], [5, 6]]);
+    let other = walk(&[[5, 8], [5, 7], [4, 7], [5, 6]]);
+    assert_eq!(one.position_key(), other.position_key());
+    let finish = |mut g: ClassicalGame<Speed>| {
+        g.play(ClassicalMove::Pass { schema_version: 3 }).unwrap();
+        g.position_key()
+    };
+    assert_eq!(finish(left), finish(right));
+}
+
+/// The table kept from one walk must not answer a search after another: here
+/// the best turn of the first walk ends on a square the second one has left,
+/// and `root_move` found no walk there.
+#[test]
+fn speed_kept_table_returns_reachable_turns() {
+    use crate::extended::search::{JsonPruning, set_json_pruning, take_kept_table};
+    set_json_pruning(JsonPruning::ALL);
+    let left = [[5, 8], [6, 8], [5, 7]];
+    let right = [[5, 8], [4, 8], [5, 7]];
+    for (bishop, walks) in [([1, 5], [left, right]), ([9, 5], [right, left])] {
+        let pieces = [
+            ([5, 9], "ah", 0),
+            ([5, 1], "ah", 1),
+            ([5, 8], "ae", 0),
+            (bishop, "af", 1),
+        ];
+        take_kept_table();
+        for walk in walks {
+            let mut game = game::<Speed>(0, &pieces, json!({}), json!([{}, {}]));
+            for step in walk.windows(2) {
+                game.play(mv(step[0], step[1])).unwrap();
+            }
+            let best = game.search(2, u32::MAX, 3000).unwrap().best_move.unwrap();
+            assert!(game.moves().contains(&best), "{bishop:?}: {best:?}");
+        }
+    }
+    take_kept_table();
+    set_json_pruning(JsonPruning::default());
+}
+
 /// Self-play by search must finish its turns: a search that spends a ply per
 /// step never passes, since one more own step always hides the reply.
 #[test]

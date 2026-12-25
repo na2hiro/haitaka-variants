@@ -3398,6 +3398,13 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         if R::NUMBERS.is_some() && self.repeats.at_most(p.key) == 1 {
             return search::repetition_key(current, 0);
         }
+        if p.continuing_speed() {
+            // The squares walked this turn decide where it may still end.
+            let mut visited = self.speed_visited();
+            while let Some(square) = visited.pop_first() {
+                current ^= search::repetition_key(square as u64 + 1, 0);
+            }
+        }
         let earlier = self.history[..self.history.len() - 1]
             .iter()
             .filter(|q| {
