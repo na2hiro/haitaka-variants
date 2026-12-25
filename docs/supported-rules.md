@@ -3,6 +3,8 @@
 - (default:) 本将棋
 - `kyoto`, `kinkei-mai`, `microshogi`, `kyoto-minishogi`: the remaining reversible small-board games, Shogitter IDs 19, 123, 98 and 125. See [rules, JSON and validation](flip-small-shogi.md).
 - `minishogi`: 5五将棋 (Shogitter rule 51), with a compact 64-bit board, a one-rank promotion zone, and Shogitter-compatible repetition. See [the rule and storage documentation](minishogi.md).
+- `shogi-3d`, `minishogi-3d`: 三次元将棋 and 三次元5五将棋 (Shogitter IDs 166 and 170). See [coordinates, training and benchmarks](movement-rules.md#三次元将棋三次元5五将棋).
+- `kerorinmura`, `medamagaeru`: けろりんむら and めだまがえる (Shogitter IDs 120 and 121). See [rules, JSON, benchmarks and validation](movement-rules.md#けろりんむらめだまがえる).
 - `annan`: 安南将棋. When a piece B is placed behind a piece A and they're on the same side, A moves as if it's B.
 - `anhoku`: 安北将棋. When a piece B is placed in front of a piece A and they're on the same side, A moves as if it's B.
 - `antouzai`: 安東西将棋. Friendly pieces immediately left and right of A donate movement to A. If both adjacent donors exist, A can move as the union of both donor movement types.

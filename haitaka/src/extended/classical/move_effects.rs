@@ -63,6 +63,7 @@ impl<R: ClassicalRule> Position<R> {
                     color: self.side,
                 },
             },
+            _ => unreachable!(),
         }
     }
 
@@ -137,7 +138,7 @@ impl<R: ClassicalRule> Position<R> {
         false
     }
 
-    pub(super) fn classical_capture_outcome(&self) -> Outcome {
+    pub(super) fn effect_capture_outcome(&self) -> Outcome {
         if !R::MOVE_EFFECTS.is_empty() {
             let black_missing = self.royals(0) == 0;
             let white_missing = self.royals(1) == 0;
@@ -513,27 +514,20 @@ impl<R: ClassicalRule> Position<R> {
 
     fn apply_reversi<const KEY: bool>(&mut self, to: usize) {
         let Some(mover) = self.cells[to] else { return };
+        let friends = self.occupied[mover.color as usize];
+        let enemies = self.occupied[(mover.color ^ 1) as usize];
         if R::NEUTRAL_PIECE.is_none()
-            && Self::king_neighbors(to).intersection(self.occupied[(mover.color ^ 1) as usize])
-                == Bits::<R>::EMPTY
+            && Self::king_neighbors(to).intersection(enemies) == Bits::<R>::EMPTY
         {
             return;
         }
-        for &(dx, dy) in KING {
-            let mut ray = Bits::<R>::EMPTY;
-            let mut at = to;
-            while let Some(next) = R::Geometry::offset(at, dx, dy) {
-                let Some(piece) = self.cells[next] else { break };
-                if piece.color == mover.color {
-                    while let Some(square) = ray.pop_first() {
-                        let mut flipped = self.cells[square].unwrap();
-                        flipped.color = mover.color;
-                        self.put_cell::<KEY>(square, Some(flipped));
-                    }
-                    break;
-                }
-                ray.insert(next);
-                at = next;
+        let rays = Self::effect_atoms().sandwich_rays();
+        for direction in 0..8 {
+            let mut ray = rays.bracket(to, direction, friends, enemies, false);
+            while let Some(square) = ray.pop_first() {
+                let mut flipped = self.cells[square].unwrap();
+                flipped.color = mover.color;
+                self.put_cell::<KEY>(square, Some(flipped));
             }
         }
     }

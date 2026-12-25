@@ -81,6 +81,34 @@ fn footwork_checkmate_ends_play_despite_allowing_ignored_checks() {
 }
 
 #[test]
+fn history_may_go_on_after_a_mate_shogitter_does_not_call() {
+    let pieces = [
+        ([4, 9], "ah", 0),
+        ([4, 4], "aa", 0),
+        ([3, 3], "ak", 0),
+        ([4, 2], "ah", 1),
+        ([3, 1], "ad", 1),
+        ([4, 1], "ae", 1),
+        ([5, 1], "ag", 1),
+        ([3, 2], "ae", 1),
+    ];
+    let mut g = ClassicalGame::root(position::<Footwork>(0, &pieces, ClassicalState::default()));
+    g.play(mv([4, 4], [4, 3], true)).unwrap();
+    assert_eq!(g.outcome(), Outcome::win(0));
+    // Taking one checker leaves the other check, which the rule allows.
+    let reply = mv([3, 2], [4, 3], false);
+    assert!(g.clone().play(reply).is_err());
+    g.push(reply);
+    let mut replayed = ClassicalGame::<Footwork>::parse(&g.to_json()).unwrap();
+    let best = replayed.search(3, 10_000, 100_000).unwrap().best_move;
+    assert_eq!(best, Some(mv([3, 3], [4, 2], false)));
+    // A game that ended by capturing a king has no more moves.
+    replayed.push(best.unwrap());
+    replayed.push(mv([5, 1], [5, 2], false));
+    assert!(ClassicalGame::<Footwork>::parse(&replayed.to_json()).is_err());
+}
+
+#[test]
 fn doukin_protects_moved_or_dropped_pieces_and_preserves_the_safe_king_exception() {
     let pieces = [
         ([5, 5], "ah", 0),

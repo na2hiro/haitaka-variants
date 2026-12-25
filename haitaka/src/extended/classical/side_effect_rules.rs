@@ -67,6 +67,7 @@ macro_rules! side_effect_rule {
             const PROMOTION_RANKS: usize = 3;
             const TRACK_KINDS: bool = true;
             const PREPARE_EFFECT_MASKS: bool = true;
+            const PREPARE_SANDWICH_RAYS: bool = $id == 42;
             const CACHE_ROYALS: bool = true;
             const ALLOW_DEAD_BOARD_PIECES: bool = true;
             const ALLOW_NO_ROYALS: bool = matches!(Self::ID, 77 | 78 | 42);
