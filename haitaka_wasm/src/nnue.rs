@@ -4,7 +4,7 @@ pub mod classical;
 use haitaka::RuleSpec;
 use std::fmt;
 
-use crate::nnue_kernels::AffineKernel;
+use crate::nnue_kernels::{AffineKernel, clamp_accumulator, clipped_relu};
 use haitaka::{BitBoard, Board, Color, Move, Piece, Square};
 #[cfg(any(
     feature = "neko",
@@ -118,7 +118,7 @@ const HIDDEN_LAYER_1_DIMENSIONS: usize = 16;
 const HIDDEN_LAYER_2_DIMENSIONS: usize = 32;
 const OUTPUT_LAYER_DIMENSIONS: usize = 1;
 const OUTPUT_SCALE: i32 = 16;
-const WEIGHT_SCALE_BITS: i32 = 6;
+const WEIGHT_SCALE_BITS: u32 = 6;
 /// Board size of the compiled rule (9x9 for standard and donor rules).
 const FILES: usize = haitaka::BOARD_WIDTH;
 const RANKS: usize = haitaka::BOARD_HEIGHT;
@@ -1866,23 +1866,13 @@ fn sub_i16(lhs: i16, rhs: i16) -> i16 {
 }
 
 fn fill_transformed_features(output: &mut [u8], accumulator: &[i16]) {
-    for (dst, &value) in output.iter_mut().zip(accumulator) {
-        *dst = clamp_transformed(value);
-    }
-}
-
-fn clamp_transformed(value: i16) -> u8 {
     // The serializer scales FT weights/biases by 127, already in activation
     // units. Only affine hidden layers need the additional six-bit shift.
-    i32::from(value).clamp(0, 127) as u8
+    clamp_accumulator(accumulator, output);
 }
 
 fn clipped_relu_array<const DIMENSIONS: usize>(input: [i32; DIMENSIONS]) -> [u8; DIMENSIONS] {
-    let mut output = [0; DIMENSIONS];
-    for (dst, value) in output.iter_mut().zip(input) {
-        *dst = (value >> WEIGHT_SCALE_BITS).clamp(0, 127) as u8;
-    }
-    output
+    clipped_relu::<WEIGHT_SCALE_BITS, DIMENSIONS>(&input)
 }
 
 fn bucket_for_board(board: &Board) -> usize {
@@ -2796,7 +2786,9 @@ mod tests {
             (127, 127),
             (128, 127),
         ] {
-            assert_eq!(clamp_transformed(encoded), expected);
+            let mut output = [0; 1];
+            fill_transformed_features(&mut output, &[encoded]);
+            assert_eq!(output, [expected]);
         }
         // Hidden affine products, unlike FT accumulators, carry weight scale 64.
         assert_eq!(
