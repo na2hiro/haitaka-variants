@@ -165,6 +165,7 @@ const RECOMMENDED: &[&str] = &[
     "kaku",
     "kanashibari",
     "kinkei-mai",
+    "kokose",
     "kyo-left",
     "kyo-right",
     "kyoto",
