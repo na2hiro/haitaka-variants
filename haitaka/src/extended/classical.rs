@@ -3345,6 +3345,13 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         if let Some(pending) = self.pending() {
             current = fold_pending(pending, current);
         }
+        if p.continuing_speed() {
+            // The squares walked this turn decide where it may still end.
+            let mut visited = self.speed_visited();
+            while let Some(square) = visited.pop_first() {
+                current ^= search::repetition_key(square as u64 + 1, 0);
+            }
+        }
         let earlier = self.history[..self.history.len() - 1]
             .iter()
             .filter(|q| {
