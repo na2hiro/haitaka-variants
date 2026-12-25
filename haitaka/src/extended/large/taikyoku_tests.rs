@@ -1,11 +1,14 @@
 use super::*;
 fn game(ps: &[([u16; 2], &str, u8)]) -> LargeGame {
+    game_for(0, ps)
+}
+fn game_for(side_to_move: u8, ps: &[([u16; 2], &str, u8)]) -> LargeGame {
     let mut pieces = vec![([36, 36], "cg", 0), ([36, 1], "cg", 1)];
     pieces.retain(|p| !ps.iter().any(|q| q.1 == "cg" && q.2 == p.2));
     pieces.extend_from_slice(ps);
     LargeGame::root(
         Pos::from_wire(&WirePosition {
-            side_to_move: 0,
+            side_to_move,
             pieces: pieces
                 .iter()
                 .map(|&(at, id, color)| ClassicalPiece::make(at, id, color, None))
@@ -226,6 +229,52 @@ fn transit_capture_can_remove_both_last_royals_at_once() {
     let mut g = LargeGame::root(Pos::from_wire(&q).unwrap()).unwrap();
     g.play(mv([18, 18], &[[14, 14]], false)).unwrap();
     assert_eq!(g.outcome(), Outcome::DRAW);
+}
+
+#[test]
+fn bunju_jumps_three_squares_or_four_diagonally_forward() {
+    for color in [0, 1] {
+        let sign = if color == 0 { 1 } else { -1 };
+        for (dx, dy, range) in [
+            (1, -1, 4),
+            (-1, -1, 4),
+            (0, -1, 3),
+            (1, 0, 3),
+            (-1, 0, 3),
+            (1, 1, 3),
+            (0, 1, 3),
+            (-1, 1, 3),
+        ] {
+            let at = |n: i32| [(18 + sign * dx * n) as u16, (18 + sign * dy * n) as u16];
+            // Surrounding pieces stop the queen move, leaving only the jumps.
+            let mut g = game_for(
+                color,
+                &[
+                    ([18, 18], "tn", color),
+                    (at(1), "aa", color),
+                    (at(2), "aa", 1 - color),
+                    (at(3), "aa", 1 - color),
+                    (at(4), "aa", 1 - color),
+                    (at(5), "aa", 1 - color),
+                ],
+            );
+            for n in 1..=5 {
+                assert_eq!(
+                    g.moves().contains(&mv([18, 18], &[at(n)], false)),
+                    (2..=range).contains(&n),
+                    "color {color}, direction ({dx}, {dy}), distance {n}"
+                );
+            }
+            let before = g.to_json();
+            g.play(mv([18, 18], &[at(range)], false)).unwrap();
+            assert_eq!(id(&g, at(range)), "tn");
+            for n in 1..range {
+                assert_eq!(id(&g, at(n)), "aa");
+            }
+            g.pop();
+            assert_eq!(g.to_json(), before);
+        }
+    }
 }
 
 #[test]
