@@ -76,9 +76,90 @@ struct Ray {
     limit: u16,
 }
 
+/// Orthogonal rays first, then diagonals. Opposite directions are paired.
+#[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+pub(super) struct SandwichRays<B>(Vec<[B; 8]>);
+
+impl<B: SquareSet> SandwichRays<B> {
+    fn build<G: BoardGeometry<Bits = B>>() -> Self {
+        const DIRECTIONS: [(isize, isize); 8] = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+        ];
+        Self(
+            (0..G::SQUARES)
+                .map(|from| {
+                    std::array::from_fn(|direction| {
+                        let (dx, dy) = DIRECTIONS[direction];
+                        let mut ray = B::EMPTY;
+                        let mut at = from;
+                        while let Some(next) = G::offset(at, dx, dy) {
+                            ray.insert(next);
+                            at = next;
+                        }
+                        ray
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(feature = "classical-rules")]
+    fn closest(bits: B, direction: usize) -> Option<usize> {
+        if direction % 2 == 0 {
+            bits.first()
+        } else {
+            bits.last()
+        }
+    }
+
+    /// Enemies between the landing square and a friend (or, optionally, the edge).
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn bracket(
+        &self,
+        to: usize,
+        direction: usize,
+        friends: B,
+        enemies: B,
+        edge: bool,
+    ) -> B {
+        let ray = self.0[to][direction];
+        match Self::closest(ray.intersection(enemies.complement()), direction) {
+            Some(at) if friends.contains(at) => ray.intersection(self.0[at][direction ^ 1]),
+            None if edge => ray,
+            _ => B::EMPTY,
+        }
+    }
+
+    /// An enemy adjacent to the landing square or behind an uninterrupted run of friends.
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn balance_end(
+        &self,
+        to: usize,
+        direction: usize,
+        friends: B,
+        enemies: B,
+    ) -> Option<usize> {
+        Self::closest(
+            self.0[to][direction].intersection(friends.complement()),
+            direction,
+        )
+        .filter(|&at| enemies.contains(at))
+    }
+}
+
 pub struct Atoms<G: BoardGeometry> {
     /// `steps[(piece * 2 + color) * SQUARES + square]`.
     steps: Vec<G::Bits>,
+    /// Reverse step masks, unioned across kinds, indexed by defender color.
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    step_sources: Vec<G::Bits>,
     /// Rays of each piece and color, indexed `piece * 2 + color`.
     rays: Vec<Vec<Ray>>,
     /// Distinct board directions.
@@ -108,6 +189,8 @@ pub struct Atoms<G: BoardGeometry> {
     /// `super::cell_key` of every piece, color and square, in `steps` order.
     cell_keys: Vec<u64>,
     topology: Option<Box<TopologyTables<G::Bits>>>,
+    #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
+    sandwich_rays: Option<SandwichRays<G::Bits>>,
 }
 
 impl<G: BoardGeometry> Atoms<G> {
@@ -172,15 +255,6 @@ impl<G: BoardGeometry> Atoms<G> {
                     .collect()
             })
             .collect();
-        let files = (0..G::WIDTH)
-            .map(|file| {
-                let mut set = G::Bits::EMPTY;
-                for rank in 0..G::HEIGHT {
-                    set.insert(G::index(file, rank).unwrap());
-                }
-                set
-            })
-            .collect();
         let mut orthogonal = Vec::new();
         let mut edge = G::Bits::EMPTY;
         let mut promotion_zone = [G::Bits::EMPTY; 2];
@@ -196,14 +270,21 @@ impl<G: BoardGeometry> Atoms<G> {
                     }
                 }
                 orthogonal.push(adjacent);
-                let (_, rank) = G::coordinates(at).unwrap();
-                for (color, zone) in promotion_zone.iter_mut().enumerate() {
-                    let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
-                    if rank < R::PROMOTION_RANKS {
-                        zone.insert(at);
-                    }
+            }
+        }
+        for at in 0..squares {
+            let (_, rank) = G::coordinates(at).unwrap();
+            for (color, zone) in promotion_zone.iter_mut().enumerate() {
+                let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
+                if rank < R::PROMOTION_RANKS {
+                    zone.insert(at);
                 }
             }
+        }
+        let file_count = G::WIDTH + if R::DIAGONAL_FILES { G::HEIGHT - 1 } else { 0 };
+        let mut files = vec![G::Bits::EMPTY; file_count];
+        for square in 0..squares {
+            files[R::file_index(square)].insert(square);
         }
         // Every ray occurs for both colors, reversed, so reverses exist.
         let opposite = vectors
@@ -233,8 +314,21 @@ impl<G: BoardGeometry> Atoms<G> {
         }
         let topology = (R::TOPOLOGY != Topology::Flat)
             .then(|| Box::new(Self::build_topology::<R>(&mut steps)));
+        let mut step_sources = Vec::new();
+        if R::PREPARE_STEP_SOURCES {
+            step_sources.resize(2 * squares, G::Bits::EMPTY);
+            for (slot, masks) in steps.chunks_exact(squares).enumerate() {
+                let color = slot % 2;
+                for (to, &mask) in masks.iter().enumerate() {
+                    let union = &mut step_sources[color * squares + to];
+                    *union = union.union(mask);
+                }
+            }
+        }
         Self {
             topology,
+            step_sources,
+            sandwich_rays: R::PREPARE_SANDWICH_RAYS.then(SandwichRays::build::<G>),
             opposite,
             used,
             cell_keys,
@@ -250,6 +344,11 @@ impl<G: BoardGeometry> Atoms<G> {
             edge,
             promotion_zone,
         }
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn sandwich_rays(&self) -> &SandwichRays<G::Bits> {
+        self.sandwich_rays.as_ref().unwrap()
     }
 
     fn build_topology<R: CaptureRoyalRule<Geometry = G>>(
@@ -538,6 +637,47 @@ impl<G: BoardGeometry> Atoms<G> {
         set
     }
 
+    /// Cannon rays share the ordinary first-blocker lookup. The first
+    /// blocker is the screen, and the second is the only possible capture.
+    pub(super) fn cannon_targets(
+        &self,
+        piece: PieceId,
+        color: u8,
+        from: usize,
+        occupied: G::Bits,
+        quiet_before: bool,
+        quiet_after: bool,
+    ) -> G::Bits {
+        let slot = Self::slot(piece, color);
+        let mut targets = self.steps[slot * G::SQUARES + from].intersection(occupied.complement());
+        for &ray in &self.rays[slot] {
+            let before = self.slide(ray, from, occupied);
+            if quiet_before {
+                targets = targets.union(before.intersection(occupied.complement()));
+            }
+            if let Some(screen) = before.intersection(occupied).first() {
+                let after = self.slide(ray, screen, occupied);
+                targets = targets.union(if quiet_after {
+                    after
+                } else {
+                    after.intersection(occupied)
+                });
+            }
+        }
+        for &(dx, dy) in &self.vectors {
+            let Some(screen) = G::offset(from, dx, dy) else {
+                continue;
+            };
+            if occupied.contains(screen)
+                && self.steps[slot * G::SQUARES + from].contains(screen)
+                && let Some(to) = G::offset(screen, dx, dy)
+            {
+                targets.insert(to);
+            }
+        }
+        targets
+    }
+
     /// `color`'s pieces on `file` with the wire ID of `piece`.
     pub fn file_count(&self, kinds: &[G::Bits], piece: PieceId, color: u8, file: usize) -> usize {
         let mask = self.files[file];
@@ -585,7 +725,7 @@ impl<G: BoardGeometry> Atoms<G> {
     /// and no capture restrictions in check detection. Probe each ray's
     /// closest blocker once, even where several species share that ray.
     #[cfg(feature = "classical-rules")]
-    pub(super) fn any_unrestricted_attacker(
+    pub(super) fn any_unrestricted_attacker<const FROM_SOURCES: bool>(
         &self,
         kinds: &[G::Bits],
         cells: &[Option<Cell>],
@@ -593,12 +733,46 @@ impl<G: BoardGeometry> Atoms<G> {
         to: usize,
         occupied: G::Bits,
     ) -> bool {
+        self.any_unrestricted_attacker_where::<FROM_SOURCES>(
+            kinds,
+            cells,
+            color,
+            to,
+            occupied,
+            |_| true,
+        )
+    }
+
+    #[cfg(feature = "classical-rules")]
+    pub(super) fn any_unrestricted_attacker_where<const FROM_SOURCES: bool>(
+        &self,
+        kinds: &[G::Bits],
+        cells: &[Option<Cell>],
+        color: u8,
+        to: usize,
+        occupied: G::Bits,
+        allowed: impl Fn(PieceId) -> bool,
+    ) -> bool {
         let enemy = color ^ 1;
         let squares = G::SQUARES;
-        for (piece, pair) in kinds.chunks_exact(2).enumerate() {
-            let reverse = (piece * 2 + color as usize) * squares + to;
-            if self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY {
-                return true;
+        if FROM_SOURCES {
+            let mut candidates =
+                self.step_sources[color as usize * squares + to].intersection(occupied);
+            while let Some(from) = candidates.pop_first() {
+                let c = cells[from].unwrap();
+                let reverse = Self::slot(c.piece, color) * squares + to;
+                if c.color == enemy && allowed(c.piece) && self.steps[reverse].contains(from) {
+                    return true;
+                }
+            }
+        } else {
+            for (piece, pair) in kinds.chunks_exact(2).enumerate() {
+                let reverse = (piece * 2 + color as usize) * squares + to;
+                if allowed(PieceId(piece as u16))
+                    && self.steps[reverse].intersection(pair[enemy as usize]) != G::Bits::EMPTY
+                {
+                    return true;
+                }
             }
         }
         for (direction, &reverse) in self.opposite.iter().enumerate() {
@@ -614,6 +788,7 @@ impl<G: BoardGeometry> Atoms<G> {
             if let Some(at) = closest {
                 let c = cells[at].unwrap();
                 if c.color == enemy
+                    && allowed(c.piece)
                     && self.rays[Self::slot(c.piece, enemy)]
                         .iter()
                         .any(|ray| ray.direction == reverse)

@@ -1,4 +1,4 @@
-//! Search over completed turns, shared by the JSON v1–v5 rule backends.
+//! Search over rule-local actions, shared by the JSON v1–v5 rule backends.
 use super::{Game, JsonMove, MATE, Outcome, Position, Shoshogi};
 use crate::search::{
     Bound, ChildResult, ChildSearchPhase, ChildTrial, QuiescenceWindow, search_child,
@@ -145,6 +145,7 @@ impl JsonPruning {
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
+    "alice",
     "checker-shogi",
     "chushogi",
     "cylinder",
@@ -152,14 +153,17 @@ const RECOMMENDED: &[&str] = &[
     "dobutsu",
     "donut",
     "doukin",
+    "duck",
     "footwork",
     "gyaku",
+    "hanno",
     "heian-dai",
     "hiroi",
     "hisha",
     "hono-shishi",
     "kaku",
     "kanashibari",
+    "kerorinmura",
     "kinkei-mai",
     "kyo-left",
     "kyo-right",
@@ -167,6 +171,7 @@ const RECOMMENDED: &[&str] = &[
     "kyoto-minishogi",
     "lortap",
     "madrasi",
+    "medamagaeru",
     "microshogi",
     "nakodo",
     "narazu",
@@ -183,7 +188,10 @@ const RECOMMENDED: &[&str] = &[
     "shishio",
     "sho-kyo-left",
     "sho-kyo-right",
+    "shogi-vs-chess",
+    "shogi-vs-go",
     "shoshogi",
+    "tokoyo",
     "torazu-gin",
     "torishogi",
     "toruichi",
@@ -264,6 +272,12 @@ fn by_priority_inner<G: SearchGame>(
     best: Option<G::Move>,
     quiet: Option<impl Fn(G::Move) -> i32>,
 ) -> Vec<G::Move> {
+    if quiet.is_none() && g.all_moves_quiet() {
+        if let Some(index) = best.and_then(|best| moves.iter().position(|&m| m == best)) {
+            moves[..=index].rotate_right(1);
+        }
+        return moves;
+    }
     let mut scored = Vec::new();
     let mut zeros = 0;
     for i in 0..moves.len() {
@@ -311,7 +325,22 @@ pub(super) trait SearchGame {
     const MAY_FORCE_TACTICS: bool = false;
     /// A position without legal moves is lost for the side to move.
     const NO_MOVE_LOSES: bool = false;
+    const MAY_KEEP_SIDE: bool = false;
+    fn must_evade_check(&self) -> bool {
+        false
+    }
+    fn finish_turn_in_quiescence(&self, _left: u8) -> bool {
+        false
+    }
+    fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        self.moves(usize::MAX, stop)
+    }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
+    /// The move to report for a root move of `moves`. A game whose search
+    /// moves stand for several actions returns the first action.
+    fn root_move(&self, mv: Self::Move) -> Self::Move {
+        mv
+    }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     fn side(&self) -> u8;
     fn evaluate(&self) -> i32;
@@ -328,6 +357,9 @@ pub(super) trait SearchGame {
         Some(moves)
     }
     fn requires_tactical_move(&self) -> bool {
+        false
+    }
+    fn all_moves_quiet(&self) -> bool {
         false
     }
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
@@ -660,29 +692,46 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             generated = Some(moves);
         }
+        let full_width = (G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left))
+            || (left > 0 && g.must_evade_check());
         let mut window = QuiescenceWindow::new(alpha, beta, false);
-        let stand_pat = self.eval(g);
-        // If the static score cannot raise alpha, the obligation does not
-        // affect the window and the normal tactical generation suffices.
-        let forced =
-            G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
-        if !forced && let Some(score) = window.stand_pat(stand_pat) {
-            return score;
-        }
-        if left == 0 {
-            return window.alpha();
+        if !full_width {
+            let stand_pat = self.eval(g);
+            // If the static score cannot raise alpha, the obligation does not
+            // affect the window and the normal tactical generation suffices.
+            let forced =
+                G::MAY_FORCE_TACTICS && left > 0 && stand_pat > alpha && g.requires_tactical_move();
+            if !forced && let Some(score) = window.stand_pat(stand_pat) {
+                return score;
+            }
+            if left == 0 {
+                return window.alpha();
+            }
         }
         let moves = match generated {
+            _ if full_width => match g.quiescence_turn_moves(&mut || self.expired()) {
+                Some(moves) => moves,
+                None => return 0,
+            },
             Some(moves) => moves,
             None => match g.tactical_moves(&mut || self.expired()) {
                 Some(moves) => moves,
                 None => return 0,
             },
         };
+        if full_width && moves.is_empty() {
+            return self.eval(g);
+        }
+        let side = g.side();
         for mv in by_priority(g, moves, None) {
             g.push(mv);
             let (child_alpha, child_beta) = window.child_window();
-            let v = -self.qsearch(g, child_alpha, child_beta, left - 1, ply + 1);
+            let next_left = left.saturating_sub(1);
+            let v = if G::MAY_KEEP_SIDE && g.side() == side {
+                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1)
+            } else {
+                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1)
+            };
             g.pop();
             if self.stopped {
                 return 0;
@@ -786,7 +835,14 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return (0, None);
         };
         if moves.is_empty() {
-            return (if G::NO_MOVE_LOSES { -MATE + ply } else { g.evaluate() }, None);
+            return (
+                if G::NO_MOVE_LOSES {
+                    -MATE + ply
+                } else {
+                    g.evaluate()
+                },
+                None,
+            );
         }
         let can_reduce = LMR
             && G::REDUCE_QUIET_MOVES
@@ -819,6 +875,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     .get(ply as usize)
                     .is_some_and(|k| k.contains(&Some(mv)));
                 g.push(mv);
+                let same_side = G::MAY_KEEP_SIDE && g.side() == side;
                 let reduction = if reducible && !g.royal_threatened(side ^ 1) {
                     (lmr_reduction(depth, node.number) - i32::from(pv_node) - i32::from(killer))
                         .clamp(0, i32::from(depth) - 2)
@@ -854,7 +911,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                             }
                             _ => {}
                         }
-                        let (value, _) = search.negamax(g, depth, alpha, beta, ply + 1);
+                        // search_child uses negated child windows and scores.
+                        let value = if same_side {
+                            -search.negamax(g, depth, -beta, -alpha, ply + 1).0
+                        } else {
+                            search.negamax(g, depth, alpha, beta, ply + 1).0
+                        };
                         if search.stopped {
                             Err(())
                         } else {
@@ -992,6 +1054,7 @@ pub(super) fn search_position<G: SearchGame>(
     }
     let elapsed_ms = search.start.elapsed().as_secs_f64() * 1000.;
     let (best_move, _) = select_root_move(None, completed_move, || fallback);
+    let best_move = best_move.map(|mv| game.root_move(mv));
     Ok(SearchResult {
         schema_version: G::SCHEMA,
         best_move,

@@ -130,33 +130,6 @@ standard_variant!(Doukin, DoukinState, 145, "doukin", false, false, true);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Shishi;
 
-const LION_STEPS: &[(isize, isize)] = &[
-    (-2, -2),
-    (-2, -1),
-    (-2, 0),
-    (-2, 1),
-    (-2, 2),
-    (-1, -2),
-    (-1, -1),
-    (-1, 0),
-    (-1, 1),
-    (-1, 2),
-    (0, -2),
-    (0, -1),
-    (0, 1),
-    (0, 2),
-    (1, -2),
-    (1, -1),
-    (1, 0),
-    (1, 1),
-    (1, 2),
-    (2, -2),
-    (2, -1),
-    (2, 0),
-    (2, 1),
-    (2, 2),
-];
-
 const SHISHI_PIECES: &[PieceDef] = &[
     piece!("aa", &[(0, -1)], &[], Some(PieceId(12)), 0, false, 1, 100),
     piece!("ab", &[], &[(0, -1)], Some(PieceId(13)), 1, false, 1, 300),

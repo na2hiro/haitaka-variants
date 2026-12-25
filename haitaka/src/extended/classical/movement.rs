@@ -135,28 +135,6 @@ const PIECES: &[PieceDef] = &[
         750
     ),
 ];
-const BACK_RANK: [&str; 9] = ["ab", "ac", "ad", "ae", "ah", "ae", "ad", "ac", "ab"];
-
-fn initial(height: u16, checker: bool) -> Vec<ClassicalPiece> {
-    let back = if height == 11 { 2 } else { 1 };
-    let mut pieces = Vec::with_capacity(40);
-    for (i, piece) in BACK_RANK.into_iter().enumerate() {
-        let x = i as u16 + 1;
-        for color in [1, 0] {
-            let mut place = |rank, piece| {
-                let y = if color == 1 { rank } else { height + 1 - rank };
-                pieces.push(ClassicalPiece::make([x, y], piece, color, None));
-            };
-            place(back, piece);
-            place(back + 2, "aa");
-            if !checker && (x == 2 || x == 8) {
-                place(back + 1, if (x == 2) == (color == 1) { "af" } else { "ag" });
-            }
-        }
-    }
-    pieces
-}
-
 macro_rules! movement_rule {
     ($rule:ident, $id:literal, $name:literal, $h:literal, $topology:ident, $freeze:ident, $mate:literal) => {
         #[cfg(feature = $name)]
@@ -183,7 +161,7 @@ macro_rules! movement_rule {
             const TOPOLOGY: Topology = Topology::$topology;
 
             fn initial() -> Vec<ClassicalPiece> {
-                initial($h, Self::ID == 174)
+                standard_initial($h, Self::ID == 174)
             }
 
             fn capture_return(piece: PieceId) -> Option<PieceId> {

@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
 use haitaka::extended::classical::ClassicalRule;
-use haitaka::extended::classical::nnue::{self, FeatureLayout, ROW_CAPACITY};
+use haitaka::extended::classical::nnue::{self, FeatureLayout, row_capacity};
 #[cfg(feature = "shoshogi")]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
 #[cfg(not(feature = "shoshogi"))]
@@ -17,7 +17,11 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+const ROW_CAPACITY: usize = row_capacity::<Selected>();
 const ROW_BYTES: usize = 12 + ROW_CAPACITY * 4;
+// Keep the 12-byte header. Large rows use two bytes per count and one pad byte.
+const WIDE_COUNTS: bool = ROW_CAPACITY > u8::MAX as usize;
+const RESULT_OFFSET: usize = if WIDE_COUNTS { 10 } else { 8 };
 const CHUNK_GAMES: u32 = 32;
 
 #[derive(Args, Debug)]
@@ -39,7 +43,7 @@ pub struct GenerateArgs {
     board_compatible: bool,
     /// Score that ends a game after four searches in a row (raise it for rules
     /// whose start position is already lopsided in material).
-    #[arg(long, default_value_t = 3000)]
+    #[arg(long, default_value_t = if Selected::GO_HYBRID { 12_000 } else { 3_000 })]
     adjudicate_score: i32,
     /// Record no position where the side to move can capture. Under forced
     /// captures quiescence never evaluates such positions (it must search the
@@ -135,6 +139,15 @@ fn opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<Optio
     Ok(Some(game))
 }
 
+fn redraw_opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<CompiledGame> {
+    for _ in 0..1000 {
+        if let Some(game) = opening(initial, rng, plies)? {
+            return Ok(game);
+        }
+    }
+    anyhow::bail!("random opening ended early after 1000 attempts");
+}
+
 fn write_atomic(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
     let temp = path.with_extension("partial");
     let mut writer = BufWriter::new(File::create(&temp)?);
@@ -207,11 +220,18 @@ fn row(
     row[4] = game.side_to_move();
     row[5] = layout.bucket(game.current()) as u8;
     for side in 0..2 {
+        let mut count = 0u16;
         for (i, feature) in layout.rows(game.current(), side as u8).enumerate() {
             assert!(i < ROW_CAPACITY);
             let offset = 12 + 2 * (side * ROW_CAPACITY + i);
             row[offset..offset + 2].copy_from_slice(&feature.to_le_bytes());
-            row[6 + side] += 1;
+            count += 1;
+        }
+        if WIDE_COUNTS {
+            let offset = 6 + 2 * side;
+            row[offset..offset + 2].copy_from_slice(&count.to_le_bytes());
+        } else {
+            row[6 + side] = count as u8;
         }
     }
     row
@@ -236,13 +256,18 @@ fn generate_game(
     } else {
         rng(args.seed, index)
     };
-    let Some(mut game) = opening(initial, &mut rng, 8)? else {
-        ensure!(args.board_compatible, "random opening ended early");
-        return Ok(());
+    let mut game = if args.board_compatible {
+        let Some(game) = opening(initial, &mut rng, 8)? else {
+            return Ok(());
+        };
+        game
+    } else {
+        redraw_opening(initial, &mut rng, 8)?
     };
     let mut rows = Vec::new();
     let mut adjudication = None;
     let mut streak = 0;
+    let mut stuck = None;
     for ply in 8..args.max_plies {
         let result = if let Some(model) = teacher {
             game.search_with_nnue(100, u32::MAX, args.nodes_per_move, model)
@@ -251,6 +276,7 @@ fn generate_game(
         }
         .map_err(|e| anyhow!(e))?;
         let Some(mut mv) = result.best_move else {
+            stuck = stuck_winner(&game);
             break;
         };
         if result.completed_depth > 0 {
@@ -284,13 +310,22 @@ fn generate_game(
     } else {
         game.outcome()
             .winner
+            .or(stuck)
             .or(adjudication.filter(|_| streak >= 4))
     };
     for mut row in rows {
-        row[8] = winner.map_or(0, |winner| if winner == row[4] { 1i8 } else { -1i8 }) as u8;
+        row[RESULT_OFFSET] =
+            winner.map_or(0, |winner| if winner == row[4] { 1i8 } else { -1i8 }) as u8;
         out.write_all(&row)?;
     }
     Ok(())
+}
+
+/// The winner when search finds no move although the game goes on. Search
+/// scores such a node as lost under `STUCK_LOSES`; a Speed side that cannot
+/// end its turn with its king safe is one.
+fn stuck_winner(game: &CompiledGame) -> Option<u8> {
+    (Selected::STUCK_LOSES && game.outcome().kind == "ongoing").then(|| game.side_to_move() ^ 1)
 }
 
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
@@ -394,6 +429,7 @@ fn timed_game(
     args: &MatchArgs,
 ) -> Result<MatchGame> {
     let mut plies = 6;
+    let mut stuck = None;
     let mut search: [MatchSearch; 2] = Default::default();
     let pruning = [
         JsonPruning::parse_for(&args.candidate_pruning, Some(Selected::NAME))
@@ -430,7 +466,10 @@ fn timed_game(
         }
         .map_err(|e| anyhow!(e))?;
         tables[seat] = take_kept_table();
-        let Some(mv) = result.best_move else { break };
+        let Some(mv) = result.best_move else {
+            stuck = stuck_winner(&game);
+            break;
+        };
         let counters = &mut search[usize::from(!is_candidate)];
         counters.moves += 1;
         counters.nodes += result.states;
@@ -441,9 +480,9 @@ fn timed_game(
     }
     let outcome = game.outcome();
     Ok(MatchGame {
-        winner: outcome.winner,
+        winner: outcome.winner.or(stuck),
         plies,
-        capped: outcome.kind == "ongoing",
+        capped: outcome.kind == "ongoing" && stuck.is_none(),
         search,
     })
 }
@@ -478,14 +517,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             // Small boards can run out of moves within the random plies;
             // redraw from the same stream (unaffected pairs keep their opening).
             let mut opening_rng = rng(args.seed, i);
-            let mut redraws = 0;
-            let initial = loop {
-                if let Some(game) = opening(&initial, &mut opening_rng, 6)? {
-                    break game;
-                }
-                redraws += 1;
-                ensure!(redraws < 1000, "random opening ended early");
-            };
+            let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
             let games = [
                 timed_game(initial.clone(), 0, &candidate, opponent, &args)?,
