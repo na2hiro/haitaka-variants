@@ -102,6 +102,8 @@ impl JsonPruning {
         if RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
+                // A Volleyball turn is three actions, mostly in any order.
+                reorder: rule == "volleyball",
                 ..Self::ALL
             }
         } else {
@@ -147,7 +149,7 @@ impl JsonPruning {
 /// Rules where `all` measured not significantly worse than `none` and
 /// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
 /// 200 ms for chushogi; see plans/search-pruning/json.md). They get
-/// `all,partial`.
+/// `all,partial`; Volleyball also gets `reorder`.
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
