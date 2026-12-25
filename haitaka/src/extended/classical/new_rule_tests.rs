@@ -211,3 +211,91 @@ fn no_move_does_not_override_the_reference_capture_rule() {
     assert_eq!(result.outcome, Outcome::ONGOING);
     assert!(result.best_move.is_none());
 }
+
+#[cfg(any(feature = "nitesashishogi", feature = "volleyball"))]
+#[test]
+fn skipped_reorders_reach_the_same_position_in_the_other_order() {
+    let mut seed = 0x2545f4914f6cdd1du64;
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    let mut skipped = 0;
+    for _ in 0..40 {
+        let mut game = CompiledGame::start();
+        for _ in 0..60 {
+            if game.outcome() != Outcome::ONGOING {
+                break;
+            }
+            let moves = game.moves();
+            let before = game.clone();
+            let x = moves[random(moves.len())];
+            game.push(x);
+            if game.outcome() == Outcome::ONGOING && SearchGame::turn_previous(&game).is_some() {
+                for y in game.moves() {
+                    if !SearchGame::reorders_turn(&game, y) {
+                        continue;
+                    }
+                    skipped += 1;
+                    let mut swapped = before.clone();
+                    assert!(swapped.moves().contains(&y), "{y:?} before {x:?}");
+                    swapped.push(y);
+                    assert!(swapped.moves().contains(&x), "{x:?} after {y:?}");
+                    swapped.push(x);
+                    let mut direct = game.clone();
+                    direct.push(y);
+                    assert_eq!(swapped.current().cells, direct.current().cells);
+                    assert_eq!(swapped.current().hands, direct.current().hands);
+                    assert_eq!(swapped.current().side, direct.current().side);
+                    assert_eq!(
+                        SearchGame::position_key(&swapped),
+                        SearchGame::position_key(&direct)
+                    );
+                    assert!(!SearchGame::reorders_turn(
+                        &{
+                            let mut g = before.clone();
+                            g.push(y);
+                            g
+                        },
+                        x
+                    ));
+                }
+            }
+        }
+    }
+    assert!(skipped > 1000, "{skipped}");
+}
+
+#[cfg(feature = "volleyball")]
+#[test]
+fn a_side_without_a_third_mover_loses() {
+    let mut game = CompiledGame::parse(
+        &json!({
+            "schemaVersion": 3, "ruleId": Selected::ID,
+            "position": {
+                "sideToMove":0, "state":{"phase":0}, "hands":[{},{}],
+                "pieces":[
+                    {"at":[9,9],"piece":"ah","color":0},
+                    {"at":[1,9],"piece":"ae","color":0},
+                    {"at":[5,1],"piece":"ah","color":1},
+                    {"at":[4,1],"piece":"ae","color":1},
+                    {"at":[6,1],"piece":"ae","color":1}
+                ]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    game.play(mv([1, 9], [1, 8])).unwrap();
+    assert_eq!(game.outcome(), Outcome::ONGOING);
+    game.play(mv([9, 9], [8, 8])).unwrap();
+    assert!(game.moves().is_empty());
+    assert_eq!(game.outcome(), Outcome::win(1));
+    game.pop();
+    game.pop();
+    // Every turn of two actions runs out of movers, so the search sees the loss.
+    let result = game.search(3, 10_000, 100_000).unwrap();
+    assert!(result.score <= -MATE + 3, "{}", result.score);
+}
