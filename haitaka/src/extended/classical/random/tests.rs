@@ -1,4 +1,5 @@
-use super::board::{Action, KING, SQUARES, Step, tables};
+use super::super::compact::{KING, SQUARES, Step, tables};
+use super::board::Action;
 use super::search::{centipawns, utility};
 use super::*;
 use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};

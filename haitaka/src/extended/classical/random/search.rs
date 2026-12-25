@@ -14,7 +14,8 @@
 //! - a chance node stops early when the unsearched landings cannot plausibly
 //!   bring it back into the window.
 use super::super::super::search::{SearchResult, SearchStats};
-use super::board::{Action, Board, HAND_KINDS, KING, SQUARES, Step, Tables, tables};
+use super::super::compact::{Board, HAND_KINDS, KING, SQUARES, Step, Tables, tables};
+use super::board::Action;
 use super::*;
 use core::cell::Cell as LocalCell;
 use instant::Instant;

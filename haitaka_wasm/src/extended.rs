@@ -68,6 +68,44 @@ pub fn search_json(
         node_budget,
     ))
 }
+/// The move model of `search_views_json`, handcrafted until one is loaded.
+#[cfg(feature = "gorimuchu")]
+static MOVE_MODEL: RwLock<Option<Arc<haitaka::extended::classical::fog::Policy>>> =
+    RwLock::new(None);
+
+/// Load the model of how players in the fog move, which tells `search_views_json`
+/// what the opponent may have done unseen.
+#[cfg(feature = "gorimuchu")]
+#[wasm_bindgen]
+pub fn load_move_model(bytes: &[u8]) -> Result<(), JsValue> {
+    let model = haitaka::extended::classical::fog::Policy::from_bytes(bytes)
+        .map_err(|e| JsValue::from_str(&e))?;
+    *MOVE_MODEL.write().unwrap() = Some(Arc::new(model));
+    Ok(())
+}
+
+/// What a side sees of a complete position, as `search_views_json` takes it.
+#[cfg(feature = "gorimuchu")]
+#[wasm_bindgen]
+pub fn view_json(position: &str, side: u8) -> Result<String, JsValue> {
+    js(haitaka::extended::classical::fog::view_json(position, side))
+}
+
+/// Rank the moves of a player in the fog from the views that player was shown;
+/// see `docs/gorimuchu.md`. Evaluates with the network of `load_nnue`, if any.
+#[cfg(feature = "gorimuchu")]
+#[wasm_bindgen]
+pub fn search_views_json(request: &str) -> Result<String, JsValue> {
+    use haitaka::extended::classical::fog::{FogSession, Policy};
+    static SESSION: std::sync::Mutex<Option<FogSession>> = std::sync::Mutex::new(None);
+    let network = CLASSICAL_NNUE.read().unwrap().clone();
+    let model = MOVE_MODEL.read().unwrap().clone();
+    let model = model.as_deref().unwrap_or(Policy::handcrafted());
+    let mut session = SESSION.lock().unwrap();
+    js(session
+        .get_or_insert_default()
+        .search_json(request, model, network.as_deref()))
+}
 /// Select the JSON search options (`none`, `all`, `recommended` for this
 /// rule, or a list such as `poskey,order,lmr`) for later searches.
 #[wasm_bindgen]

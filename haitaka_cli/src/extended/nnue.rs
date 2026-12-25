@@ -227,14 +227,26 @@ fn row(
     ply: u16,
     score: i32,
 ) -> [u8; ROW_BYTES] {
+    encode_row(
+        (ply, game.side_to_move(), layout.bucket(game.current())),
+        [0, 1].map(|side| layout.rows(game.current(), side)),
+        score,
+    )
+}
+
+fn encode_row(
+    (ply, side, bucket): (u16, u8, usize),
+    features: [impl Iterator<Item = u16>; 2],
+    score: i32,
+) -> [u8; ROW_BYTES] {
     let mut row = [0; ROW_BYTES];
     row[..2].copy_from_slice(&(score.clamp(-12_000, 12_000) as i16).to_le_bytes());
     row[2..4].copy_from_slice(&ply.to_le_bytes());
-    row[4] = game.side_to_move();
-    row[5] = layout.bucket(game.current()) as u8;
-    for side in 0..2 {
+    row[4] = side;
+    row[5] = bucket as u8;
+    for (side, features) in features.into_iter().enumerate() {
         let mut count = 0u16;
-        for (i, feature) in layout.rows(game.current(), side as u8).enumerate() {
+        for (i, feature) in features.enumerate() {
             assert!(i < ROW_CAPACITY);
             let offset = 12 + 2 * (side * ROW_CAPACITY + i);
             row[offset..offset + 2].copy_from_slice(&feature.to_le_bytes());
@@ -248,6 +260,20 @@ fn row(
         }
     }
     row
+}
+
+/// Append a training row made elsewhere, with its result.
+#[cfg(feature = "gorimuchu")]
+pub fn write_row(
+    out: &mut Vec<u8>,
+    position: (u16, u8, usize),
+    features: [impl Iterator<Item = u16>; 2],
+    score: i32,
+    result: i8,
+) {
+    let mut row = encode_row(position, features, score);
+    row[RESULT_OFFSET] = result as u8;
+    out.extend(row);
 }
 
 fn generate_game(

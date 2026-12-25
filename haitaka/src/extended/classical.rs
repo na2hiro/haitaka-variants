@@ -120,6 +120,8 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     fn set_effect_loser(_state: &mut Self::State, _loser: Option<u8>) {}
     const FREEZE: Freeze = Freeze::None;
     const RENSA: bool = false;
+    /// Drops go only to squares that a friendly piece reaches.
+    const SEEN_DROPS: bool = false;
     const CHECKER: bool = false;
     const ROYAL_CAPTURE_PRIORITY: bool = false;
     const BITBOARD_MOVEGEN: bool = false;
@@ -456,6 +458,12 @@ pub mod movement;
 mod hasami;
 mod hybrid;
 pub use hybrid::{ChessPromotion, ChessState, ShogiVsChess, ShogiVsGo};
+#[cfg(any(feature = "random-shogi", feature = "gorimuchu"))]
+mod compact;
+#[cfg(any(feature = "random-shogi", feature = "gorimuchu"))]
+mod compact_net;
+#[cfg(feature = "gorimuchu")]
+pub mod fog;
 mod multi_turn;
 mod piece_control;
 #[cfg(feature = "random-shogi")]
@@ -2233,7 +2241,7 @@ impl<R: ClassicalRule> Position<R> {
         if R::SQUEEZE {
             drop_mask = drop_mask.intersection(R::squeeze_mask(self.border()));
         }
-        if R::RENSA {
+        if R::RENSA || R::SEEN_DROPS {
             let atoms = R::atoms().unwrap();
             let mut squares = friends;
             let mut support = <R::Geometry as BoardGeometry>::Bits::EMPTY;
@@ -3515,6 +3523,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "shogi-3d",
     feature = "minishogi-3d",
     feature = "random-shogi",
+    feature = "gorimuchu",
 ))]
 pub mod compiled {
     use super::*;
@@ -3696,6 +3705,8 @@ pub mod compiled {
     pub type Selected = Minishogi3d;
     #[cfg(feature = "random-shogi")]
     pub type Selected = random::RandomShogi;
+    #[cfg(feature = "gorimuchu")]
+    pub type Selected = fog::Gorimuchu;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;

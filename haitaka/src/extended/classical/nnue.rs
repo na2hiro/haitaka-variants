@@ -598,7 +598,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
 
 /// Inference with the classical feature layout. The runtime owns the weights.
 pub trait Network<R: ClassicalRule> {
-    type Accumulator: Copy + core::fmt::Debug + Eq;
+    type Accumulator: Copy + core::fmt::Debug + Eq + 'static;
     fn layout(&self) -> &FeatureLayout<R>;
     fn empty(&self) -> Self::Accumulator;
     fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool);

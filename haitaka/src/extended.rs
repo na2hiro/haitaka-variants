@@ -1329,6 +1329,7 @@ pub mod classical;
     feature = "shogi-3d",
     feature = "minishogi-3d",
     feature = "random-shogi",
+    feature = "gorimuchu",
 ))]
 pub use classical::compiled;
 

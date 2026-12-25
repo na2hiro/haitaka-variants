@@ -347,7 +347,8 @@ const _: () = assert!(
         + cfg!(feature = "all-in") as u8
         + cfg!(feature = "shogi-3d") as u8
         + cfg!(feature = "minishogi-3d") as u8
-        + cfg!(feature = "random-shogi") as u8)
+        + cfg!(feature = "random-shogi") as u8
+        + cfg!(feature = "gorimuchu") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

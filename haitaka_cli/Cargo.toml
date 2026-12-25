@@ -183,3 +183,4 @@ all-in = ["extended-json", "haitaka/all-in", "haitaka_wasm/all-in", "classical-n
 shogi-3d = ["extended-json", "haitaka/shogi-3d", "haitaka_wasm/shogi-3d", "classical-nnue"]
 minishogi-3d = ["extended-json", "haitaka/minishogi-3d", "haitaka_wasm/minishogi-3d", "classical-nnue"]
 random-shogi = ["extended-json", "haitaka/random-shogi", "haitaka_wasm/random-shogi", "classical-nnue"]
+gorimuchu = ["extended-json", "haitaka/gorimuchu", "haitaka_wasm/gorimuchu", "classical-nnue"]

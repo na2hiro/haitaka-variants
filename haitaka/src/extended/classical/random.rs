@@ -13,8 +13,8 @@ mod search;
 #[cfg(test)]
 mod tests;
 
-pub(super) use board::Board;
-pub(super) use net::NetworkEval;
+pub(super) use super::compact::Board;
+pub(super) use super::compact_net::NetworkEval;
 pub(super) use net::initial_rows;
 pub use net::network_choice_values;
 pub(super) use search::search;
