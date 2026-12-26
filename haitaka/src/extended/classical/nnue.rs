@@ -3,8 +3,12 @@
 use super::*;
 use crate::extended::search::SearchResult;
 
-const LARGE: bool = cfg!(any(feature = "tenjiku-dai", feature = "dai-dai"));
-/// Transformer width (L1). The large rules have 33,792 and 49,130 features, so
+const LARGE: bool = cfg!(any(
+    feature = "tenjiku-dai",
+    feature = "dai-dai",
+    feature = "maka-dai-dai"
+));
+/// Transformer width (L1). The large rules have 33,792 to 55,594 features, so
 /// half the width keeps their nets near the size of the Dai Shogi net.
 pub const WIDTH: usize = if LARGE { 128 } else { 256 };
 pub const BUCKETS: usize = 8;
@@ -14,7 +18,7 @@ pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") {
     130
 } else if cfg!(feature = "tenjiku-dai") {
     156
-} else if cfg!(feature = "dai-dai") {
+} else if cfg!(any(feature = "dai-dai", feature = "maka-dai-dai")) {
     192
 } else {
     96
@@ -38,6 +42,14 @@ pub trait FeatureRule: CaptureRoyalRule + Clone + 'static {
     /// A side whose search finds no move has lost.
     const STUCK_LOSES: bool = false;
     fn counts() -> FeatureCounts;
+    /// Leading `PIECES` entries with board features of their own.
+    const FEATURE_KINDS: usize = Self::PIECES.len();
+    /// The entry whose board features a piece uses, below `FEATURE_KINDS`.
+    /// Entries that play alike can share one.
+    #[inline]
+    fn feature_kind(id: PieceId) -> usize {
+        usize::from(id.0)
+    }
     /// The piece has reserve features of its own.
     fn in_reserve(_id: PieceId) -> bool {
         false
@@ -56,8 +68,15 @@ pub trait FeatureRule: CaptureRoyalRule + Clone + 'static {
     }
 }
 
-#[cfg(any(feature = "tenjiku-dai", feature = "dai-dai"))]
+#[cfg(any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai"))]
 impl FeatureRule for crate::extended::large::LargeRule {
+    // Entries that differ only in their promotion origin (22 of the 98 in Maka
+    // Dai Dai Shogi) share features, which keeps the indices within u16.
+    const FEATURE_KINDS: usize = crate::extended::large::ORIGINLESS_KINDS;
+    #[inline]
+    fn feature_kind(id: PieceId) -> usize {
+        usize::from(crate::extended::large::ORIGINLESS[usize::from(id.0)])
+    }
     fn counts() -> FeatureCounts {
         let max_pieces = Self::INVENTORY.iter().sum::<usize>() * 2;
         FeatureCounts {
@@ -240,7 +259,8 @@ impl<R: FeatureRule> FeatureLayout<R> {
             max_pieces,
             max_active,
         } = R::counts();
-        if R::CONVERTS_INVENTORY {
+        // Conversion keeps the piece total, but reserve slots count each species.
+        if R::CONVERTS_INVENTORY && R::Hands::ENABLED {
             return Err("classical NNUE requires fixed piece inventories".into());
         }
         if max_pieces == 0 || max_active > row_capacity::<R>() {
@@ -264,7 +284,7 @@ impl<R: FeatureRule> FeatureLayout<R> {
         ] {
             hash_bytes(&n.to_le_bytes());
         }
-        for def in R::PIECES {
+        for def in &R::PIECES[..R::FEATURE_KINDS] {
             hash_bytes(def.id.as_bytes());
             hash_bytes(&[0]);
             let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
@@ -322,7 +342,7 @@ impl<R: FeatureRule> FeatureLayout<R> {
         } else {
             cell.color ^ perspective
         };
-        ((usize::from(cell.piece.0) * 2 + usize::from(relative)) * squares + oriented) as u16
+        ((R::feature_kind(cell.piece) * 2 + usize::from(relative)) * squares + oriented) as u16
     }
 
     #[inline]

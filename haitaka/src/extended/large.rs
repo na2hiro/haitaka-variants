@@ -60,9 +60,14 @@ mod enumeration_reference;
 mod hash;
 #[cfg(all(
     feature = "classical-nnue",
-    any(feature = "tenjiku-dai", feature = "dai-dai")
+    any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai")
 ))]
 mod nnue;
+#[cfg(all(
+    feature = "classical-nnue",
+    any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai")
+))]
+pub(super) use nnue::{ORIGINLESS, ORIGINLESS_KINDS};
 mod prepared;
 mod selected;
 mod target_builder;
