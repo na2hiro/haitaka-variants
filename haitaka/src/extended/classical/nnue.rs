@@ -645,6 +645,10 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
         self.game.finish_turn_in_quiescence(left)
     }
 
+    fn depth_one_ends_mid_turn(&self) -> bool {
+        self.game.depth_one_ends_mid_turn()
+    }
+
     fn all_moves_quiet(&self) -> bool {
         self.game.all_moves_quiet()
     }

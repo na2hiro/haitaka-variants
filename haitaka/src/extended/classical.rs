@@ -3351,6 +3351,14 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let position = self.current();
         (R::KOKOSE || R::ALL_IN) && position.classical_attacked(position.active_color())
     }
+    fn depth_one_ends_mid_turn(&self) -> bool {
+        let period = R::TURN_SCHEDULE.len();
+        if period == 0 {
+            return false;
+        }
+        let phase = R::turn_phase(&self.current().state);
+        (1..=2).all(|n| R::TURN_SCHEDULE[(phase + n) % period] == self.current().side)
+    }
     fn finish_turn_in_quiescence(&self, left: u8) -> bool {
         let position = self.current();
         if position.mandatory_special() || position.continuing_tokoyo() {
