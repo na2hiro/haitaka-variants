@@ -1,6 +1,6 @@
 mod movepick;
 mod nnue;
-#[cfg(feature = "classical-nnue")]
+#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 pub use nnue::classical::ClassicalNnue;
 #[doc(hidden)]
 pub mod nnue_kernels;

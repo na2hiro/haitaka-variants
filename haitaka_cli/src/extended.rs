@@ -2,7 +2,7 @@ use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
 use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
-#[cfg(feature = "classical-nnue")]
+#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 mod nnue;
 mod self_match;
 
@@ -18,13 +18,13 @@ enum Action {
     Oracle,
     /// Paired self-play between two JSON search settings (`--candidate-pruning`).
     SelfMatch(self_match::SelfMatchArgs),
-    #[cfg(feature = "classical-nnue")]
+    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueLayout,
-    #[cfg(feature = "classical-nnue")]
+    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueGenerate(nnue::GenerateArgs),
-    #[cfg(feature = "classical-nnue")]
+    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueMatch(nnue::MatchArgs),
-    #[cfg(feature = "classical-nnue")]
+    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueEval,
 }
 #[derive(Debug, Parser)]
@@ -41,15 +41,27 @@ pub struct JsonArgs {
     #[arg(long, global = true)]
     r#move: Option<String>,
     /// Rule-specific NNUE evaluation file.
-    #[cfg(any(feature = "chushogi", feature = "classical-nnue"))]
+    #[cfg(any(
+        feature = "chushogi",
+        feature = "classical-nnue",
+        feature = "four-player"
+    ))]
     #[arg(long, global = true)]
     nnue: Option<std::path::PathBuf>,
 }
 pub fn run(args: JsonArgs) -> Result<()> {
     if let Action::SelfMatch(options) = args.action {
-        #[cfg(any(feature = "chushogi", feature = "classical-nnue"))]
+        #[cfg(any(
+            feature = "chushogi",
+            feature = "classical-nnue",
+            feature = "four-player"
+        ))]
         let nnue = args.nnue.as_deref();
-        #[cfg(not(any(feature = "chushogi", feature = "classical-nnue")))]
+        #[cfg(not(any(
+            feature = "chushogi",
+            feature = "classical-nnue",
+            feature = "four-player"
+        )))]
         let nnue = None;
         return self_match::run(options, nnue);
     }
@@ -58,7 +70,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
         args.nnue.is_none() || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
-    #[cfg(feature = "classical-nnue")]
+    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     {
         anyhow::ensure!(
             args.nnue.is_none()
@@ -113,7 +125,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 .ok_or_else(|| anyhow!("apply requires --move JSON"))?,
         ),
         Action::Perft => perft_json(&input, args.depth),
-        #[cfg(feature = "classical-nnue")]
+        #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
         Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
@@ -132,7 +144,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
                 .map(|result| println!("{result}"))
                 .map_err(|e| anyhow!(e));
             }
-            #[cfg(feature = "classical-nnue")]
+            #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
             if let Some(path) = args.nnue.as_deref() {
                 nnue::load(path)?
                     .search_json(&input, args.depth, args.timeout_ms, args.nodes)

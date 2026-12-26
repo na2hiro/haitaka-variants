@@ -42,6 +42,10 @@ pub fn set_iteration_stop_factor(factor: u32) {
     ITERATION_STOP_FACTOR.with(|c| c.set(factor));
 }
 
+pub(super) fn iteration_stop_factor() -> u32 {
+    ITERATION_STOP_FACTOR.with(Cell::get)
+}
+
 /// Runtime-selectable search options for the JSON engines. Everything is off
 /// by default, so the default search is unchanged. A spec is a comma-separated
 /// list of names (`none`, `all`, or [`JsonPruning::NAMES`]); `-name` removes one.
@@ -67,11 +71,15 @@ pub struct JsonPruning {
     /// In multi-action turns, skip an action that only swaps the order of two
     /// independent actions of the same turn (`SearchGame::reorders_turn`).
     pub reorder: bool,
+    /// Four-player singles: search with alpha-beta as if the three other seats
+    /// played together against the mover, instead of MaxN. The other options
+    /// only act in singles together with this one. No effect elsewhere.
+    pub paranoid: bool,
 }
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 8] = [
-        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder",
+    pub const NAMES: [&'static str; 9] = [
+        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder", "paranoid",
     ];
     pub const ALL: Self = Self {
         poskey: true,
@@ -82,6 +90,7 @@ impl JsonPruning {
         nmp: false,
         partial: false,
         reorder: false,
+        paranoid: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -93,17 +102,20 @@ impl JsonPruning {
             "nmp" => &mut self.nmp,
             "partial" => &mut self.partial,
             "reorder" => &mut self.reorder,
+            "paranoid" => &mut self.paranoid,
             _ => return None,
         })
     }
     /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
-        if RECOMMENDED.contains(&rule) {
+        let paranoid = RECOMMENDED_SINGLES.contains(&rule);
+        if paranoid || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
                 // A Volleyball turn is three actions, mostly in any order.
                 reorder: rule == "volleyball",
+                paranoid,
                 ..Self::ALL
             }
         } else {
@@ -224,9 +236,16 @@ const RECOMMENDED: &[&str] = &[
     "volleyball",
     "washogi",
     "xiangqi",
+    "yonin-doubles",
+    "yonin-true-doubles",
     "zarikani",
     "zarikani-tonbo",
 ];
+
+/// Four-player singles, measured the same way. They get
+/// `all,partial,paranoid`: without `paranoid` they search with MaxN, where the
+/// other options do nothing.
+const RECOMMENDED_SINGLES: &[&str] = &["goban-yonin-shogi", "yonin-medamagaeru", "yonin-shogi"];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -380,6 +399,10 @@ pub(super) trait SearchGame {
         mv
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
+    /// The mover's score of an outcome without a winner.
+    fn draw_score(&self) -> i32 {
+        0
+    }
     fn side(&self) -> u8;
     fn evaluate(&self) -> i32;
     fn push(&mut self, mv: Self::Move);
@@ -696,13 +719,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if outcome == Outcome::ONGOING {
             None
         } else {
-            Some(outcome.winner.map_or(0, |w| {
-                if w == g.side() {
-                    MATE - ply
-                } else {
-                    -MATE + ply
-                }
-            }))
+            Some(outcome.winner.map_or_else(
+                || g.draw_score(),
+                |w| {
+                    if w == g.side() {
+                        MATE - ply
+                    } else {
+                        -MATE + ply
+                    }
+                },
+            ))
         }
     }
     fn qsearch<G: SearchGame<Move = M>>(
@@ -1107,7 +1133,7 @@ pub(super) fn search_position<G: SearchGame>(
     let mut completed_move = None;
     let mut completed_depth = 0;
     let mut score = search.terminal(game, 0).unwrap_or_else(|| game.evaluate());
-    let stop_factor = ITERATION_STOP_FACTOR.with(Cell::get);
+    let stop_factor = iteration_stop_factor();
     // Nodes used after the previous completed iteration and that iteration's cost.
     let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     if outcome == Outcome::ONGOING && fallback.is_some() {
