@@ -364,6 +364,7 @@ def material_psqt():
 
 
 LOSS = "sigmoid"
+HUBER_SCALE = SCORE_CLIP
 WDL_LAMBDA = 1.0
 
 
@@ -379,7 +380,7 @@ def loss_fn(pred, target, k, result=None, has_result=None):
         return ((torch.sigmoid(pred / k) - p_score) ** 2).mean()
     if LOSS == "huber":
         # F1 arm C / step10 recipe: normalized clipped-score Huber, delta 0.1.
-        e = (pred - target) / SCORE_CLIP
+        e = (pred - target) / HUBER_SCALE
         a = e.abs()
         return torch.where(a <= 0.1, 0.5 * e * e, 0.1 * (a - 0.05)).mean()
     return ((torch.sigmoid(pred / k) - torch.sigmoid(target / k)) ** 2).mean()
@@ -518,9 +519,10 @@ def integer_reference(path, data, l1, limit):
 
 # ---- commands ---------------------------------------------------------------
 def cmd_train(args):
-    global LOSS, FAMILY, WDL_LAMBDA, RULE
+    global LOSS, FAMILY, WDL_LAMBDA, RULE, HUBER_SCALE
     configure(args.rule)
     LOSS = args.loss
+    HUBER_SCALE = args.huber_scale
     WDL_LAMBDA = args.wdl_lambda
     FAMILY = args.family
     torch.manual_seed(args.seed)
@@ -657,6 +659,8 @@ def main():
     t.add_argument("--lr", type=float, default=1e-3)
     t.add_argument("--lr-floor", type=float, default=0.02)
     t.add_argument("--k", type=float, default=1000.0, help="sigmoid scale of the score loss")
+    t.add_argument("--huber-scale", type=float, default=float(SCORE_CLIP),
+                   help="score unit of the Huber loss; errors above a tenth of it count linearly")
     t.add_argument("--loss", choices=["sigmoid", "huber", "wdl"], default="sigmoid")
     t.add_argument("--wdl-lambda", type=float, default=1.0, help="score weight in the wdl target (1 = score only)")
     t.add_argument("--result-ignore", default="", help="comma-separated path substrings whose game results are not trusted")

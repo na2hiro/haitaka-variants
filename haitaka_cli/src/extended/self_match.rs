@@ -4,6 +4,14 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
 use haitaka::extended::compiled::*;
+#[cfg(feature = "four-player")]
+use haitaka::extended::four_player::{CANDIDATE_SEATS, same_side};
+#[cfg(not(feature = "four-player"))]
+const CANDIDATE_SEATS: &[u8] = &[0, 1];
+#[cfg(not(feature = "four-player"))]
+fn same_side(a: u8, b: u8) -> bool {
+    a == b
+}
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
 use serde_json::{Value, json};
@@ -49,6 +57,18 @@ struct Played {
     capped: bool,
     plies: u32,
     counters: [Counters; 2],
+    /// Singles: where the candidate finished, from 1 (first) to 0 (last).
+    placement: Option<f64>,
+}
+
+#[cfg(feature = "four-player")]
+fn placement(position: &str, seat: u8) -> Result<Option<f64>> {
+    let game = CompiledGame::parse(position).map_err(|e| anyhow!(e))?;
+    Ok(game.placement(seat).filter(|_| CANDIDATE_SEATS.len() == 4))
+}
+#[cfg(not(feature = "four-player"))]
+fn placement(_position: &str, _seat: u8) -> Result<Option<f64>> {
+    Ok(None)
 }
 
 fn outcome(position: &str) -> Result<Value> {
@@ -56,11 +76,12 @@ fn outcome(position: &str) -> Result<Value> {
     Ok(inspected["outcome"].clone())
 }
 
-fn side_to_move(position: &str) -> Result<u64> {
+fn side_to_move(position: &str) -> Result<u8> {
     let value: Value = serde_json::from_str(position)?;
     value["position"]["sideToMove"]
         .as_u64()
         .or_else(|| value["sideToMove"].as_u64())
+        .and_then(|seat| u8::try_from(seat).ok())
         .context("position without sideToMove")
 }
 
@@ -79,7 +100,7 @@ fn opening(rng: &mut StdRng, plies: u32) -> Result<Option<String>> {
 
 fn play(
     mut position: String,
-    candidate_side: u64,
+    candidate_side: u8,
     pruning: [JsonPruning; 2],
     args: &SelfMatchArgs,
     search: &dyn Fn(&str, u32) -> Result<String, String>,
@@ -91,7 +112,7 @@ fn play(
         let state = outcome(&position)?;
         if state["kind"] != "ongoing" {
             let result = match state["winner"].as_u64() {
-                Some(w) if w == candidate_side => 0,
+                Some(w) if same_side(w as u8, candidate_side) => 0,
                 Some(_) => 1,
                 None => 2,
             };
@@ -100,6 +121,7 @@ fn play(
                 capped: false,
                 plies,
                 counters,
+                placement: placement(&position, candidate_side)?,
             });
         }
         if plies >= args.max_plies {
@@ -108,9 +130,10 @@ fn play(
                 capped: true,
                 plies,
                 counters,
+                placement: None,
             });
         }
-        let seat = usize::from(side_to_move(&position)? != candidate_side);
+        let seat = usize::from(!same_side(side_to_move(&position)?, candidate_side));
         set_json_pruning(pruning[seat]);
         put_kept_table(tables[seat].take());
         let result: Value =
@@ -125,12 +148,17 @@ fn play(
         if mv.is_null() {
             // Search scores a position without a move as lost; a Speed side
             // that cannot end its turn with its king safe has none.
-            let lost = side_to_move(&position)? == candidate_side;
+            let lost = same_side(side_to_move(&position)?, candidate_side);
             return Ok(Played {
-                result: u8::from(lost),
+                result: if cfg!(feature = "four-player") {
+                    2
+                } else {
+                    u8::from(lost)
+                },
                 capped: false,
                 plies,
                 counters,
+                placement: None,
             });
         }
         position = apply_move_json(&position, &mv.to_string()).map_err(|e| anyhow!(e))?;
@@ -177,10 +205,10 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
                         let start = (0..1000)
                             .find_map(|_| opening(&mut rng, args.opening_plies).transpose())
                             .context("no random opening")??;
-                        let played = [
-                            play(start.clone(), 0, pruning, &args, &search)?,
-                            play(start, 1, pruning, &args, &search)?,
-                        ];
+                        let played: Vec<_> = CANDIDATE_SEATS
+                            .iter()
+                            .map(|&seat| play(start.clone(), seat, pruning, &args, &search))
+                            .collect::<Result<_>>()?;
                         games.lock().unwrap().push((pair, played));
                     }
                 })
@@ -192,7 +220,7 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
         Ok(())
     })?;
     let games = games.into_inner().unwrap();
-    let mut bins = [0u32; 5];
+    let mut bins = vec![0u32; 2 * CANDIDATE_SEATS.len() + 1];
     let (mut wins, mut losses, mut draws, mut capped) = (0, 0, 0, 0);
     let mut totals = [Counters::default(); 2];
     let mut records = Vec::new();
@@ -223,17 +251,32 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
         }
         bins[bin] += 1;
     }
-    let (_, elo, ci) = crate::paired_rating(bins);
     let depth = |c: &Counters| c.depth_sum as f64 / c.moves.max(1) as f64;
     let nps = |c: &Counters| c.states as f64 * 1000.0 / c.elapsed_ms.max(1.0);
-    let report = json!({
+    let mut report = json!({
         "candidatePruning": pruning[0].to_string(), "opponentPruning": pruning[1].to_string(),
         "moveMs": args.move_ms, "pairs": args.pairs, "seed": args.seed,
         "wins": wins, "losses": losses, "draws": draws, "capped": capped,
-        "pairScoreBins": bins, "elo": elo, "elo95Ci": ci,
         "depth": [depth(&totals[0]), depth(&totals[1])],
         "nps": [nps(&totals[0]), nps(&totals[1])],
     });
+    if CANDIDATE_SEATS.len() == 4 {
+        report["rotationScoreBins"] = json!(bins);
+        #[cfg(feature = "four-player")]
+        {
+            let placements: Vec<Vec<_>> = games
+                .iter()
+                .map(|(_, played)| played.iter().map(|game| game.placement).collect())
+                .collect();
+            report["placement"] = super::nnue::placement_summary(&placements);
+        }
+    } else {
+        let bins: [u32; 5] = bins.try_into().unwrap();
+        let (_, elo, ci) = crate::paired_rating(bins);
+        report["pairScoreBins"] = json!(bins);
+        report["elo"] = json!(elo);
+        report["elo95Ci"] = json!(ci);
+    }
     std::fs::write(
         args.output.join("games.json"),
         serde_json::to_string(&records)?,

@@ -59,7 +59,7 @@ NET=<採用したネット>
 | 推定値 < −15 で区間が 0 をまたぐ | `--seed 29` で 128 ペアをもう 1 回。合わせて判断する |
 | それ以外 | 推奨表に入れる（入れたまま） |
 
-- 推奨表は `haitaka/src/extended/search.rs` の `RECOMMENDED`。名前はビルドしたルールの `NAME`（feature 名と同じ。例 `nifu-ari`）。
+- 推奨表は `haitaka/src/extended/search.rs` の `RECOMMENDED`。名前はビルドしたルールの `NAME`（feature 名と同じ。例 `nifu-ari`）。四人将棋の個人戦は `RECOMMENDED_SINGLES` に入れる（`all,partial,paranoid` になる）。
   足したら [json.md](json.md) のルール表にも 1 行足す。
 - 切り分けは `poskey`、`poskey,order,lmr`、`all`、`all,partial` の順に `none` と比べる。どの技法で悪化するかが分かる。
 - 取りが強制されるルール（取る一手将棋など）とトライのあるルールでは、LMR・RFP・NMP は自動で働かない。
