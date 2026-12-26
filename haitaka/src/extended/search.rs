@@ -359,6 +359,12 @@ pub(super) trait SearchGame {
     fn finish_turn_in_quiescence(&self, _left: u8) -> bool {
         false
     }
+    /// After one action here the side still has two or more to play, and
+    /// quiescence may stand pat before the opponent's reply. Depth 1 then
+    /// overrates captures of protected pieces, even by the king.
+    fn depth_one_ends_mid_turn(&self) -> bool {
+        false
+    }
     fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.moves(usize::MAX, stop)
     }
@@ -560,10 +566,14 @@ struct Search<'a, M> {
     /// `null_plies[ply]`: the move into `ply` was a null move.
     null_plies: Vec<bool>,
     /// With `partial`: the root move that beat the first one in this iteration.
+    /// In the first iteration: the best root move searched so far.
     root_partial: Option<M>,
     /// `wide[ply]`: the node at `ply` expands every legal move, so with
     /// `reorder` its children may skip reordered actions.
     wide: Vec<bool>,
+    /// No iteration has completed yet (searching depth 1), and a move that is
+    /// best so far at depth 1 is worth playing (`depth_one_ends_mid_turn`).
+    first_iteration: bool,
 }
 
 fn new_search<M>(
@@ -589,6 +599,7 @@ fn new_search<M>(
         null_plies: Vec::new(),
         root_partial: None,
         wide: Vec::new(),
+        first_iteration: false,
     }
 }
 
@@ -1018,7 +1029,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 result
             },
             |search, mv, update| {
-                if ply == 0 && pruning.partial && update.improved && update.number > 1 {
+                if ply == 0
+                    && update.improved
+                    && (search.first_iteration || (pruning.partial && update.number > 1))
+                {
                     search.root_partial = Some(mv);
                 }
                 Ok(())
@@ -1121,9 +1135,14 @@ pub(super) fn search_position<G: SearchGame>(
                 break;
             }
             search.root_partial = None;
+            search.first_iteration = completed_depth == 0 && !game.depth_one_ends_mid_turn();
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
-                if let Some(mv) = search.root_partial {
+                // Without a completed iteration, play the best fully searched
+                // root move rather than the first generated one.
+                if let Some(mv) = search.root_partial
+                    && (pruning.partial || search.first_iteration)
+                {
                     completed_move = Some(mv);
                 }
                 break;
