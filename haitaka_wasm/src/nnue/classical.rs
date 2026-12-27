@@ -25,7 +25,11 @@ pub struct Accumulator {
 
 impl ClassicalNnue {
     #[cfg(not(feature = "four-player"))]
-    pub const FORMAT: &str = "ClassicalPieceIds1-L1-256";
+    pub const FORMAT: &str = if WIDTH == 128 {
+        "ClassicalPieceIds1-L1-128"
+    } else {
+        "ClassicalPieceIds1-L1-256"
+    };
     #[cfg(feature = "four-player")]
     pub const FORMAT: &str = "FourPlayerPieceIds1-L1-256";
 

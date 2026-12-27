@@ -150,9 +150,12 @@ def configure_classical_layout(args, parser):
         if args.json_layout:
             parser.error("--json-layout requires --family classical")
         return
-    if not args.json_layout or args.l1 != 256:
-        parser.error("--family classical requires --json-layout and --l1 256")
+    if not args.json_layout:
+        parser.error("--family classical requires --json-layout")
     CLASSICAL_LAYOUT = json.loads(Path(args.json_layout).read_text())
+    l1 = CLASSICAL_LAYOUT.get("l1", 256)
+    if args.l1 != l1:
+        parser.error(f"this rule's engine loads --l1 {l1} nets")
     if not 1 <= CLASSICAL_LAYOUT.get("rowCapacity", MAX_FEATURES) <= 65535:
         parser.error("invalid classical feature record width")
     if not 1 <= len(CLASSICAL_LAYOUT["material"]) <= 65536:

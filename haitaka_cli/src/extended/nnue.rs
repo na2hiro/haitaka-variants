@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
+#[cfg(feature = "random-shogi")]
+use haitaka::extended::classical::ClassicalMove;
 #[cfg(not(feature = "four-player"))]
-use haitaka::extended::classical::nnue::{self, row_capacity};
-#[cfg(not(feature = "four-player"))]
-use haitaka::extended::classical::{ClassicalMove, ClassicalRule};
+use haitaka::extended::classical::nnue::{self, FeatureRule, row_capacity};
 #[cfg(feature = "four-player")]
 use haitaka::extended::four_player::{
     CANDIDATE_SEATS, NAME, TEAMS,
@@ -13,7 +13,7 @@ use haitaka::extended::four_player::{
 #[cfg(not(feature = "four-player"))]
 type Layout = nnue::FeatureLayout<Selected>;
 #[cfg(not(feature = "four-player"))]
-const NAME: &str = Selected::NAME;
+use haitaka::extended::compiled::NAME;
 #[cfg(not(feature = "four-player"))]
 const TEAMS: bool = false;
 
@@ -127,9 +127,8 @@ pub struct MatchArgs {
 
 fn default_adjudicate_score() -> i32 {
     #[cfg(not(feature = "four-player"))]
-    if Selected::GO_HYBRID {
-        return 12_000;
-    }
+    return Selected::ADJUDICATE_SCORE;
+    #[cfg(feature = "four-player")]
     3000
 }
 pub fn layout() -> Result<()> {
@@ -165,14 +164,17 @@ fn rng(seed: u64, index: u32) -> StdRng {
 
 /// What playing `mv` turns into: under random shogi, one of the landings of
 /// the chosen piece; otherwise `mv` itself (and `rng` stays untouched).
-#[cfg_attr(not(feature = "random-shogi"), allow(unused_variables))]
+#[cfg(feature = "random-shogi")]
 fn realize(
     game: &CompiledGame,
     mv: ClassicalMove<Selected>,
     rng: &mut StdRng,
 ) -> ClassicalMove<Selected> {
-    #[cfg(feature = "random-shogi")]
-    let mv = *game.realizations(mv).choose(rng).unwrap();
+    *game.realizations(mv).choose(rng).unwrap()
+}
+
+#[cfg(not(feature = "random-shogi"))]
+fn realize<M>(_: &CompiledGame, mv: M, _: &mut StdRng) -> M {
     mv
 }
 
