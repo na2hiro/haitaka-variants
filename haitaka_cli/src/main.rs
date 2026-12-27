@@ -169,9 +169,18 @@ struct SelfPlayArgs {
     /// Argument appended when launching side B's external engine.
     #[arg(long = "b-engine-arg", action = clap::ArgAction::Append, allow_hyphen_values = true)]
     b_engine_args: Vec<String>,
+    /// Selective search of in-process engine A (e.g. `all`, `pvs,lmr`, `all,-nmp`).
+    #[arg(long = "a-pruning", default_value = "none")]
+    a_pruning: String,
+    /// Selective search of in-process engine B.
+    #[arg(long = "b-pruning", default_value = "none")]
+    b_pruning: String,
     /// Shared movetime budget in milliseconds. If set, both sides use movetime.
     #[arg(long)]
     movetime_ms: Option<u32>,
+    /// Engine B movetime override (time-odds matches); requires --movetime-ms.
+    #[arg(long = "b-movetime-ms", requires = "movetime_ms")]
+    b_movetime_ms: Option<u32>,
     /// Shared combined alpha-beta plus qsearch node budget for every move.
     #[arg(
         long,
@@ -409,6 +418,8 @@ struct EngineConfig {
     label: &'static str,
     budget: SearchBudget,
     evaluator: EngineEvaluator,
+    /// Selective search of an in-process engine.
+    pruning: haitaka_wasm::SearchPruning,
 }
 
 #[derive(Debug, Clone)]
@@ -1098,6 +1109,7 @@ fn engine_config(
         label,
         budget,
         evaluator,
+        pruning: haitaka_wasm::SearchPruning::default(),
     })
 }
 
@@ -1106,6 +1118,7 @@ fn search_with_engine(
     history: &PositionHistory,
     engine: &EngineConfig,
 ) -> Result<EngineSearchResult> {
+    haitaka_wasm::set_search_pruning(engine.pruning);
     match &engine.evaluator {
         EngineEvaluator::Handcrafted => {
             search_in_process_handcrafted(board, history, engine.budget)
@@ -3324,10 +3337,10 @@ fn self_play_inner(args: SelfPlayArgs, cleanup_dirs: &mut Vec<PathBuf>) -> Resul
     let b_budget = self_play_budget(
         DEFAULT_SELF_PLAY_B_DEPTH,
         args.b_depth,
-        args.movetime_ms,
+        args.b_movetime_ms.or(args.movetime_ms),
         args.nodes_per_move,
     )?;
-    let engine_a = engine_config(
+    let mut engine_a = engine_config(
         "A",
         a_budget,
         args.a_eval,
@@ -3336,7 +3349,7 @@ fn self_play_inner(args: SelfPlayArgs, cleanup_dirs: &mut Vec<PathBuf>) -> Resul
         a_engine_path,
         &a_engine_args,
     )?;
-    let engine_b = engine_config(
+    let mut engine_b = engine_config(
         "B",
         b_budget,
         args.b_eval,
@@ -3345,6 +3358,10 @@ fn self_play_inner(args: SelfPlayArgs, cleanup_dirs: &mut Vec<PathBuf>) -> Resul
         b_engine_path,
         &b_engine_args,
     )?;
+    engine_a.pruning =
+        haitaka_wasm::SearchPruning::parse(&args.a_pruning).map_err(|err| anyhow!(err))?;
+    engine_b.pruning =
+        haitaka_wasm::SearchPruning::parse(&args.b_pruning).map_err(|err| anyhow!(err))?;
     let report_engines = vec![
         report_engine(&engine_a, a_archive.as_ref()),
         report_engine(&engine_b, b_archive.as_ref()),
@@ -3912,7 +3929,8 @@ fn package(args: PackageArgs) -> Result<()> {
             active_rule_profile()
         );
     }
-    if (cfg!(feature = "extended-json") || !SelectedRule::ALLOW_STANDARD_MODELS)
+    if !cfg!(any(feature = "classical-nnue", feature = "four-player"))
+        && (cfg!(feature = "extended-json") || !SelectedRule::ALLOW_STANDARD_MODELS)
         && args.nnue.is_some()
     {
         bail!("{} does not support 9x9 NNUE models", default_ruleset());
@@ -3952,6 +3970,14 @@ fn package_in_staging(args: PackageArgs, staging: &Path) -> Result<()> {
     )?;
 
     let nnue = if let Some(path) = args.nnue.as_ref() {
+        #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+        {
+            let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
+            haitaka_wasm::ClassicalNnue::from_bytes(&bytes)
+                .map_err(|err| anyhow!("failed to load NNUE {}: {err}", path.display()))?;
+            fs::write(staging.join(NNUE_ARTIFACT_PATH), bytes)?;
+        }
+        #[cfg(not(any(feature = "classical-nnue", feature = "four-player")))]
         fs::copy(path, staging.join(NNUE_ARTIFACT_PATH))
             .with_context(|| format!("copy {}", path.display()))?;
         Some(NnueArtifact {
@@ -5165,6 +5191,7 @@ mod tests {
         launch_args.extend(["--movetime-max-depth".to_string(), "8".to_string()]);
         let engine = EngineConfig {
             label: "A",
+            pruning: haitaka_wasm::SearchPruning::default(),
             budget: SearchBudget::Movetime {
                 max_depth: None,
                 millis: 100,
@@ -5845,6 +5872,9 @@ mod tests {
             "#!/bin/sh\nwhile IFS= read -r line; do\ncase \"$line\" in\n  usi) echo usiok ;;\n  isready) echo readyok ;;\n  go*) echo 'bestmove 1a1b' ;;\nesac\ndone\n",
         );
         let args = SelfPlayArgs {
+            b_movetime_ms: None,
+            a_pruning: "none".to_string(),
+            b_pruning: "none".to_string(),
             games: 1,
             threads: 1,
             a_depth: Some(1),
@@ -5874,6 +5904,7 @@ mod tests {
         let base = Board::from_sfen(haitaka::SFEN_STARTPOS).expect("startpos should parse");
         let engine_a = EngineConfig {
             label: "A",
+            pruning: haitaka_wasm::SearchPruning::default(),
             budget: SearchBudget::Depth(1),
             evaluator: EngineEvaluator::External {
                 path: script,
@@ -5882,6 +5913,7 @@ mod tests {
         };
         let engine_b = EngineConfig {
             label: "B",
+            pruning: haitaka_wasm::SearchPruning::default(),
             budget: SearchBudget::Depth(1),
             evaluator: EngineEvaluator::Handcrafted,
         };
@@ -5917,6 +5949,9 @@ mod tests {
         );
 
         let args = SelfPlayArgs {
+            b_movetime_ms: None,
+            a_pruning: "none".to_string(),
+            b_pruning: "none".to_string(),
             games: 1,
             threads: 1,
             a_depth: Some(1),
@@ -5945,6 +5980,7 @@ mod tests {
         };
         let engine_a = EngineConfig {
             label: "A",
+            pruning: haitaka_wasm::SearchPruning::default(),
             budget: SearchBudget::Depth(1),
             evaluator: EngineEvaluator::External {
                 path: PathBuf::from("/bin/sh"),
@@ -5953,6 +5989,7 @@ mod tests {
         };
         let engine_b = EngineConfig {
             label: "B",
+            pruning: haitaka_wasm::SearchPruning::default(),
             budget: SearchBudget::Depth(1),
             evaluator: EngineEvaluator::Handcrafted,
         };

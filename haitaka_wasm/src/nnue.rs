@@ -1,7 +1,10 @@
+#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+pub mod classical;
+
 use haitaka::RuleSpec;
 use std::fmt;
 
-use crate::nnue_kernels::AffineKernel;
+use crate::nnue_kernels::{AffineKernel, clamp_accumulator, clipped_relu};
 use haitaka::{BitBoard, Board, Color, Move, Piece, Square};
 #[cfg(any(
     feature = "neko",
@@ -115,7 +118,7 @@ const HIDDEN_LAYER_1_DIMENSIONS: usize = 16;
 const HIDDEN_LAYER_2_DIMENSIONS: usize = 32;
 const OUTPUT_LAYER_DIMENSIONS: usize = 1;
 const OUTPUT_SCALE: i32 = 16;
-const WEIGHT_SCALE_BITS: i32 = 6;
+const WEIGHT_SCALE_BITS: u32 = 6;
 /// Board size of the compiled rule (9x9 for standard and donor rules).
 const FILES: usize = haitaka::BOARD_WIDTH;
 const RANKS: usize = haitaka::BOARD_HEIGHT;
@@ -153,7 +156,6 @@ const DONOR_PAIR_REAL_FEATURES: usize =
 const DONOR_KNIGHT8_SLOT_COUNT: usize = 8;
 const DONOR_KNIGHT8_REAL_FEATURES: usize =
     SQUARES * PIECE_TYPE_COUNT * Color::NUM * DONOR_KNIGHT8_SLOT_COUNT;
-const PADDED_HIDDEN_LAYER_1_INPUT_DIMENSIONS: usize = FEATURE_TRANSFORMER_OUTPUT_DIMENSIONS;
 const PADDED_HIDDEN_LAYER_2_INPUT_DIMENSIONS: usize = 32;
 const PADDED_OUTPUT_INPUT_DIMENSIONS: usize = 32;
 const HAND_PIECES: [Piece; Piece::HAND_NUM] = [
@@ -928,13 +930,13 @@ impl NnueModel {
         let description = reader.read_string(description_length)?;
 
         reader.read_section_header(family.feature_transformer_hash())?;
-        let transformer = FeatureTransformer::read(&mut reader, family)?;
+        let transformer = FeatureTransformer::read(
+            &mut reader,
+            TRANSFORMED_FEATURE_DIMENSIONS,
+            family.num_real_features(),
+        )?;
 
-        let mut buckets = Vec::with_capacity(LAYER_STACKS);
-        for _ in 0..LAYER_STACKS {
-            reader.read_section_header(OUTPUT_LAYER_HASH)?;
-            buckets.push(BucketNetwork::read(&mut reader)?);
-        }
+        let buckets = BucketNetwork::read_stacks(&mut reader, TRANSFORMED_FEATURE_DIMENSIONS)?;
 
         reader.ensure_finished()?;
 
@@ -1014,17 +1016,7 @@ impl NnueModel {
         );
 
         let bucket_network = &self.buckets[bucket];
-        let mut hidden1 = [0i32; HIDDEN_LAYER_1_DIMENSIONS];
-        bucket_network
-            .hidden1
-            .forward_into(&transformed, &mut hidden1);
-        let hidden1_relu = clipped_relu_array(hidden1);
-        let mut hidden2 = [0i32; HIDDEN_LAYER_2_DIMENSIONS];
-        bucket_network
-            .hidden2
-            .forward_into(&hidden1_relu, &mut hidden2);
-        let hidden2_relu = clipped_relu_array(hidden2);
-        let output = bucket_network.output.forward_single(&hidden2_relu);
+        let output = bucket_network.evaluate(&transformed);
         let psqt = (our_accumulator.psqt[bucket] - their_accumulator.psqt[bucket]) / 2;
 
         self.scale_evaluation((psqt + output) / OUTPUT_SCALE)
@@ -1442,12 +1434,11 @@ struct FeatureTransformer {
 }
 
 impl FeatureTransformer {
-    fn read(reader: &mut ByteReader<'_>, family: FeatureFamily) -> Result<Self, NnueError> {
+    fn read(reader: &mut ByteReader<'_>, width: usize, rows: usize) -> Result<Self, NnueError> {
         Ok(Self {
-            biases: reader.read_i16_vec(TRANSFORMED_FEATURE_DIMENSIONS)?,
-            weights: reader
-                .read_i16_vec(TRANSFORMED_FEATURE_DIMENSIONS * family.num_real_features())?,
-            psqt_weights: reader.read_i32_vec(PSQT_BUCKETS * family.num_real_features())?,
+            biases: reader.read_i16_vec(width)?,
+            weights: reader.read_i16_vec(width * rows)?,
+            psqt_weights: reader.read_i32_vec(PSQT_BUCKETS * rows)?,
         })
     }
 
@@ -1621,13 +1612,28 @@ struct BucketNetwork {
 }
 
 impl BucketNetwork {
-    fn read(reader: &mut ByteReader<'_>) -> Result<Self, NnueError> {
+    fn read_stacks(reader: &mut ByteReader<'_>, width: usize) -> Result<Vec<Self>, NnueError> {
+        let mut buckets = Vec::with_capacity(LAYER_STACKS);
+        for _ in 0..LAYER_STACKS {
+            reader.read_section_header(output_layer_hash_for_transformer_width(width))?;
+            buckets.push(Self::read(reader, width)?);
+        }
+        Ok(buckets)
+    }
+
+    fn evaluate(&self, transformed: &[u8]) -> i32 {
+        let mut hidden1 = [0i32; HIDDEN_LAYER_1_DIMENSIONS];
+        self.hidden1.forward_into(transformed, &mut hidden1);
+        let hidden1_relu = clipped_relu_array(hidden1);
+        let mut hidden2 = [0i32; HIDDEN_LAYER_2_DIMENSIONS];
+        self.hidden2.forward_into(&hidden1_relu, &mut hidden2);
+        let hidden2_relu = clipped_relu_array(hidden2);
+        self.output.forward_single(&hidden2_relu)
+    }
+
+    fn read(reader: &mut ByteReader<'_>, width: usize) -> Result<Self, NnueError> {
         Ok(Self {
-            hidden1: AffineLayer::read(
-                reader,
-                HIDDEN_LAYER_1_DIMENSIONS,
-                PADDED_HIDDEN_LAYER_1_INPUT_DIMENSIONS,
-            )?,
+            hidden1: AffineLayer::read(reader, HIDDEN_LAYER_1_DIMENSIONS, 2 * width)?,
             hidden2: AffineLayer::read(
                 reader,
                 HIDDEN_LAYER_2_DIMENSIONS,
@@ -1859,27 +1865,14 @@ fn sub_i16(lhs: i16, rhs: i16) -> i16 {
     value as i16
 }
 
-fn fill_transformed_features(
-    output: &mut [u8],
-    accumulator: &[i16; TRANSFORMED_FEATURE_DIMENSIONS],
-) {
-    for (dst, &value) in output.iter_mut().zip(accumulator) {
-        *dst = clamp_transformed(value);
-    }
-}
-
-fn clamp_transformed(value: i16) -> u8 {
+fn fill_transformed_features(output: &mut [u8], accumulator: &[i16]) {
     // The serializer scales FT weights/biases by 127, already in activation
     // units. Only affine hidden layers need the additional six-bit shift.
-    i32::from(value).clamp(0, 127) as u8
+    clamp_accumulator(accumulator, output);
 }
 
 fn clipped_relu_array<const DIMENSIONS: usize>(input: [i32; DIMENSIONS]) -> [u8; DIMENSIONS] {
-    let mut output = [0; DIMENSIONS];
-    for (dst, value) in output.iter_mut().zip(input) {
-        *dst = (value >> WEIGHT_SCALE_BITS).clamp(0, 127) as u8;
-    }
-    output
+    clipped_relu::<WEIGHT_SCALE_BITS, DIMENSIONS>(&input)
 }
 
 fn bucket_for_board(board: &Board) -> usize {
@@ -2793,7 +2786,9 @@ mod tests {
             (127, 127),
             (128, 127),
         ] {
-            assert_eq!(clamp_transformed(encoded), expected);
+            let mut output = [0; 1];
+            fill_transformed_features(&mut output, &[encoded]);
+            assert_eq!(output, [expected]);
         }
         // Hidden affine products, unlike FT accumulators, carry weight scale 64.
         assert_eq!(
@@ -4011,7 +4006,7 @@ mod tests {
             for (outputs, padded) in [
                 (
                     HIDDEN_LAYER_1_DIMENSIONS,
-                    PADDED_HIDDEN_LAYER_1_INPUT_DIMENSIONS,
+                    FEATURE_TRANSFORMER_OUTPUT_DIMENSIONS,
                 ),
                 (
                     HIDDEN_LAYER_2_DIMENSIONS,
@@ -4124,7 +4119,7 @@ mod tests {
             for (outputs, padded) in [
                 (
                     HIDDEN_LAYER_1_DIMENSIONS,
-                    PADDED_HIDDEN_LAYER_1_INPUT_DIMENSIONS,
+                    FEATURE_TRANSFORMER_OUTPUT_DIMENSIONS,
                 ),
                 (
                     HIDDEN_LAYER_2_DIMENSIONS,

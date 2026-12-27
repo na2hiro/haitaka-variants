@@ -1,7 +1,10 @@
 //! SFNN micro/mini evaluator with exact scalar and SIMD integer kernels;
 //! independently implemented for Haitaka (MIT), not a port of YaneuraOu source.
 //! See docs/tuyouraou11-sfnn.md for the pinned reference and verification procedure.
-use crate::{nnue_kernels::AffineKernel, sfnn_kernels};
+use crate::{
+    nnue_kernels::{AffineKernel, clipped_relu},
+    sfnn_kernels,
+};
 use haitaka::RuleSpec;
 use haitaka::{Board, Color, Move, Piece, Square};
 use std::fmt;
@@ -77,6 +80,20 @@ struct Stack {
 pub struct SfnnPositionState {
     accumulators: [Vec<i16>; 2],
     progress_sums_q16: [i64; 2],
+}
+
+/// The transformer rows one move removes or adds for one perspective: the moved
+/// piece, its king row, and a captured piece at most.
+#[derive(Default)]
+struct Rows([usize; 3], usize);
+impl Rows {
+    fn push(&mut self, index: usize) {
+        self.0[self.1] = index;
+        self.1 += 1;
+    }
+    fn as_slice(&self) -> &[usize] {
+        &self.0[..self.1]
+    }
 }
 
 /// Immutable shared weights for full-refresh and incremental integer evaluation.
@@ -177,7 +194,7 @@ impl SfnnModel {
         for p in 0..2 {
             state.progress_sums_q16[p] = self.progress_sum(board, &pieces[p], p);
             for index in perspective_rows(board, &pieces[p], p) {
-                self.update_row(&mut state.accumulators[p], index, true);
+                sfnn_kernels::update(&mut state.accumulators[p], self.row(index), true);
             }
         }
         state
@@ -208,13 +225,9 @@ impl SfnnModel {
         }
     }
 
-    fn update_row(&self, accumulator: &mut [i16], index: usize, add: bool) {
+    fn row(&self, index: usize) -> &[i16] {
         let width = self.biases.len();
-        sfnn_kernels::update(
-            accumulator,
-            &self.weights[index * width..(index + 1) * width],
-            add,
-        );
+        &self.weights[index * width..(index + 1) * width]
     }
 
     /// Requires a state built by this model for parent and a legal move to child.
@@ -229,7 +242,7 @@ impl SfnnModel {
         if cfg!(feature = "hand-category") {
             return self.build_position_state_full(child);
         }
-        let mut next = state.clone();
+        let mut progress_sums_q16 = state.progress_sums_q16;
         let mover = parent.side_to_move();
         let king_moved = match mv {
             Move::BoardMove { from, .. } => {
@@ -238,9 +251,9 @@ impl SfnnModel {
             _ => false,
         };
         let refresh_pieces = king_moved.then(|| bona_pieces(child));
-        for p in 0..2 {
-            let mut removed = Vec::with_capacity(4);
-            let mut added = Vec::with_capacity(4);
+        let accumulators = std::array::from_fn(|p| {
+            let mut removed = Rows::default();
+            let mut added = Rows::default();
             match mv {
                 Move::Drop { piece, to } => {
                     removed.push(hand_index(
@@ -282,35 +295,37 @@ impl SfnnModel {
                     }
                 }
             }
-            for &i in &removed {
-                self.update_row(&mut next.accumulators[p], i, false);
-            }
-            for &i in &added {
-                self.update_row(&mut next.accumulators[p], i, true);
-            }
             let color = if p == 0 { Color::Black } else { Color::White };
             let king = orient(child.king(color), p);
             if parent.king(color) != child.king(color) {
-                next.progress_sums_q16[p] = refresh_pieces.as_ref().unwrap()[p]
+                progress_sums_q16[p] = refresh_pieces.as_ref().unwrap()[p]
                     .iter()
                     .map(|&i| i64::from(self.progress[king * BONA_NONKING + i]))
                     .sum();
             } else {
-                for &i in &removed {
+                for &i in removed.as_slice() {
                     if i < BONA_NONKING {
-                        next.progress_sums_q16[p] -=
-                            i64::from(self.progress[king * BONA_NONKING + i]);
+                        progress_sums_q16[p] -= i64::from(self.progress[king * BONA_NONKING + i]);
                     }
                 }
-                for &i in &added {
+                for &i in added.as_slice() {
                     if i < BONA_NONKING {
-                        next.progress_sums_q16[p] +=
-                            i64::from(self.progress[king * BONA_NONKING + i]);
+                        progress_sums_q16[p] += i64::from(self.progress[king * BONA_NONKING + i]);
                     }
                 }
             }
+            let weights = |rows: &Rows| rows.0.map(|index| self.row(index));
+            let (minus, plus) = (weights(&removed), weights(&added));
+            sfnn_kernels::moved(
+                &state.accumulators[p],
+                &minus[..removed.1],
+                &plus[..added.1],
+            )
+        });
+        SfnnPositionState {
+            accumulators,
+            progress_sums_q16,
         }
-        next
     }
 
     pub fn evaluate_full_refresh(&self, board: &Board) -> SfnnEvaluation {
@@ -338,7 +353,7 @@ impl SfnnModel {
             activated[j] = ((i64::from(first[j]) * i64::from(first[j]) >> 19).min(127)) as u8;
             activated[8 + j] = clip(first[j]);
         }
-        let second = stack.second.forward::<64>(&activated).map(clip);
+        let second = clipped_relu::<6, 64>(&stack.second.forward::<64>(&activated));
         let raw_output = stack.output.forward::<1>(&second)[0];
         SfnnEvaluation {
             progress_sums_q16: sums,

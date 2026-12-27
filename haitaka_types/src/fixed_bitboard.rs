@@ -29,6 +29,10 @@ pub trait SquareSet: Copy + Eq + core::fmt::Debug {
     fn first(self) -> Option<usize>;
     fn last(self) -> Option<usize>;
     fn intersection(self, rhs: Self) -> Self;
+    /// Test for a shared square without building an intermediate set.
+    fn intersects(&self, rhs: &Self) -> bool {
+        self.intersection(*rhs) != Self::EMPTY
+    }
     fn union(self, rhs: Self) -> Self;
     fn symmetric_difference(self, rhs: Self) -> Self;
     fn complement(self) -> Self;
@@ -261,6 +265,9 @@ impl<const W: usize, const B: usize> SquareSet for MultiBitBoard<W, B> {
     }
     fn intersection(self, r: Self) -> Self {
         self.intersection(r)
+    }
+    fn intersects(&self, rhs: &Self) -> bool {
+        self.0.iter().zip(&rhs.0).any(|(a, b)| a & b != 0)
     }
     fn union(self, r: Self) -> Self {
         self.union(r)

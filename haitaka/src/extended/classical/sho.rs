@@ -1,0 +1,77 @@
+// Shoshogi (43) on the classical engine, with the same piece table as `Shoshogi`.
+// Captures remove pieces (no reserves); a side loses when its last royal
+// (King or Crown Prince) is captured; leaving a royal attacked is legal.
+const SHO_META_PLAIN: Meta = Meta {
+    origin: None,
+    capture_return: None,
+    file_limit: 0,
+    limits: &[],
+};
+const SHO_META: &[Meta] = &[SHO_META_PLAIN; 16];
+const SHO_INITIAL: &[([u16; 2], u16, u8)] = &[
+    ([1, 9], 1, 0),
+    ([2, 9], 2, 0),
+    ([3, 9], 3, 0),
+    ([4, 9], 6, 0),
+    ([5, 9], 7, 0),
+    ([6, 9], 6, 0),
+    ([7, 9], 3, 0),
+    ([8, 9], 2, 0),
+    ([9, 9], 1, 0),
+    ([2, 8], 5, 0),
+    ([5, 8], 14, 0),
+    ([8, 8], 4, 0),
+    ([1, 7], 0, 0),
+    ([2, 7], 0, 0),
+    ([3, 7], 0, 0),
+    ([4, 7], 0, 0),
+    ([5, 7], 0, 0),
+    ([6, 7], 0, 0),
+    ([7, 7], 0, 0),
+    ([8, 7], 0, 0),
+    ([9, 7], 0, 0),
+    ([1, 1], 1, 1),
+    ([2, 1], 2, 1),
+    ([3, 1], 3, 1),
+    ([4, 1], 6, 1),
+    ([5, 1], 7, 1),
+    ([6, 1], 6, 1),
+    ([7, 1], 3, 1),
+    ([8, 1], 2, 1),
+    ([9, 1], 1, 1),
+    ([2, 2], 4, 1),
+    ([5, 2], 14, 1),
+    ([8, 2], 5, 1),
+    ([1, 3], 0, 1),
+    ([2, 3], 0, 1),
+    ([3, 3], 0, 1),
+    ([4, 3], 0, 1),
+    ([5, 3], 0, 1),
+    ([6, 3], 0, 1),
+    ([7, 3], 0, 1),
+    ([8, 3], 0, 1),
+    ([9, 3], 0, 1),
+];
+fn sho_continuation(_id: PieceId, _delta: (isize, isize)) -> Option<&'static [(isize, isize)]> {
+    None
+}
+classical_rule!(
+    ShoClassical,
+    9,
+    ClassicalState,
+    NoHands,
+    43,
+    "shoshogi",
+    3,
+    false,
+    false,
+    false,
+    false,
+    false,
+    None,
+    SHO_PIECES,
+    SHO_META,
+    SHO_SHARED_INVENTORY,
+    SHO_INITIAL,
+    sho_continuation
+);

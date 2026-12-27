@@ -91,13 +91,19 @@ impl ChuPosition {
             while let Some(i) = defenders.first() {
                 defenders = defenders.without(i);
                 let c = self.cells[i].unwrap();
-                if atoms.attacks(c.piece, c.color, i, occupied).contains(target) {
+                if atoms
+                    .attacks(c.piece, c.color, i, occupied)
+                    .contains(target)
+                {
                     protected = true;
                     break;
                 }
             }
             #[cfg(test)]
-            assert_eq!(protected, self.protected_lion_walk(target, capturing, remove));
+            assert_eq!(
+                protected,
+                self.protected_lion_walk(target, capturing, remove)
+            );
             return protected;
         }
         self.protected_lion_walk(target, capturing, remove)
@@ -131,16 +137,23 @@ impl ChuPosition {
         if !lion(mover) {
             return !self.state.senjishi;
         }
-        if let Some((source, first_victim)) = first {
-            if let Some(first_victim) = first_victim {
-                if !matches!(Self::def(first_victim).id, "aa" | "cq") {
-                    return true;
-                }
-                return !original.protected_lion(to, mover.color, source);
-            }
-            return !self.protected_lion(to, mover.color, from);
+        let source = first.map_or(from, |(source, _)| source);
+        if adjacent(source, to) {
+            return true;
         }
-        adjacent(from, to) || !self.protected_lion(to, mover.color, from)
+        if let Some((_, Some(first_victim))) = first {
+            if !matches!(Self::def(first_victim).id, "aa" | "cq") {
+                return true;
+            }
+            // A captured pawn or go-between still counts if it defended the lion itself.
+            if original
+                .geometric_targets(from, first_victim, true)
+                .contains(&to)
+            {
+                return false;
+            }
+        }
+        !self.protected_lion(to, mover.color, from)
     }
     fn hop(&mut self, from: usize, to: usize) {
         let mover = self.cells[from].unwrap();
@@ -517,6 +530,20 @@ impl SearchGame for ChuGame {
         self.history.pop();
         self.played.pop();
     }
+    fn push_null(&mut self) -> bool {
+        if self.active_pending().is_some() {
+            return false;
+        }
+        let mut next = self.current().clone();
+        next.side ^= 1;
+        // The lion-trade restriction binds only the turn that was passed.
+        next.state.senjishi = false;
+        self.history.push(next);
+        true
+    }
+    fn pop_null(&mut self) {
+        self.history.pop();
+    }
     fn key(&self) -> u64 {
         self.context_key()
     }
@@ -554,6 +581,24 @@ impl SearchGame for ChuGame {
             && !ChuPosition::def(mover).royal
             && !has_continuation(ChuPosition::def(mover).id)
             && position.cells[ChuPosition::index(mv.path[0]).unwrap()].is_none()
+    }
+    fn position_key(&self) -> u64 {
+        let p = self.current();
+        let mut current = p.search_key();
+        if let Some(pending) = self.active_pending() {
+            for n in pending.from.into_iter().chain(pending.via) {
+                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
+            }
+        }
+        let earlier = self.history[..self.history.len() - 1]
+            .iter()
+            .filter(|q| q.key == p.key)
+            .count();
+        search::repetition_key(current, earlier)
+    }
+    fn history_key(&self, mv: PathMove) -> Option<u32> {
+        let &to = mv.path.last()?;
+        Some(ChuPosition::index(mv.from).ok()? as u32 * 144 + ChuPosition::index(to).ok()? as u32)
     }
     fn royal_threatened(&self, side: u8) -> bool {
         let position = self.current();

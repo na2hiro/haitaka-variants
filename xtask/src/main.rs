@@ -430,11 +430,23 @@ fn package(args: PackageArgs) -> Result<()> {
     });
 
     if !args.skip_wasm_build && !args.allow_missing_wasm {
-        run_command(
-            "wasm-pack",
-            wasm_pack_args(features.as_deref()),
-            "build wasm-bindgen package",
-        )?;
+        let mut command = Command::new("wasm-pack");
+        command.args(wasm_pack_args(features.as_deref()));
+        let wasm_rustflags = "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS";
+        if matches!(
+            base_ruleset,
+            "queen-king"
+                | "narazu"
+                | "yonin-shogi"
+                | "yonin-doubles"
+                | "yonin-true-doubles"
+                | "goban-yonin-shogi"
+                | "yonin-medamagaeru"
+        ) && env::var_os(wasm_rustflags).is_none()
+        {
+            command.env(wasm_rustflags, "-C target-feature=+simd128");
+        }
+        run_child(command, "build wasm-bindgen package")?;
     }
 
     run_command(
@@ -951,6 +963,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "heian-9x9" => 14,
         "shoshogi" => 43,
         "chushogi" => 48,
+        "queen-king" => 147,
+        "narazu" => 111,
         "torishogi" => 16,
         "washogi" => 50,
         "heian-dai" => 15,
@@ -982,6 +996,36 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "tenjiku" => 56,
         "tenjiku-mate" => 176,
         "anki" => 94,
+        "gyaku" => 175,
+        "footwork" => 38,
+        "doukin" => 145,
+        "shishi" => 127,
+        "xiangqi" => 99,
+        "mini-xiangqi-1" => 100,
+        "mini-xiangqi-2" => 101,
+        "mini-xiangqi-3" => 102,
+        "hasamishogi" => 39,
+        "hasami-tenbin-hashiotoshi" => 105,
+        "nitesashishogi" => 25,
+        "volleyball" => 75,
+        "alice" => 142,
+        "speed" => 66,
+        "tokoyo" => 140,
+        "hanno" => 150,
+        "duck" => 171,
+        "shogi-vs-chess" => 167,
+        "shogi-vs-go" => 104,
+        "kokose" => 160,
+        "all-in" => 161,
+        "shogi-3d" => 166,
+        "yonin-shogi" => 27,
+        "yonin-doubles" => 118,
+        "yonin-true-doubles" => 124,
+        "goban-yonin-shogi" => 169,
+        "yonin-medamagaeru" => 122,
+        "minishogi-3d" => 170,
+        "kerorinmura" => 120,
+        "medamagaeru" => 121,
         _ => 0,
     }
 }
@@ -1003,6 +1047,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "heian-9x9" => Some("heian-9x9"),
         "shoshogi" => Some("shoshogi"),
         "chushogi" => Some("chushogi"),
+        "queen-king" => Some("queen-king"),
+        "narazu" => Some("narazu"),
         "torishogi" => Some("torishogi"),
         "washogi" => Some("washogi"),
         "heian-dai" => Some("heian-dai"),
@@ -1035,6 +1081,36 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "tenjiku" => Some("tenjiku"),
         "tenjiku-mate" => Some("tenjiku-mate"),
         "anki" => Some("anki"),
+        "gyaku" => Some("gyaku"),
+        "footwork" => Some("footwork"),
+        "doukin" => Some("doukin"),
+        "shishi" => Some("shishi"),
+        "xiangqi" => Some("xiangqi"),
+        "mini-xiangqi-1" => Some("mini-xiangqi-1"),
+        "mini-xiangqi-2" => Some("mini-xiangqi-2"),
+        "mini-xiangqi-3" => Some("mini-xiangqi-3"),
+        "hasamishogi" => Some("hasamishogi"),
+        "hasami-tenbin-hashiotoshi" => Some("hasami-tenbin-hashiotoshi"),
+        "nitesashishogi" => Some("nitesashishogi"),
+        "volleyball" => Some("volleyball"),
+        "alice" => Some("alice"),
+        "speed" => Some("speed"),
+        "tokoyo" => Some("tokoyo"),
+        "hanno" => Some("hanno"),
+        "duck" => Some("duck"),
+        "shogi-vs-chess" => Some("shogi-vs-chess"),
+        "shogi-vs-go" => Some("shogi-vs-go"),
+        "kokose" => Some("kokose"),
+        "all-in" => Some("all-in"),
+        "shogi-3d" => Some("shogi-3d"),
+        "yonin-shogi" => Some("yonin-shogi"),
+        "yonin-doubles" => Some("yonin-doubles"),
+        "yonin-true-doubles" => Some("yonin-true-doubles"),
+        "goban-yonin-shogi" => Some("goban-yonin-shogi"),
+        "yonin-medamagaeru" => Some("yonin-medamagaeru"),
+        "minishogi-3d" => Some("minishogi-3d"),
+        "kerorinmura" => Some("kerorinmura"),
+        "medamagaeru" => Some("medamagaeru"),
         _ => None,
     }
 }
@@ -1234,9 +1310,15 @@ fn os_args<'a>(args: impl IntoIterator<Item = &'a str>) -> Vec<OsString> {
 }
 
 fn run_command(program: &str, args: Vec<OsString>, action: &str) -> Result<()> {
+    let mut command = Command::new(program);
+    command.args(args);
+    run_child(command, action)
+}
+
+fn run_child(mut command: Command, action: &str) -> Result<()> {
     println!("==> {action}");
-    let mut child = Command::new(program)
-        .args(args)
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
         .spawn()
         .map_err(|err| format!("failed to run {program}: {err}"))?;
     let _sigint_guard = ParentSigintGuard::ignore_while_waiting()?;
@@ -1410,6 +1492,8 @@ mod tests {
         );
         assert_eq!(default_rule_id("tenjiku-mate"), 176);
         assert_eq!(default_rule_id("tenjiku"), 56);
+        assert_eq!(default_rule_id("queen-king"), 147);
+        assert_eq!(default_rule_id("narazu"), 111);
         assert_eq!(inferred_package_feature("anki"), Some("anki"));
     }
 
@@ -1418,6 +1502,8 @@ mod tests {
         for (profile, expected) in [
             ("standard", None),
             ("handicap", None),
+            ("queen-king", Some("queen-king")),
+            ("narazu", Some("narazu")),
             ("standard+oute", Some("oute")),
             ("standard+tesushogi", Some("tesushogi")),
             ("standard+tesushogi+share", Some("tesushogi,share")),

@@ -1,0 +1,922 @@
+//! Piece-ID features and search entry points for the classical small net.
+use super::*;
+use crate::extended::search::SearchResult;
+
+pub const WIDTH: usize = 256;
+pub const BUCKETS: usize = 8;
+/// Feature slots per side in a training row. Dai Shogi starts with 130 pieces;
+/// every other rule fits in 96, so their rows keep that width.
+pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") { 130 } else { 96 };
+
+pub const fn row_capacity<R: ClassicalRule>() -> usize {
+    if R::NUMBERS.is_some() {
+        // Ten pieces: small rows keep the training data eight times smaller.
+        return 10;
+    }
+    if R::GO_HYBRID {
+        return 104;
+    }
+    if R::LOCAL_RANKS != R::Geometry::HEIGHT {
+        let mut inventory = 0;
+        let mut i = 0;
+        while i < R::INVENTORY.len() {
+            inventory += R::INVENTORY[i];
+            i += 1;
+        }
+        let capacity = inventory * R::INVENTORY_MULTIPLIER;
+        if capacity > ROW_CAPACITY {
+            return capacity;
+        }
+    }
+    ROW_CAPACITY
+}
+
+const STONE_HAND_SLOTS: usize = 8;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureLayout<R: ClassicalRule> {
+    rule_id: u32,
+    pub feature_hash: u32,
+    pub material: Vec<i32>,
+    max_pieces: usize,
+    /// Width of the `.feat` rows, which the trainer reads.
+    row_capacity: usize,
+    #[serde(skip)]
+    hand_offsets: Vec<usize>,
+    #[serde(skip)]
+    turn_offset: usize,
+    #[serde(skip)]
+    rule: PhantomData<R>,
+}
+
+impl<R: ClassicalRule> FeatureLayout<R> {
+    pub fn new() -> Result<Self, String> {
+        // Existing no-hand networks use twice the inventory sum in their
+        // serialized layout. Hasami counts both armies in its inventory.
+        let multiplier = if R::Hands::ENABLED || R::HASAMI || R::NUMBERS.is_some() {
+            R::INVENTORY_MULTIPLIER
+        } else {
+            2
+        };
+        let inventory = R::INVENTORY.iter().sum::<usize>() * multiplier;
+        let max_pieces = if R::GO_HYBRID {
+            R::Geometry::SQUARES
+        } else {
+            inventory
+        };
+        if R::CONVERTS_INVENTORY {
+            return Err("classical NNUE requires fixed piece inventories".into());
+        }
+        let max_state_rows = if R::DISTINCT_MOVERS {
+            3
+        } else {
+            usize::from(!R::TURN_SCHEDULE.is_empty())
+        };
+        let max_state_rows = max_state_rows
+            + 2 * usize::from(R::ALL_IN)
+            + match R::SPECIAL {
+                Special::Alice => max_pieces,
+                Special::Tokoyo => max_pieces + 3,
+                Special::Speed | Special::Duck => 1,
+                _ => 0,
+            };
+        let max_active = if R::GO_HYBRID {
+            R::Geometry::SQUARES + inventory + 2
+        } else if R::CHESS_HYBRID {
+            inventory + 8 + 2 + 1
+        } else {
+            max_pieces + max_state_rows
+        };
+        if max_pieces == 0 || max_active > row_capacity::<R>() {
+            return Err("classical NNUE inventory exceeds feature row capacity".into());
+        }
+        let mut material = Vec::new();
+        let mut hand_offsets = Vec::new();
+        // FNV-1a over the layout version, rule, geometry and ordered piece IDs.
+        let mut hash = 0x811c9dc5u32;
+        let mut hash_bytes = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash = (hash ^ u32::from(byte)).wrapping_mul(0x01000193);
+            }
+        };
+        hash_bytes(b"ClassicalPieceIds1");
+        for n in [
+            R::ID,
+            R::Geometry::WIDTH as u32,
+            R::Geometry::HEIGHT as u32,
+            max_pieces as u32,
+        ] {
+            hash_bytes(&n.to_le_bytes());
+        }
+        for def in R::PIECES {
+            hash_bytes(def.id.as_bytes());
+            hash_bytes(&[0]);
+            let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
+            let value = if def.royal || neutral { 0 } else { def.value };
+            material.extend(std::iter::repeat_n(value, R::Geometry::SQUARES));
+            material.extend(std::iter::repeat_n(-value, R::Geometry::SQUARES));
+        }
+        for (index, def) in R::PIECES.iter().enumerate() {
+            let stone = R::UNLIMITED_RESERVE == Some(PieceId(index as u16));
+            let slots = if stone {
+                STONE_HAND_SLOTS
+            } else if R::Hands::ENABLED && R::droppable(PieceId(index as u16)) {
+                R::INVENTORY[def.base] * multiplier
+            } else {
+                0
+            };
+            hash_bytes(&(slots as u32).to_le_bytes());
+            hand_offsets.push(material.len());
+            for sign in [1, -1] {
+                material.extend(
+                    (1..=slots).map(|n| sign * def.value * if stone { n as i32 } else { 1 }),
+                );
+            }
+        }
+        hand_offsets.push(material.len());
+        let turn_offset = material.len();
+        if !R::TURN_SCHEDULE.is_empty() {
+            hash_bytes(b"TurnPhase1");
+            hash_bytes(R::TURN_SCHEDULE);
+            hash_bytes(&[u8::from(R::DISTINCT_MOVERS)]);
+            material.resize(turn_offset + R::TURN_SCHEDULE.len(), 0);
+            if R::DISTINCT_MOVERS {
+                material.resize(material.len() + R::Geometry::SQUARES, 0);
+            }
+        }
+        let squares = R::Geometry::SQUARES;
+        let special_rows = match R::SPECIAL {
+            Special::Alice => R::PIECES.len() * 2 * squares,
+            Special::Tokoyo => 4 * squares,
+            Special::Speed => squares,
+            Special::Duck => 1,
+            _ => 0,
+        };
+        if special_rows != 0 {
+            hash_bytes(b"SpecialState1");
+            material.resize(material.len() + special_rows, 0);
+        }
+        if R::CHESS_HYBRID {
+            hash_bytes(b"ChessState1");
+            material.resize(material.len() + 2 * squares + 4, 0);
+        }
+        if R::ALL_IN {
+            hash_bytes(b"ForbidReturn1");
+            material.resize(material.len() + 2 * squares, 0);
+        }
+        if R::GO_HYBRID {
+            hash_bytes(b"GoStoneReserve1");
+        }
+        if material.len() > usize::from(u16::MAX) + 1 {
+            return Err("classical NNUE feature table exceeds u16 indices".into());
+        }
+        Ok(Self {
+            rule_id: R::ID,
+            feature_hash: hash,
+            material,
+            max_pieces,
+            row_capacity: row_capacity::<R>(),
+            hand_offsets,
+            turn_offset,
+            rule: PhantomData,
+        })
+    }
+
+    #[inline]
+    fn board_row(square: usize, cell: Cell, perspective: u8) -> u16 {
+        let squares = R::Geometry::SQUARES;
+        let oriented = if perspective == 0 {
+            square
+        } else {
+            squares - 1 - square
+        };
+        // A neutral piece (stored as color 0) looks the same from both sides.
+        let relative = if R::NEUTRAL_PIECE == Some(cell.piece) {
+            0
+        } else {
+            cell.color ^ perspective
+        };
+        ((usize::from(cell.piece.0) * 2 + usize::from(relative)) * squares + oriented) as u16
+    }
+
+    #[inline]
+    fn hand_row(&self, piece: usize, relative_color: u8, slot: u16) -> u16 {
+        let start = self.hand_offsets[piece];
+        let slots = (self.hand_offsets[piece + 1] - start) / 2;
+        debug_assert!(usize::from(slot) < slots);
+        (start + usize::from(relative_color) * slots + usize::from(slot)) as u16
+    }
+
+    pub fn rows<'a>(
+        &'a self,
+        position: &'a Position<R>,
+        perspective: u8,
+    ) -> impl Iterator<Item = u16> + 'a {
+        let board = position
+            .cells
+            .iter()
+            .enumerate()
+            .filter_map(move |(square, cell)| {
+                cell.map(|cell| Self::board_row(square, cell, perspective))
+            });
+        let hands = (0..R::PIECES.len())
+            .filter(|&piece| self.hand_offsets[piece] != self.hand_offsets[piece + 1])
+            .flat_map(move |piece| {
+                (0..2).flat_map(move |color| {
+                    self.hand_slots(piece, position.hands.count(color, PieceId(piece as u16)))
+                        .map(move |slot| self.hand_row(piece, color ^ perspective, slot))
+                })
+            });
+        board
+            .chain(hands)
+            .chain(self.turn_rows(&position.state, perspective))
+            .chain(self.special_turn_rows(&position.state, perspective))
+            .chain(self.chess_rows(&position.state, perspective))
+            .chain(self.return_rows(&position.state, perspective))
+            .chain(
+                position
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(square, &cell)| {
+                        self.special_board_row(&position.state, square, cell, perspective)
+                    }),
+            )
+    }
+
+    fn hand_slots(&self, piece: usize, count: u16) -> std::ops::Range<u16> {
+        if R::UNLIMITED_RESERVE == Some(PieceId(piece as u16)) {
+            let count = count.min(STONE_HAND_SLOTS as u16);
+            return count.saturating_sub(1)..count;
+        }
+        0..count
+    }
+
+    fn return_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let squares = R::Geometry::SQUARES;
+        R::forbidden_return(state)
+            .into_iter()
+            .flat_map(move |pair| {
+                pair.into_iter().enumerate().map(move |(i, at)| {
+                    let square = Position::<R>::idx(at);
+                    let square = if perspective == 0 {
+                        square
+                    } else {
+                        squares - 1 - square
+                    };
+                    (self.turn_offset + i * squares + square) as u16
+                })
+            })
+    }
+
+    fn chess_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let state = R::CHESS_HYBRID.then(|| R::chess_state(state));
+        let squares = R::Geometry::SQUARES;
+        let turn = self.turn_offset;
+        let mut fresh = state.map_or(0, |s| s.double_step.0);
+        let pawn_rows = std::iter::from_fn(move || {
+            if fresh == 0 {
+                return None;
+            }
+            let square = fresh.trailing_zeros() as usize;
+            fresh &= fresh - 1;
+            Some((turn + Self::oriented(square, perspective)) as u16)
+        });
+        let ep = state.and_then(|s| s.en_passant).map(|at| {
+            (turn + squares + Self::oriented(Position::<R>::idx(at), perspective)) as u16
+        });
+        let castle = state.into_iter().flat_map(move |s| {
+            s.castling
+                .into_iter()
+                .enumerate()
+                .filter_map(move |(i, active)| {
+                    active.then_some((turn + 2 * squares + 2 * usize::from(perspective) + i) as u16)
+                })
+        });
+        pawn_rows.chain(ep).chain(castle)
+    }
+
+    fn turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let phase = (!R::TURN_SCHEDULE.is_empty())
+            .then(|| (self.turn_offset + R::turn_phase(state)) as u16);
+        let spent = R::spent_squares(state)
+            .into_iter()
+            .flatten()
+            .map(move |at| {
+                let square = Position::<R>::idx(at);
+                let oriented = if perspective == 0 {
+                    square
+                } else {
+                    R::Geometry::SQUARES - 1 - square
+                };
+                (self.turn_offset + R::TURN_SCHEDULE.len() + oriented) as u16
+            });
+        phase.into_iter().chain(spent)
+    }
+
+    fn oriented(square: usize, perspective: u8) -> usize {
+        if perspective == 0 {
+            square
+        } else {
+            R::Geometry::SQUARES - 1 - square
+        }
+    }
+
+    fn special_board_row(
+        &self,
+        state: &R::State,
+        square: usize,
+        cell: Option<Cell>,
+        perspective: u8,
+    ) -> Option<u16> {
+        match R::SPECIAL {
+            Special::Alice if R::special(state).board_b.contains(square) => {
+                Some(self.turn_offset as u16 + Self::board_row(square, cell?, perspective))
+            }
+            Special::Tokoyo if R::special(state).native.contains(square) => {
+                Some((self.turn_offset + Self::oriented(square, perspective)) as u16)
+            }
+            _ => None,
+        }
+    }
+
+    fn special_turn_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
+        let orient = |at: [u16; 2]| Self::oriented(Position::<R>::idx(at), perspective);
+        let rows = match R::SPECIAL {
+            Special::Tokoyo => {
+                let state = R::special(state);
+                [
+                    state.designated[perspective as usize].map(orient),
+                    state.designated[(perspective ^ 1) as usize].map(orient),
+                    state.moving.map(orient),
+                ]
+            }
+            Special::Speed => [R::special(state).moving.map(orient), None, None],
+            Special::Duck => [R::special(state).duck_pending.then_some(0), None, None],
+            _ => [None; 3],
+        };
+        rows.into_iter()
+            .enumerate()
+            .filter_map(move |(index, row)| {
+                let offset = if R::SPECIAL == Special::Tokoyo {
+                    (1 + index) * R::Geometry::SQUARES
+                } else {
+                    0
+                };
+                row.map(|row| (self.turn_offset + offset + row) as u16)
+            })
+    }
+
+    pub fn bucket(&self, position: &Position<R>) -> usize {
+        let pieces = position
+            .occupied
+            .iter()
+            .map(|&bits| bits.count() as usize)
+            .sum::<usize>();
+        if R::NUMBERS.is_some() {
+            // Six to ten pieces play on; the third capture ends the game.
+            return pieces.saturating_sub(6).min(4);
+        }
+        ((pieces.saturating_sub(1) * BUCKETS) / self.max_pieces).min(BUCKETS - 1)
+    }
+
+    pub(super) fn update(
+        &self,
+        before: &Position<R>,
+        after: &Position<R>,
+        mv: ClassicalMove<R>,
+        mut change: impl FnMut(usize, u16, bool),
+    ) {
+        let mut board = |square: usize| {
+            let old = before.cells[square];
+            let new = after.cells[square];
+            if old != new {
+                for perspective in 0..2 {
+                    if let Some(cell) = old {
+                        change(
+                            perspective as usize,
+                            Self::board_row(square, cell, perspective),
+                            false,
+                        );
+                    }
+                    if let Some(cell) = new {
+                        change(
+                            perspective as usize,
+                            Self::board_row(square, cell, perspective),
+                            true,
+                        );
+                    }
+                }
+            }
+            if matches!(R::SPECIAL, Special::Alice | Special::Tokoyo) {
+                for perspective in 0..2 {
+                    let old = self.special_board_row(&before.state, square, old, perspective);
+                    let new = self.special_board_row(&after.state, square, new, perspective);
+                    if old != new {
+                        if let Some(row) = old {
+                            change(perspective as usize, row, false);
+                        }
+                        if let Some(row) = new {
+                            change(perspective as usize, row, true);
+                        }
+                    }
+                }
+            }
+        };
+        if !R::MOVE_EFFECTS.is_empty() {
+            // Side effects can change any square and either reserve.
+            for square in 0..R::Geometry::SQUARES {
+                board(square);
+            }
+            for color in 0..2 {
+                self.hand_update(before, after, color, &mut change);
+            }
+            return;
+        }
+        if before.shrinks_next() {
+            // The move and the vanishing rim can change any square.
+            for square in 0..R::Geometry::SQUARES {
+                board(square);
+            }
+            self.hand_update(before, after, before.side, &mut change);
+            return;
+        }
+        match mv {
+            ClassicalMove::Drop { to, .. } | ClassicalMove::MirrorDrop { to, .. } => {
+                board(Position::<R>::idx(to))
+            }
+            ClassicalMove::Pass { .. } | ClassicalMove::Designate { .. } => {}
+            // A checker capture removes the jumped pieces, which are not on the path.
+            ClassicalMove::Move { .. } if R::CHECKER => {
+                for square in 0..after.cells.len() {
+                    board(square);
+                }
+            }
+            ClassicalMove::Move { from, path, .. } => {
+                let source = Position::<R>::idx(from);
+                board(source);
+                if R::CHESS_HYBRID {
+                    let to = Position::<R>::idx(path[0]);
+                    if let Some(victim) = before.en_passant_victim(source, to) {
+                        board(victim);
+                    }
+                    if let Some((rook_from, rook_to)) = before.castle_rook(source, to) {
+                        board(rook_from);
+                        board(rook_to);
+                    }
+                }
+                for (i, &at) in path.iter().enumerate() {
+                    if at != from && !path[..i].contains(&at) {
+                        board(Position::<R>::idx(at));
+                    }
+                }
+            }
+        }
+        if R::HASAMI || R::GO_HYBRID && before.side == 1 {
+            let opponent = (before.side ^ 1) as usize;
+            let mut removed =
+                before.occupied[opponent].intersection(after.occupied[opponent].complement());
+            // A direct capture was already handled by the destination update.
+            if R::GO_HYBRID {
+                removed.remove(Position::<R>::idx(mv.destination()));
+            }
+            while let Some(square) = removed.pop_first() {
+                board(square);
+            }
+        }
+        if R::CHESS_HYBRID && before.state != after.state {
+            for perspective in 0..2 {
+                for row in self.chess_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.chess_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
+        if !R::TURN_SCHEDULE.is_empty() {
+            for perspective in 0..2 {
+                for row in self.turn_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.turn_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
+        if matches!(R::SPECIAL, Special::Speed | Special::Tokoyo | Special::Duck) {
+            for perspective in 0..2 {
+                for row in self.special_turn_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.special_turn_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
+        if R::ALL_IN && before.state != after.state {
+            for perspective in 0..2 {
+                for row in self.return_rows(&before.state, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.return_rows(&after.state, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
+        if R::Hands::ENABLED {
+            let color = if R::ALL_IN || R::KOKOSE {
+                match mv {
+                    ClassicalMove::Move { from, .. } => {
+                        before.cells[Position::<R>::idx(from)].unwrap().color
+                    }
+                    _ => mv.drop_color(before.active_color()),
+                }
+            } else {
+                before.side
+            };
+            let colors = if R::SPECIAL == Special::Hanno { 2 } else { 1 };
+            for color in (0..colors).map(|i| color ^ i) {
+                self.hand_update(before, after, color, &mut change);
+            }
+        }
+    }
+
+    fn hand_update(
+        &self,
+        before: &Position<R>,
+        after: &Position<R>,
+        color: u8,
+        change: &mut impl FnMut(usize, u16, bool),
+    ) {
+        if !R::Hands::ENABLED {
+            return;
+        }
+        for piece in 0..R::PIECES.len() {
+            if self.hand_offsets[piece] == self.hand_offsets[piece + 1] {
+                continue;
+            }
+            let id = PieceId(piece as u16);
+            let old = before.hands.count(color, id);
+            let new = after.hands.count(color, id);
+            if R::UNLIMITED_RESERVE == Some(id) {
+                let old = self.hand_slots(piece, old);
+                let new = self.hand_slots(piece, new);
+                if old != new {
+                    for perspective in 0..2 {
+                        for slot in old.clone() {
+                            change(
+                                perspective as usize,
+                                self.hand_row(piece, color ^ perspective, slot),
+                                false,
+                            );
+                        }
+                        for slot in new.clone() {
+                            change(
+                                perspective as usize,
+                                self.hand_row(piece, color ^ perspective, slot),
+                                true,
+                            );
+                        }
+                    }
+                }
+                continue;
+            }
+            for slot in old.min(new)..old.max(new) {
+                for perspective in 0..2 {
+                    change(
+                        perspective as usize,
+                        self.hand_row(piece, color ^ perspective, slot),
+                        new > old,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Inference with the classical feature layout. The runtime owns the weights.
+pub trait Network<R: ClassicalRule> {
+    type Accumulator: Copy + core::fmt::Debug + Eq;
+    fn layout(&self) -> &FeatureLayout<R>;
+    fn empty(&self) -> Self::Accumulator;
+    fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool);
+    fn evaluate(&self, acc: &[Self::Accumulator; 2], side: u8, bucket: usize) -> i32;
+}
+
+fn refresh<R: ClassicalRule, N: Network<R>>(
+    model: &N,
+    position: &Position<R>,
+) -> [N::Accumulator; 2] {
+    std::array::from_fn(|perspective| {
+        let mut acc = model.empty();
+        for row in model.layout().rows(position, perspective as u8) {
+            model.update(&mut acc, row, true);
+        }
+        acc
+    })
+}
+
+pub fn evaluate<R: ClassicalRule, N: Network<R>>(model: &N, position: &Position<R>) -> i32 {
+    model.evaluate(
+        &refresh(model, position),
+        position.side,
+        model.layout().bucket(position),
+    )
+}
+
+struct NnueGame<'a, R: ClassicalRule, N: Network<R>> {
+    game: &'a mut ClassicalGame<R>,
+    model: &'a N,
+    stack: Vec<[N::Accumulator; 2]>,
+}
+
+impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
+    type Move = ClassicalMove<R>;
+    const SCHEMA: u8 = ClassicalGame::<R>::SCHEMA;
+    const REDUCE_QUIET_MOVES: bool = ClassicalGame::<R>::REDUCE_QUIET_MOVES;
+    const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
+    const MAY_FORCE_TACTICS: bool = ClassicalGame::<R>::MAY_FORCE_TACTICS;
+    const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
+    const MAY_KEEP_SIDE: bool = ClassicalGame::<R>::MAY_KEEP_SIDE;
+
+    fn finish_turn_in_quiescence(&self, left: u8) -> bool {
+        self.game.finish_turn_in_quiescence(left)
+    }
+
+    fn all_moves_quiet(&self) -> bool {
+        self.game.all_moves_quiet()
+    }
+
+    fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        self.game.quiescence_turn_moves(stop)
+    }
+    fn turn_previous(&self) -> Option<u32> {
+        self.game.turn_previous()
+    }
+    fn reorders_turn(&self, mv: Self::Move) -> bool {
+        self.game.reorders_turn(mv)
+    }
+
+    fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        SearchGame::moves(self.game, limit, stop)
+    }
+    fn root_move(&self, mv: Self::Move) -> Self::Move {
+        SearchGame::root_move(self.game, mv)
+    }
+    fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
+        SearchGame::outcome(self.game, stop)
+    }
+    fn side(&self) -> u8 {
+        self.game.side()
+    }
+    fn evaluate(&self) -> i32 {
+        if let Some(score) = self.game.current().decided_evaluate() {
+            return score;
+        }
+        self.model.evaluate(
+            self.stack.last().unwrap(),
+            self.side(),
+            self.model.layout().bucket(self.game.current()),
+        )
+    }
+    fn push(&mut self, mv: Self::Move) {
+        let parent = self.game.history.len() - 1;
+        self.game.push(mv);
+        let mut acc = *self.stack.last().unwrap();
+        self.model.layout().update(
+            &self.game.history[parent],
+            self.game.current(),
+            mv,
+            |perspective, row, add| {
+                self.model.update(&mut acc[perspective], row, add);
+            },
+        );
+        #[cfg(test)]
+        assert_eq!(acc, refresh(self.model, self.game.current()));
+        self.stack.push(acc);
+    }
+    fn pop(&mut self) {
+        self.game.pop();
+        self.stack.pop();
+        #[cfg(test)]
+        assert_eq!(
+            *self.stack.last().unwrap(),
+            refresh(self.model, self.game.current())
+        );
+    }
+    fn key(&self) -> u64 {
+        self.game.key()
+    }
+    fn position_key(&self) -> u64 {
+        self.game.position_key()
+    }
+    fn history_key(&self, mv: Self::Move) -> Option<u32> {
+        self.game.history_key(mv)
+    }
+    fn reducible(&self, mv: Self::Move) -> bool {
+        self.game.reducible(mv)
+    }
+    fn push_null(&mut self) -> bool {
+        // Passing changes no feature, only the side to move.
+        let pushed = self.game.push_null();
+        if pushed {
+            self.stack.push(*self.stack.last().unwrap());
+        }
+        pushed
+    }
+    fn pop_null(&mut self) {
+        self.game.pop_null();
+        self.stack.pop();
+    }
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
+        self.game.tactical_moves(stop)
+    }
+    fn requires_tactical_move(&self) -> bool {
+        self.game.requires_tactical_move()
+    }
+    fn capture_value(&self, mv: Self::Move) -> i32 {
+        self.game.capture_value(mv)
+    }
+    fn promotion(mv: Self::Move) -> bool {
+        ClassicalGame::<R>::promotion(mv)
+    }
+    fn quiet_for_reduction(&self, mv: Self::Move) -> bool {
+        self.game.quiet_for_reduction(mv)
+    }
+    fn royal_threatened(&self, side: u8) -> bool {
+        self.game.royal_threatened(side)
+    }
+}
+
+impl<R: ClassicalRule> ClassicalGame<R> {
+    pub fn side_to_move(&self) -> u8 {
+        self.side()
+    }
+
+    pub fn search_with_nnue<N: Network<R>>(
+        &mut self,
+        max_depth: u8,
+        timeout_ms: u32,
+        node_budget: u32,
+        model: &N,
+    ) -> Result<SearchResult<ClassicalMove<R>>, String> {
+        let root = refresh(model, self.current());
+        let mut game = NnueGame {
+            game: self,
+            model,
+            stack: vec![root],
+        };
+        search::search_position(&mut game, max_depth, timeout_ms, node_budget, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use compiled::Selected;
+
+    struct Sentinel(FeatureLayout<Selected>);
+
+    // Two 256-wide digits of the u16 row, so every feature index has its own pair.
+    impl Network<Selected> for Sentinel {
+        type Accumulator = [i16; 512];
+
+        fn layout(&self) -> &FeatureLayout<Selected> {
+            &self.0
+        }
+        fn empty(&self) -> Self::Accumulator {
+            [0; 512]
+        }
+        fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool) {
+            let row = usize::from(row);
+            acc[row % 256] += if add { 1 } else { -1 };
+            acc[256 + row / 256] += if add { 1 } else { -1 };
+        }
+        fn evaluate(&self, _: &[Self::Accumulator; 2], _: u8, _: usize) -> i32 {
+            0
+        }
+    }
+
+    #[cfg(feature = "kaku")]
+    #[test]
+    fn preserves_the_existing_no_hand_model_layout() {
+        let layout = FeatureLayout::<Selected>::new().unwrap();
+        let game = compiled::CompiledGame::start();
+        assert_eq!(layout.feature_hash, 0x5394_73b6);
+        assert_eq!(layout.bucket(game.current()), 3);
+    }
+
+    /// Random games through every rule-specific turn (promotion, drops,
+    /// lion double moves, flips, forced captures): `push` and `pop` assert
+    /// that the updated accumulators equal a full refresh.
+    #[test]
+    fn random_games_keep_accumulators_in_sync() {
+        use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
+        let model = Sentinel(FeatureLayout::new().unwrap());
+        #[cfg(feature = "shoshogi")]
+        use compiled::v3 as compiled;
+        let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
+        let mut rng = StdRng::seed_from_u64(7);
+        // Debug move generation also exercises the slow check oracle per candidate.
+        let (games, plies) = if row_capacity::<Selected>() > 255 {
+            (2, 16)
+        } else {
+            (24, 160)
+        };
+        for _ in 0..games {
+            let mut game = start.clone();
+            let root = refresh(&model, game.current());
+            let mut wrapped = NnueGame {
+                game: &mut game,
+                model: &model,
+                stack: vec![root],
+            };
+            let mut depth = 0;
+            for _ in 0..plies {
+                if SearchGame::outcome(&*wrapped.game, &mut || false).unwrap() != Outcome::ONGOING {
+                    break;
+                }
+                let moves = wrapped.game.moves();
+                let Some(&mv) = moves.choose(&mut rng) else {
+                    break;
+                };
+                wrapped.push(mv);
+                depth += 1;
+                assert!(
+                    model.0.rows(wrapped.game.current(), 0).count() <= row_capacity::<Selected>()
+                );
+            }
+            for _ in 0..depth {
+                wrapped.pop();
+            }
+            assert_eq!(wrapped.stack, vec![root]);
+        }
+    }
+
+    #[test]
+    #[cfg(any(feature = "narazu", feature = "queen-king"))]
+    fn features_and_accumulators_follow_capture_and_drop() {
+        let royal_id = if cfg!(feature = "narazu") { "ah" } else { "yk" };
+        let promotes = cfg!(feature = "queen-king");
+        let model = Sentinel(FeatureLayout::new().unwrap());
+        #[cfg(feature = "shoshogi")]
+        use compiled::v3 as compiled;
+        let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
+        let black: std::collections::BTreeSet<_> = model.0.rows(start.current(), 0).collect();
+        let white: std::collections::BTreeSet<_> = model.0.rows(start.current(), 1).collect();
+        assert_eq!(black.len(), 40);
+        assert_eq!(black, white);
+        assert_eq!(model.0.bucket(start.current()), 7);
+        let royal = start.current().cells[Position::<Selected>::idx([5, 9])].unwrap();
+        assert_eq!(Position::<Selected>::def(royal).id, royal_id);
+        assert!(black.contains(&FeatureLayout::<Selected>::board_row(
+            Position::<Selected>::idx([5, 9]),
+            royal,
+            0
+        )));
+
+        let position = serde_json::json!({
+            "schemaVersion":3,"ruleId":Selected::ID,"position":{
+                "sideToMove":0,"pieces":[
+                    {"at":[1,9],"piece":royal_id,"color":0},
+                    {"at":[9,2],"piece":royal_id,"color":1},
+                    {"at":[4,4],"piece":"aa","color":0},
+                    {"at":[4,3],"piece":"ad","color":1}
+                ],"hands":[{"ad":2},{}],"state":{}
+            }
+        });
+        let mut game = ClassicalGame::<Selected>::parse(&position.to_string()).unwrap();
+        let starting_state = refresh(&model, game.current());
+        let mut wrapped = NnueGame {
+            game: &mut game,
+            model: &model,
+            stack: vec![starting_state],
+        };
+        let capture = wrapped.game.moves().into_iter().find(|mv| {
+            matches!(mv, ClassicalMove::Move { from: [4,4], path, promotion, .. } if path[..] == [[4,3]] && *promotion == promotes)
+        }).unwrap();
+        wrapped.push(capture);
+        let reply = wrapped
+            .game
+            .moves()
+            .into_iter()
+            .find(|mv| matches!(mv, ClassicalMove::Move { path, .. } if path[..] == [[9,3]]))
+            .unwrap();
+        wrapped.push(reply);
+        let drop = wrapped
+            .game
+            .moves()
+            .into_iter()
+            .find(|mv| matches!(mv, ClassicalMove::Drop { .. }))
+            .unwrap();
+        wrapped.push(drop);
+        for _ in 0..3 {
+            wrapped.pop();
+        }
+        assert_eq!(wrapped.stack, vec![starting_state]);
+        assert_eq!(wrapped.game.history.len(), 1);
+    }
+}

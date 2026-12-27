@@ -25,6 +25,7 @@ Shogitter へ公開する一式には両 ISA が必要。
 `DonorEngine(ruleId)` は直接探索、perft、NNUE 読み込み、履歴付き USI を公開する。
 天竺将棋（ID 176）では `load_sfnn` で既定の SFNN と SFNN mini も読み込める。
 直接探索用の評価器は従来の API と同じく Wasm 内のルール別スロットに保持する。
+枝刈りも `set_pruning("recommended")` でルール別に選び、`pruning()` で確認できる（既定は枝刈りなし）。
 USI セッションは初回の `send` でその評価器を引き継ぐため、モデルは先に読み込む。
 Shogitter の Worker は対局のルールと評価器に対応するスロットを使う。
 

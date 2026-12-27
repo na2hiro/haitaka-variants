@@ -95,6 +95,8 @@ geometry!(3, 4, ScalarBitBoard<u64, 12>, u8);
 geometry!(4, 5, ScalarBitBoard<u64, 20>, u8);
 geometry!(5, 5, ScalarBitBoard<u64, 25>, u8);
 geometry!(5, 6, ScalarBitBoard<u64, 30>, u8);
+geometry!(5, 25, ScalarBitBoard<u128, 125>, u8);
+geometry!(9, 81, MultiBitBoard<12, 729>, u16);
 geometry!(6, 6, ScalarBitBoard<u64, 36>, u8);
 geometry!(7, 6, ScalarBitBoard<u64, 42>, u8);
 geometry!(7, 7, ScalarBitBoard<u64, 49>, u8);

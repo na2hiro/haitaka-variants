@@ -9,7 +9,10 @@
 ## 対局
 
 このマシンの将棋ったー: <http://localhost:3002/rule/43>。
-「相手」で「将棋ったーAI」を選ぶ。手作り評価で、既存NNUE/SFNNとDFPNは使わない。
+「相手」で「将棋ったーAI」を選ぶ。既定は小型NNUE（`shoshogi,classical-nnue`、kf3、手書き評価に +280）で、
+手作り評価も選べる。本将棋のNNUE/SFNNとDFPNは使わない。探索は classical エンジン（`classical/sho.rs`）で、
+将棋ったーとのやり取りは JSON v1 のまま。勝ちが決まった終盤は追い込みで評価する
+（[nnue-json-rules-results.md](nnue-json-rules-results.md)）。
 初期局面だけでなく、太子への成りや玉を失った途中局面から再開できる。
 
 ## 採用ルール

@@ -85,6 +85,14 @@ impl AffineKernel {
             return;
         }
 
+        #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+        if self.0 == AffineBackend::WasmSimd128
+            // This variant only exists in binaries compiled with simd128.
+            && unsafe { forward_wasm_simd128_clipped(input, weights, biases, padded_input_dimensions, output) }
+        {
+            return;
+        }
+
         for (row, (bias, out)) in biases.iter().zip(output).enumerate() {
             let offset = row * padded_input_dimensions;
             let row_weights = &weights[offset..offset + input.len()];
@@ -93,8 +101,9 @@ impl AffineKernel {
     }
 
     pub fn forward_single(self, input: &[u8], weights: &[i8], bias: i32) -> i32 {
-        debug_assert!(weights.len() >= input.len());
-        bias.wrapping_add(self.dot(input, &weights[..input.len()]))
+        let mut output = [0];
+        self.forward_into(input, weights, &[bias], input.len(), &mut output);
+        output[0]
     }
 
     pub fn dot(self, input: &[u8], weights: &[i8]) -> i32 {
@@ -119,6 +128,62 @@ impl AffineKernel {
             }
         }
     }
+}
+
+/// Each accumulator value clamped to 0..=127.
+pub fn clamp_accumulator(accumulator: &[i16], output: &mut [u8]) {
+    assert_eq!(accumulator.len(), output.len());
+    #[allow(unused_mut)]
+    let mut done = 0;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use std::arch::wasm32::*;
+        while done + 16 <= output.len() {
+            // Both slices hold 16 more values; v128 accesses may be unaligned.
+            unsafe {
+                let source = accumulator.as_ptr().add(done).cast::<v128>();
+                let bytes = i8x16_narrow_i16x8(v128_load(source), v128_load(source.add(1)));
+                v128_store(
+                    output.as_mut_ptr().add(done).cast(),
+                    i8x16_max(bytes, i8x16_splat(0)),
+                );
+            }
+            done += 16;
+        }
+    }
+    for (out, &value) in output[done..].iter_mut().zip(&accumulator[done..]) {
+        *out = value.clamp(0, 127) as u8;
+    }
+}
+
+/// Each affine output shifted down by `SHIFT` and clamped to 0..=127.
+pub fn clipped_relu<const SHIFT: u32, const N: usize>(input: &[i32; N]) -> [u8; N] {
+    let mut output = [0; N];
+    #[allow(unused_mut)]
+    let mut done = 0;
+    #[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+    {
+        use std::arch::wasm32::*;
+        while done + 16 <= N {
+            // Both arrays hold 16 more values; v128 accesses may be unaligned.
+            // The narrowing steps saturate, so they do not change the clamp.
+            unsafe {
+                let source = input.as_ptr().add(done).cast::<v128>();
+                let shifted = |k| i32x4_shr(v128_load(source.add(k)), SHIFT);
+                let low = i16x8_narrow_i32x4(shifted(0), shifted(1));
+                let high = i16x8_narrow_i32x4(shifted(2), shifted(3));
+                v128_store(
+                    output.as_mut_ptr().add(done).cast(),
+                    i8x16_max(i8x16_narrow_i16x8(low, high), i8x16_splat(0)),
+                );
+            }
+            done += 16;
+        }
+    }
+    for (out, &value) in output[done..].iter_mut().zip(&input[done..]) {
+        *out = (value >> SHIFT).clamp(0, 127) as u8;
+    }
+    output
 }
 
 pub fn dot_scalar(input: &[u8], weights: &[i8]) -> i32 {
@@ -295,6 +360,89 @@ unsafe fn dot_neon(input: &[u8], weights: &[i8]) -> i32 {
             sum = sum.wrapping_add(i32::from(input[index]) * i32::from(weights[index]));
         }
         sum
+    }
+}
+
+/// `forward_into` for activations in 0..=127, four rows at a time: values below
+/// 128 read the same as i8, and the sum of two products (at most 2 * 127 * 128)
+/// fits i16, so both halves share one widening add and the result is exact.
+/// Returns false, writing nothing, when the input has a value above 127 or the
+/// shape does not fit.
+///
+/// `extmul` is what ARM engines turn into `smull`/`sadalp`. A version built on
+/// `i32x4_dot_i16x8` is about 5% faster in search on x86 but about 20% slower on ARM.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[target_feature(enable = "simd128")]
+unsafe fn forward_wasm_simd128_clipped(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    output: &mut [i32],
+) -> bool {
+    use std::arch::wasm32::*;
+
+    let len = input.len();
+    if len == 0 || len % 16 != 0 {
+        return false;
+    }
+    unsafe {
+        let mut high = i8x16_splat(0);
+        for offset in (0..len).step_by(16) {
+            high = v128_or(high, v128_load(input.as_ptr().add(offset).cast::<v128>()));
+        }
+        if i8x16_bitmask(high) != 0 {
+            return false;
+        }
+        let mut row = 0;
+        while row + 4 <= output.len() {
+            wasm_simd128_rows::<4>(input, weights, biases, padded_input_dimensions, row, output);
+            row += 4;
+        }
+        while row < output.len() {
+            wasm_simd128_rows::<1>(input, weights, biases, padded_input_dimensions, row, output);
+            row += 1;
+        }
+    }
+    true
+}
+
+/// `N` rows from `first` of [`forward_wasm_simd128_clipped`], under its conditions.
+#[cfg(all(target_arch = "wasm32", target_feature = "simd128"))]
+#[target_feature(enable = "simd128")]
+#[inline]
+unsafe fn wasm_simd128_rows<const N: usize>(
+    input: &[u8],
+    weights: &[i8],
+    biases: &[i32],
+    padded_input_dimensions: usize,
+    first: usize,
+    output: &mut [i32],
+) {
+    use std::arch::wasm32::*;
+
+    unsafe {
+        let rows: [*const i8; N] =
+            std::array::from_fn(|k| weights.as_ptr().add((first + k) * padded_input_dimensions));
+        let mut sums = [i32x4_splat(0); N];
+        for offset in (0..input.len()).step_by(16) {
+            let values = v128_load(input.as_ptr().add(offset).cast::<v128>());
+            for k in 0..N {
+                let row = v128_load(rows[k].add(offset).cast::<v128>());
+                let products = i16x8_add(
+                    i16x8_extmul_low_i8x16(values, row),
+                    i16x8_extmul_high_i8x16(values, row),
+                );
+                sums[k] = i32x4_add(sums[k], i32x4_extadd_pairwise_i16x8(products));
+            }
+        }
+        for k in 0..N {
+            output[first + k] = biases[first + k]
+                .wrapping_add(i32x4_extract_lane::<0>(sums[k]))
+                .wrapping_add(i32x4_extract_lane::<1>(sums[k]))
+                .wrapping_add(i32x4_extract_lane::<2>(sums[k]))
+                .wrapping_add(i32x4_extract_lane::<3>(sums[k]));
+        }
     }
 }
 
