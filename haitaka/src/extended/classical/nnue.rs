@@ -1,14 +1,97 @@
-//! Piece-ID features and search entry points for the classical small net.
+//! Piece-ID features and search entry points for the small net of the JSON
+//! engines (the classical v3 rules and the large v4 rules).
 use super::*;
 use crate::extended::search::SearchResult;
 
-pub const WIDTH: usize = 256;
+const LARGE: bool = cfg!(any(
+    feature = "tenjiku-dai",
+    feature = "dai-dai",
+    feature = "maka-dai-dai"
+));
+/// Transformer width (L1). The large rules have 33,792 to 55,594 features, so
+/// half the width keeps their nets near the size of the Dai Shogi net.
+pub const WIDTH: usize = if LARGE { 128 } else { 256 };
 pub const BUCKETS: usize = 8;
-/// Feature slots per side in a training row. Dai Shogi starts with 130 pieces;
-/// every other rule fits in 96, so their rows keep that width.
-pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") { 130 } else { 96 };
+/// Feature slots per side in a training row. The rules listed here start with
+/// that many pieces; every other rule fits in 96, so their rows keep that width.
+pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") {
+    130
+} else if cfg!(feature = "tenjiku-dai") {
+    156
+} else if cfg!(any(feature = "dai-dai", feature = "maka-dai-dai")) {
+    192
+} else {
+    96
+};
 
-pub const fn row_capacity<R: ClassicalRule>() -> usize {
+/// How many features a rule can have on at once.
+pub struct FeatureCounts {
+    /// Copies of the piece inventory in play, for the reserve features.
+    multiplier: usize,
+    max_pieces: usize,
+    max_active: usize,
+}
+
+/// What the feature layout needs to know about a rule.
+pub trait FeatureRule: CaptureRoyalRule + Clone + 'static {
+    const ROW_CAPACITY: usize = ROW_CAPACITY;
+    /// The piece whose reserve is a number instead of a set of pieces.
+    const STONE: Option<PieceId> = None;
+    /// Self-play stops once a side keeps this lead.
+    const ADJUDICATE_SCORE: i32 = 3000;
+    /// A side whose search finds no move has lost.
+    const STUCK_LOSES: bool = false;
+    fn counts() -> FeatureCounts;
+    /// Leading `PIECES` entries with board features of their own.
+    const FEATURE_KINDS: usize = Self::PIECES.len();
+    /// The entry whose board features a piece uses, below `FEATURE_KINDS`.
+    /// Entries that play alike can share one.
+    #[inline]
+    fn feature_kind(id: PieceId) -> usize {
+        usize::from(id.0)
+    }
+    /// The piece has reserve features of its own.
+    fn in_reserve(_id: PieceId) -> bool {
+        false
+    }
+    /// Append the features of the rule's own state (whose turn phase, castling, ...).
+    fn state_features(_material: &mut Vec<i32>, _hash_bytes: &mut dyn FnMut(&[u8])) {}
+    fn state_rows<'a>(
+        _layout: &'a FeatureLayout<Self>,
+        _position: &'a Position<Self>,
+        _perspective: u8,
+    ) -> impl Iterator<Item = u16> + 'a {
+        std::iter::empty()
+    }
+    fn bucket(pieces: usize, max_pieces: usize) -> usize {
+        ((pieces.saturating_sub(1) * BUCKETS) / max_pieces).min(BUCKETS - 1)
+    }
+}
+
+#[cfg(any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai"))]
+impl FeatureRule for crate::extended::large::LargeRule {
+    // Entries that differ only in their promotion origin (22 of the 98 in Maka
+    // Dai Dai Shogi) share features, which keeps the indices within u16.
+    const FEATURE_KINDS: usize = crate::extended::large::ORIGINLESS_KINDS;
+    #[inline]
+    fn feature_kind(id: PieceId) -> usize {
+        usize::from(crate::extended::large::ORIGINLESS[usize::from(id.0)])
+    }
+    fn counts() -> FeatureCounts {
+        let max_pieces = Self::INVENTORY.iter().sum::<usize>() * 2;
+        FeatureCounts {
+            multiplier: 2,
+            max_pieces,
+            max_active: max_pieces,
+        }
+    }
+}
+
+pub const fn row_capacity<R: FeatureRule>() -> usize {
+    R::ROW_CAPACITY
+}
+
+const fn classical_row_capacity<R: ClassicalRule>() -> usize {
     if R::NUMBERS.is_some() {
         // Ten pieces: small rows keep the training data eight times smaller.
         return 10;
@@ -31,27 +114,13 @@ pub const fn row_capacity<R: ClassicalRule>() -> usize {
     ROW_CAPACITY
 }
 
-const STONE_HAND_SLOTS: usize = 8;
+impl<R: ClassicalRule> FeatureRule for R {
+    const ROW_CAPACITY: usize = classical_row_capacity::<R>();
+    const STONE: Option<PieceId> = R::UNLIMITED_RESERVE;
+    const ADJUDICATE_SCORE: i32 = if R::GO_HYBRID { 12_000 } else { 3000 };
+    const STUCK_LOSES: bool = R::STUCK_LOSES;
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FeatureLayout<R: ClassicalRule> {
-    rule_id: u32,
-    pub feature_hash: u32,
-    pub material: Vec<i32>,
-    max_pieces: usize,
-    /// Width of the `.feat` rows, which the trainer reads.
-    row_capacity: usize,
-    #[serde(skip)]
-    hand_offsets: Vec<usize>,
-    #[serde(skip)]
-    turn_offset: usize,
-    #[serde(skip)]
-    rule: PhantomData<R>,
-}
-
-impl<R: ClassicalRule> FeatureLayout<R> {
-    pub fn new() -> Result<Self, String> {
+    fn counts() -> FeatureCounts {
         // Existing no-hand networks use twice the inventory sum in their
         // serialized layout. Hasami counts both armies in its inventory.
         let multiplier = if R::Hands::ENABLED || R::HASAMI || R::NUMBERS.is_some() {
@@ -65,9 +134,6 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             inventory
         };
-        if R::CONVERTS_INVENTORY {
-            return Err("classical NNUE requires fixed piece inventories".into());
-        }
         let max_state_rows = if R::DISTINCT_MOVERS {
             3
         } else {
@@ -88,59 +154,24 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             max_pieces + max_state_rows
         };
-        if max_pieces == 0 || max_active > row_capacity::<R>() {
-            return Err("classical NNUE inventory exceeds feature row capacity".into());
+        FeatureCounts {
+            multiplier,
+            max_pieces,
+            max_active,
         }
-        let mut material = Vec::new();
-        let mut hand_offsets = Vec::new();
-        // FNV-1a over the layout version, rule, geometry and ordered piece IDs.
-        let mut hash = 0x811c9dc5u32;
-        let mut hash_bytes = |bytes: &[u8]| {
-            for &byte in bytes {
-                hash = (hash ^ u32::from(byte)).wrapping_mul(0x01000193);
-            }
-        };
-        hash_bytes(b"ClassicalPieceIds1");
-        for n in [
-            R::ID,
-            R::Geometry::WIDTH as u32,
-            R::Geometry::HEIGHT as u32,
-            max_pieces as u32,
-        ] {
-            hash_bytes(&n.to_le_bytes());
-        }
-        for def in R::PIECES {
-            hash_bytes(def.id.as_bytes());
-            hash_bytes(&[0]);
-            let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
-            let value = if def.royal || neutral { 0 } else { def.value };
-            material.extend(std::iter::repeat_n(value, R::Geometry::SQUARES));
-            material.extend(std::iter::repeat_n(-value, R::Geometry::SQUARES));
-        }
-        for (index, def) in R::PIECES.iter().enumerate() {
-            let stone = R::UNLIMITED_RESERVE == Some(PieceId(index as u16));
-            let slots = if stone {
-                STONE_HAND_SLOTS
-            } else if R::Hands::ENABLED && R::droppable(PieceId(index as u16)) {
-                R::INVENTORY[def.base] * multiplier
-            } else {
-                0
-            };
-            hash_bytes(&(slots as u32).to_le_bytes());
-            hand_offsets.push(material.len());
-            for sign in [1, -1] {
-                material.extend(
-                    (1..=slots).map(|n| sign * def.value * if stone { n as i32 } else { 1 }),
-                );
-            }
-        }
-        hand_offsets.push(material.len());
-        let turn_offset = material.len();
+    }
+
+    fn in_reserve(id: PieceId) -> bool {
+        R::Hands::ENABLED && R::droppable(id)
+    }
+
+    fn state_features(material: &mut Vec<i32>, hash_bytes: &mut dyn FnMut(&[u8])) {
+        let start = material.len();
         if !R::TURN_SCHEDULE.is_empty() {
             hash_bytes(b"TurnPhase1");
             hash_bytes(R::TURN_SCHEDULE);
             hash_bytes(&[u8::from(R::DISTINCT_MOVERS)]);
-            material.resize(turn_offset + R::TURN_SCHEDULE.len(), 0);
+            material.resize(start + R::TURN_SCHEDULE.len(), 0);
             if R::DISTINCT_MOVERS {
                 material.resize(material.len() + R::Geometry::SQUARES, 0);
             }
@@ -168,6 +199,119 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         if R::GO_HYBRID {
             hash_bytes(b"GoStoneReserve1");
         }
+    }
+
+    fn state_rows<'a>(
+        layout: &'a FeatureLayout<R>,
+        position: &'a Position<R>,
+        perspective: u8,
+    ) -> impl Iterator<Item = u16> + 'a {
+        layout
+            .turn_rows(&position.state, perspective)
+            .chain(layout.special_turn_rows(&position.state, perspective))
+            .chain(layout.chess_rows(&position.state, perspective))
+            .chain(layout.return_rows(&position.state, perspective))
+            .chain(
+                position
+                    .cells
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(square, &cell)| {
+                        layout.special_board_row(&position.state, square, cell, perspective)
+                    }),
+            )
+    }
+
+    fn bucket(pieces: usize, max_pieces: usize) -> usize {
+        if R::NUMBERS.is_some() {
+            // Six to ten pieces play on; the third capture ends the game.
+            return pieces.saturating_sub(6).min(4);
+        }
+        ((pieces.saturating_sub(1) * BUCKETS) / max_pieces).min(BUCKETS - 1)
+    }
+}
+
+const STONE_HAND_SLOTS: usize = 8;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeatureLayout<R: FeatureRule> {
+    rule_id: u32,
+    pub feature_hash: u32,
+    pub material: Vec<i32>,
+    max_pieces: usize,
+    /// Width of the `.feat` rows, which the trainer reads.
+    row_capacity: usize,
+    /// Transformer width of the nets this build loads.
+    l1: usize,
+    #[serde(skip)]
+    hand_offsets: Vec<usize>,
+    #[serde(skip)]
+    turn_offset: usize,
+    #[serde(skip)]
+    rule: PhantomData<R>,
+}
+
+impl<R: FeatureRule> FeatureLayout<R> {
+    pub fn new() -> Result<Self, String> {
+        let FeatureCounts {
+            multiplier,
+            max_pieces,
+            max_active,
+        } = R::counts();
+        // Conversion keeps the piece total, but reserve slots count each species.
+        if R::CONVERTS_INVENTORY && R::Hands::ENABLED {
+            return Err("classical NNUE requires fixed piece inventories".into());
+        }
+        if max_pieces == 0 || max_active > row_capacity::<R>() {
+            return Err("classical NNUE inventory exceeds feature row capacity".into());
+        }
+        let mut material = Vec::new();
+        let mut hand_offsets = Vec::new();
+        // FNV-1a over the layout version, rule, geometry and ordered piece IDs.
+        let mut hash = 0x811c9dc5u32;
+        let mut hash_bytes = |bytes: &[u8]| {
+            for &byte in bytes {
+                hash = (hash ^ u32::from(byte)).wrapping_mul(0x01000193);
+            }
+        };
+        hash_bytes(b"ClassicalPieceIds1");
+        for n in [
+            R::ID,
+            R::Geometry::WIDTH as u32,
+            R::Geometry::HEIGHT as u32,
+            max_pieces as u32,
+        ] {
+            hash_bytes(&n.to_le_bytes());
+        }
+        for def in &R::PIECES[..R::FEATURE_KINDS] {
+            hash_bytes(def.id.as_bytes());
+            hash_bytes(&[0]);
+            let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
+            let value = if def.royal || neutral { 0 } else { def.value };
+            material.extend(std::iter::repeat_n(value, R::Geometry::SQUARES));
+            material.extend(std::iter::repeat_n(-value, R::Geometry::SQUARES));
+        }
+        for (index, def) in R::PIECES.iter().enumerate() {
+            let stone = R::STONE == Some(PieceId(index as u16));
+            let slots = if stone {
+                STONE_HAND_SLOTS
+            } else if R::in_reserve(PieceId(index as u16)) {
+                R::INVENTORY[def.base] * multiplier
+            } else {
+                0
+            };
+            hash_bytes(&(slots as u32).to_le_bytes());
+            hand_offsets.push(material.len());
+            for sign in [1, -1] {
+                material.extend(
+                    (1..=slots).map(|n| sign * def.value * if stone { n as i32 } else { 1 }),
+                );
+            }
+        }
+        hand_offsets.push(material.len());
+        let turn_offset = material.len();
+        R::state_features(&mut material, &mut hash_bytes);
         if material.len() > usize::from(u16::MAX) + 1 {
             return Err("classical NNUE feature table exceeds u16 indices".into());
         }
@@ -177,6 +321,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             material,
             max_pieces,
             row_capacity: row_capacity::<R>(),
+            l1: WIDTH,
             hand_offsets,
             turn_offset,
             rule: PhantomData,
@@ -197,7 +342,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         } else {
             cell.color ^ perspective
         };
-        ((usize::from(cell.piece.0) * 2 + usize::from(relative)) * squares + oriented) as u16
+        ((R::feature_kind(cell.piece) * 2 + usize::from(relative)) * squares + oriented) as u16
     }
 
     #[inline]
@@ -230,29 +375,56 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             });
         board
             .chain(hands)
-            .chain(self.turn_rows(&position.state, perspective))
-            .chain(self.special_turn_rows(&position.state, perspective))
-            .chain(self.chess_rows(&position.state, perspective))
-            .chain(self.return_rows(&position.state, perspective))
-            .chain(
-                position
-                    .cells
-                    .iter()
-                    .enumerate()
-                    .filter_map(move |(square, &cell)| {
-                        self.special_board_row(&position.state, square, cell, perspective)
-                    }),
-            )
+            .chain(R::state_rows(self, position, perspective))
     }
 
     fn hand_slots(&self, piece: usize, count: u16) -> std::ops::Range<u16> {
-        if R::UNLIMITED_RESERVE == Some(PieceId(piece as u16)) {
+        if R::STONE == Some(PieceId(piece as u16)) {
             let count = count.min(STONE_HAND_SLOTS as u16);
             return count.saturating_sub(1)..count;
         }
         0..count
     }
 
+    fn oriented(square: usize, perspective: u8) -> usize {
+        if perspective == 0 {
+            square
+        } else {
+            R::Geometry::SQUARES - 1 - square
+        }
+    }
+
+    pub fn bucket(&self, position: &Position<R>) -> usize {
+        let pieces = position
+            .occupied
+            .iter()
+            .map(|&bits| bits.count() as usize)
+            .sum::<usize>();
+        R::bucket(pieces, self.max_pieces)
+    }
+
+    /// Report the rows a square leaves and enters, for each perspective.
+    #[inline]
+    pub(in crate::extended) fn square_changed(
+        square: usize,
+        old: Option<Cell>,
+        new: Option<Cell>,
+        change: &mut impl FnMut(usize, u16, bool),
+    ) {
+        if old != new {
+            for perspective in 0..2 {
+                for (cell, add) in [(old, false), (new, true)] {
+                    if let Some(cell) = cell {
+                        let row = Self::board_row(square, cell, perspective);
+                        change(perspective as usize, row, add);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<R: ClassicalRule> FeatureLayout<R> {
     fn return_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
         let squares = R::Geometry::SQUARES;
         R::forbidden_return(state)
@@ -315,14 +487,6 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         phase.into_iter().chain(spent)
     }
 
-    fn oriented(square: usize, perspective: u8) -> usize {
-        if perspective == 0 {
-            square
-        } else {
-            R::Geometry::SQUARES - 1 - square
-        }
-    }
-
     fn special_board_row(
         &self,
         state: &R::State,
@@ -368,19 +532,6 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             })
     }
 
-    pub fn bucket(&self, position: &Position<R>) -> usize {
-        let pieces = position
-            .occupied
-            .iter()
-            .map(|&bits| bits.count() as usize)
-            .sum::<usize>();
-        if R::NUMBERS.is_some() {
-            // Six to ten pieces play on; the third capture ends the game.
-            return pieces.saturating_sub(6).min(4);
-        }
-        ((pieces.saturating_sub(1) * BUCKETS) / self.max_pieces).min(BUCKETS - 1)
-    }
-
     pub(super) fn update(
         &self,
         before: &Position<R>,
@@ -391,24 +542,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         let mut board = |square: usize| {
             let old = before.cells[square];
             let new = after.cells[square];
-            if old != new {
-                for perspective in 0..2 {
-                    if let Some(cell) = old {
-                        change(
-                            perspective as usize,
-                            Self::board_row(square, cell, perspective),
-                            false,
-                        );
-                    }
-                    if let Some(cell) = new {
-                        change(
-                            perspective as usize,
-                            Self::board_row(square, cell, perspective),
-                            true,
-                        );
-                    }
-                }
-            }
+            Self::square_changed(square, old, new, &mut change);
             if matches!(R::SPECIAL, Special::Alice | Special::Tokoyo) {
                 for perspective in 0..2 {
                     let old = self.special_board_row(&before.state, square, old, perspective);
@@ -597,7 +731,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
 }
 
 /// Inference with the classical feature layout. The runtime owns the weights.
-pub trait Network<R: ClassicalRule> {
+pub trait Network<R: FeatureRule> {
     type Accumulator: Copy + core::fmt::Debug + Eq;
     fn layout(&self) -> &FeatureLayout<R>;
     fn empty(&self) -> Self::Accumulator;
@@ -605,7 +739,7 @@ pub trait Network<R: ClassicalRule> {
     fn evaluate(&self, acc: &[Self::Accumulator; 2], side: u8, bucket: usize) -> i32;
 }
 
-fn refresh<R: ClassicalRule, N: Network<R>>(
+fn refresh<R: FeatureRule, N: Network<R>>(
     model: &N,
     position: &Position<R>,
 ) -> [N::Accumulator; 2] {
@@ -618,7 +752,7 @@ fn refresh<R: ClassicalRule, N: Network<R>>(
     })
 }
 
-pub fn evaluate<R: ClassicalRule, N: Network<R>>(model: &N, position: &Position<R>) -> i32 {
+pub fn evaluate<R: FeatureRule, N: Network<R>>(model: &N, position: &Position<R>) -> i32 {
     model.evaluate(
         &refresh(model, position),
         position.side,
@@ -626,20 +760,55 @@ pub fn evaluate<R: ClassicalRule, N: Network<R>>(model: &N, position: &Position<
     )
 }
 
-struct NnueGame<'a, R: ClassicalRule, N: Network<R>> {
-    game: &'a mut ClassicalGame<R>,
+/// A JSON engine game whose moves report the features they change.
+pub(in crate::extended) trait FeatureGame: SearchGame {
+    type Rule: FeatureRule;
+    fn position(&self) -> &Position<Self::Rule>;
+    /// The score of a decided endgame, used instead of the network's.
+    fn decided_score(&self) -> Option<i32>;
+    /// Push `mv` and report the rows it changed.
+    fn push_changes(
+        &mut self,
+        layout: &FeatureLayout<Self::Rule>,
+        mv: Self::Move,
+        change: &mut impl FnMut(usize, u16, bool),
+    );
+}
+
+impl<R: ClassicalRule> FeatureGame for ClassicalGame<R> {
+    type Rule = R;
+    fn position(&self) -> &Position<R> {
+        self.current()
+    }
+    fn decided_score(&self) -> Option<i32> {
+        self.current().decided_evaluate()
+    }
+    fn push_changes(
+        &mut self,
+        layout: &FeatureLayout<R>,
+        mv: ClassicalMove<R>,
+        change: &mut impl FnMut(usize, u16, bool),
+    ) {
+        let parent = self.history.len() - 1;
+        self.push(mv);
+        layout.update(&self.history[parent], self.current(), mv, change);
+    }
+}
+
+struct NnueGame<'a, G: FeatureGame, N: Network<G::Rule>> {
+    game: &'a mut G,
     model: &'a N,
     stack: Vec<[N::Accumulator; 2]>,
 }
 
-impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
-    type Move = ClassicalMove<R>;
-    const SCHEMA: u8 = ClassicalGame::<R>::SCHEMA;
-    const REDUCE_QUIET_MOVES: bool = ClassicalGame::<R>::REDUCE_QUIET_MOVES;
-    const FORCES_CAPTURE: bool = ClassicalGame::<R>::FORCES_CAPTURE;
-    const MAY_FORCE_TACTICS: bool = ClassicalGame::<R>::MAY_FORCE_TACTICS;
-    const NO_MOVE_LOSES: bool = ClassicalGame::<R>::NO_MOVE_LOSES;
-    const MAY_KEEP_SIDE: bool = ClassicalGame::<R>::MAY_KEEP_SIDE;
+impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
+    type Move = G::Move;
+    const SCHEMA: u8 = G::SCHEMA;
+    const REDUCE_QUIET_MOVES: bool = G::REDUCE_QUIET_MOVES;
+    const FORCES_CAPTURE: bool = G::FORCES_CAPTURE;
+    const MAY_FORCE_TACTICS: bool = G::MAY_FORCE_TACTICS;
+    const NO_MOVE_LOSES: bool = G::NO_MOVE_LOSES;
+    const MAY_KEEP_SIDE: bool = G::MAY_KEEP_SIDE;
 
     fn finish_turn_in_quiescence(&self, left: u8) -> bool {
         self.game.finish_turn_in_quiescence(left)
@@ -660,41 +829,35 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     }
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
-        SearchGame::moves(self.game, limit, stop)
+        self.game.moves(limit, stop)
     }
     fn root_move(&self, mv: Self::Move) -> Self::Move {
-        SearchGame::root_move(self.game, mv)
+        self.game.root_move(mv)
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
-        SearchGame::outcome(self.game, stop)
+        self.game.outcome(stop)
     }
     fn side(&self) -> u8 {
         self.game.side()
     }
     fn evaluate(&self) -> i32 {
-        if let Some(score) = self.game.current().decided_evaluate() {
+        if let Some(score) = self.game.decided_score() {
             return score;
         }
         self.model.evaluate(
             self.stack.last().unwrap(),
             self.side(),
-            self.model.layout().bucket(self.game.current()),
+            self.model.layout().bucket(self.game.position()),
         )
     }
     fn push(&mut self, mv: Self::Move) {
-        let parent = self.game.history.len() - 1;
-        self.game.push(mv);
         let mut acc = *self.stack.last().unwrap();
-        self.model.layout().update(
-            &self.game.history[parent],
-            self.game.current(),
-            mv,
-            |perspective, row, add| {
+        self.game
+            .push_changes(self.model.layout(), mv, &mut |perspective, row, add| {
                 self.model.update(&mut acc[perspective], row, add);
-            },
-        );
+            });
         #[cfg(test)]
-        assert_eq!(acc, refresh(self.model, self.game.current()));
+        assert_eq!(acc, refresh(self.model, self.game.position()));
         self.stack.push(acc);
     }
     fn pop(&mut self) {
@@ -703,7 +866,7 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
         #[cfg(test)]
         assert_eq!(
             *self.stack.last().unwrap(),
-            refresh(self.model, self.game.current())
+            refresh(self.model, self.game.position())
         );
     }
     fn key(&self) -> u64 {
@@ -717,6 +880,12 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     }
     fn reducible(&self, mv: Self::Move) -> bool {
         self.game.reducible(mv)
+    }
+    fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
+        self.game.landing(mv)
+    }
+    fn captures_royal(&self, mv: Self::Move) -> bool {
+        self.game.captures_royal(mv)
     }
     fn push_null(&mut self) -> bool {
         // Passing changes no feature, only the side to move.
@@ -740,7 +909,7 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
         self.game.capture_value(mv)
     }
     fn promotion(mv: Self::Move) -> bool {
-        ClassicalGame::<R>::promotion(mv)
+        G::promotion(mv)
     }
     fn quiet_for_reduction(&self, mv: Self::Move) -> bool {
         self.game.quiet_for_reduction(mv)
@@ -748,6 +917,23 @@ impl<R: ClassicalRule, N: Network<R>> SearchGame for NnueGame<'_, R, N> {
     fn royal_threatened(&self, side: u8) -> bool {
         self.game.royal_threatened(side)
     }
+}
+
+/// Search with the network's evaluation from the current position.
+pub(in crate::extended) fn search_game<G: FeatureGame, N: Network<G::Rule>>(
+    game: &mut G,
+    max_depth: u8,
+    timeout_ms: u32,
+    node_budget: u32,
+    model: &N,
+) -> Result<SearchResult<G::Move>, String> {
+    let root = refresh(model, game.position());
+    let mut game = NnueGame {
+        game,
+        model,
+        stack: vec![root],
+    };
+    search::search_position(&mut game, max_depth, timeout_ms, node_budget, None)
 }
 
 impl<R: ClassicalRule> ClassicalGame<R> {
@@ -762,13 +948,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         node_budget: u32,
         model: &N,
     ) -> Result<SearchResult<ClassicalMove<R>>, String> {
-        let root = refresh(model, self.current());
-        let mut game = NnueGame {
-            game: self,
-            model,
-            stack: vec![root],
-        };
-        search::search_position(&mut game, max_depth, timeout_ms, node_budget, None)
+        search_game(self, max_depth, timeout_ms, node_budget, model)
     }
 }
 
@@ -776,7 +956,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
 mod tests {
     use super::*;
 
-    use compiled::Selected;
+    use crate::extended::compiled::{self, Selected};
 
     struct Sentinel(FeatureLayout<Selected>);
 
@@ -823,6 +1003,9 @@ mod tests {
         // Debug move generation also exercises the slow check oracle per candidate.
         let (games, plies) = if row_capacity::<Selected>() > 255 {
             (2, 16)
+        } else if LARGE {
+            // The large rules re-check every generated move in test builds.
+            (6, 160)
         } else {
             (24, 160)
         };
