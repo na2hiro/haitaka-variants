@@ -176,8 +176,9 @@ impl JsonPruning {
 }
 
 /// The large rules measured with `all,partial,qdelta,qrecap` against `none`
-/// (handcrafted evaluation, 100 ms per move; see plans/search-pruning/json.md).
-const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "tenjiku-dai"];
+/// (100 ms per move; the handcrafted evaluation, but the net for Maka Dai Dai
+/// Shogi; see plans/search-pruning/json.md).
+const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "maka-dai-dai", "tenjiku-dai"];
 
 /// Rules where `all` measured not significantly worse than `none` and
 /// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
@@ -1307,5 +1308,6 @@ fn recommended_json_pruning_by_rule() {
     assert_eq!(spec("chushogi"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("taikyoku"), "none");
 }

@@ -47,7 +47,7 @@ NET=<採用したネット>
 
 - 推奨表にまだ無いルールは `recommended` が `none` になるので、代わりに `--candidate-pruning all,partial` を指定する。
 - 中将棋は `json self-match --nnue <minase> --move-ms 200 --pairs 64`。ほかのルールで NNUE が無いときも `json self-match`（handcrafted）を使う。
-- 大型将棋は天竺大将棋と大大将棋だけ測った（`json self-match`、handcrafted）。ほかの大型ルールは推奨表に入れていない。
+- 大型将棋は天竺大将棋・大大将棋（handcrafted とネット）と摩訶大大将棋（ネットだけ）を測った。ほかの大型ルールは推奨表に入れていない。
 - 天竺大将棋の教師データは、例外として `--pruning qdelta,qrecap`（1万ノード）で作る。`none` では深さ1を読み切れない局面が多い。
 
 ### 判定
