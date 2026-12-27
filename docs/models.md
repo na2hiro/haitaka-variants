@@ -127,6 +127,12 @@ Shogi starts with 130 pieces, so its training rows hold 130 feature slots instea
 Washogi, Heian-dai, Dai Shogi) judge decided endgames with a mop-up score for both
 evaluators; Kaku opts out because its colour-bound bishops make a piece lead indecisive.
 
+Tenjiku Dai Shogi and Dai Dai Shogi run on the large JSON engine and share the same
+feature layout and tools. They have 33,792 and 49,130 inputs, so their transformer is
+half as wide (`ClassicalPieceIds1-L1-128`; `json nnue-layout` reports the width as `l1`)
+and their training rows hold 156 and 192 slots. Their matches use the recommended
+pruning on both sides and a 2,048-ply cap. They have no mop-up score.
+
 | Rule | Version | Model | Training run | Bytes | SHA-256 | vs handcrafted (100 ms/move, 1,024-ply cap) |
 |---|---|---|---|---:|---|---:|
 | 平安大将棋 (`heian-dai`, 15) | v1.2 | `heian-dai-v1.2` | kf2 | 4,489,053 | `ff57122998187fa0d110dba8e4cf22aea181bb421cc3f13caae5b8cd719fc58a` | +248 |
@@ -144,6 +150,8 @@ evaluators; Kaku opts out because its colour-bound bishops make a piece lead ind
 | 小京将棋(右京配置) (`sho-kyo-right`, 47) | v1.3 | `sho-kyo-right-v1.3` | kf3 | 1,527,521 | `5c5d0afa114df7b2a55c3ac4e14220b7456fbdf3f80443580774966112fb7bfc` | +256 |
 | 大将棋 (`daishogi`, 49) | v1.2 | `daishogi-v1.2` | kf2 | 13,540,124 | `ce7cdae91c3f3bdd54316edafd4a8a7caf788888631339b77d25546d2f32aea3` | +199 |
 | 和将棋 (`washogi`, 50) | v1.2 | `washogi-v1.2` | kf2 | 4,157,211 | `6c4dc31a1021a03243f259c0c16ee963a67fb6ac06d926de84ef3833b6174d0a` | +211 |
+| 天竺大将棋 (`tenjiku-dai`, 59) | v1.2 | `tenjiku-dai-v1.2` | kf2 | 9,775,199 | `9da5198bdba0cfda824add70e6ba74c962ababc509c72fbdb7dce6b58098affb` | +198 (2,048-ply cap) |
+| 大大将棋 (`dai-dai`, 60) | v1.2 | `dai-dai-v1.2` | kf2c | 14,192,540 | `229f71eb6c58025801c3707ce7e8930cedf98a908e03963ab60e5e14fcc2c5a0` | +320 (2,048-ply cap) |
 | 仲人将棋 (`nakodo`, 65) | v1.3 | `nakodo-v1.3` | kf3 | 1,351,258 | `5c6ef235278193ea0ab234065192e2156a36b114f0c855c47f5017f2a3515316` | +341 |
 | 狭い将棋 (`semai`, 79) | v1.3 | `semai-v1.3` | kf3 | 1,077,081 | `06f42b1017ee56bc2cd7b1742711007c99e47c7872595ddf424ce24e0644e2be` | +271 |
 | 突撃将棋 (`totsugeki`, 88) | v1.3 | `totsugeki-v1.3` | kf3 | 1,351,261 | `b991687adf5bb7bbb7ac7ebe566185e787f3c14215e6e6a89cc3330fb66a235f` | +215 |
