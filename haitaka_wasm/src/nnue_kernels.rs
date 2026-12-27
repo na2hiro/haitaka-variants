@@ -243,12 +243,19 @@ unsafe fn forward_avx2_clipped(
     use std::arch::x86_64::*;
 
     let len = input.len();
-    if len == 0 || len % 32 != 0 || output.len() % 4 != 0 {
+    if len == 0 || len % 16 != 0 || output.len() % 4 != 0 {
         return false;
     }
+    let whole = len - len % 32;
     unsafe {
-        let mut high = _mm256_setzero_si256();
-        for offset in (0..len).step_by(32) {
+        // The last 16 bytes of an odd length, in a register of their own.
+        let tail = if whole < len {
+            _mm256_zextsi128_si256(_mm_loadu_si128(input.as_ptr().add(whole).cast::<__m128i>()))
+        } else {
+            _mm256_setzero_si256()
+        };
+        let mut high = tail;
+        for offset in (0..whole).step_by(32) {
             high = _mm256_or_si256(
                 high,
                 _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>()),
@@ -260,7 +267,7 @@ unsafe fn forward_avx2_clipped(
         let ones = _mm256_set1_epi16(1);
         for group in (0..output.len()).step_by(4) {
             let mut sums = [_mm256_setzero_si256(); 4];
-            for offset in (0..len).step_by(32) {
+            for offset in (0..whole).step_by(32) {
                 let values = _mm256_loadu_si256(input.as_ptr().add(offset).cast::<__m256i>());
                 for (k, sum) in sums.iter_mut().enumerate() {
                     let row = weights
@@ -268,6 +275,16 @@ unsafe fn forward_avx2_clipped(
                         .add((group + k) * padded_input_dimensions + offset);
                     let products =
                         _mm256_maddubs_epi16(values, _mm256_loadu_si256(row.cast::<__m256i>()));
+                    *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(products, ones));
+                }
+            }
+            if whole < len {
+                for (k, sum) in sums.iter_mut().enumerate() {
+                    let row = weights
+                        .as_ptr()
+                        .add((group + k) * padded_input_dimensions + whole);
+                    let row = _mm256_zextsi128_si256(_mm_loadu_si128(row.cast::<__m128i>()));
+                    let products = _mm256_maddubs_epi16(tail, row);
                     *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(products, ones));
                 }
             }
@@ -318,7 +335,8 @@ unsafe fn forward_neon_dotprod_clipped(
         }
         let values = input.as_ptr().cast::<i8>();
         for group in (0..output.len()).step_by(4) {
-            let rows = [0, 1, 2, 3].map(|k| weights.as_ptr().add((group + k) * padded_input_dimensions));
+            let rows =
+                [0, 1, 2, 3].map(|k| weights.as_ptr().add((group + k) * padded_input_dimensions));
             let mut sums = [vdupq_n_s32(0); 4];
             for offset in (0..len).step_by(16) {
                 let x = vld1q_s8(values.add(offset));
@@ -556,7 +574,13 @@ mod tests {
             return;
         };
         let mut rng = StdRng::seed_from_u64(0x0c11_9ed0);
-        let shapes = [(512, 512, 16), (32, 32, 32), (64, 96, 8), (512, 512, 15), (48, 64, 4)];
+        let shapes = [
+            (512, 512, 16),
+            (32, 32, 32),
+            (64, 96, 8),
+            (512, 512, 15),
+            (48, 64, 4),
+        ];
         for &(inputs, padded_inputs, outputs) in &shapes {
             for max in [127u8, 255] {
                 for trial in 0..8 {
@@ -580,7 +604,12 @@ mod tests {
                         &mut scalar,
                     );
                     kernel.forward_into(&input, &weights, &biases, padded_inputs, &mut optimized);
-                    assert_eq!(optimized, scalar, "{} {inputs}x{outputs} max {max}", kernel.name());
+                    assert_eq!(
+                        optimized,
+                        scalar,
+                        "{} {inputs}x{outputs} max {max}",
+                        kernel.name()
+                    );
                 }
             }
         }

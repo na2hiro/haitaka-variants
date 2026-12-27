@@ -2,8 +2,12 @@ use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
 use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
+#[cfg(feature = "gorimuchu")]
+mod fog_lab;
 #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 mod nnue;
+#[cfg(feature = "random-shogi")]
+mod random_lab;
 mod self_match;
 
 #[derive(Debug, Subcommand)]
@@ -18,6 +22,30 @@ enum Action {
     Oracle,
     /// Paired self-play between two JSON search settings (`--candidate-pruning`).
     SelfMatch(self_match::SelfMatchArgs),
+    /// Play players of Gorimuchu shogi, who see only part of the board.
+    #[cfg(feature = "gorimuchu")]
+    FogMatch(fog_lab::MatchArgs),
+    /// Choose moves of Gorimuchu shogi from the views a player was shown.
+    #[cfg(feature = "gorimuchu")]
+    FogSearch(fog_lab::SearchArgs),
+    /// Record self-play games of Gorimuchu shogi.
+    #[cfg(feature = "gorimuchu")]
+    FogGenerate(fog_lab::GenerateArgs),
+    /// Fit the move model of Gorimuchu shogi to recorded games.
+    #[cfg(feature = "gorimuchu")]
+    FogPolicy(fog_lab::PolicyArgs),
+    /// Turn recorded games into training rows for a network.
+    #[cfg(feature = "gorimuchu")]
+    FogLabel(fog_lab::LabelArgs),
+    /// Turn recorded games into training data for the move model's network.
+    #[cfg(feature = "gorimuchu")]
+    FogDecisions(fog_lab::DecisionArgs),
+    /// Compare random shogi search shapes and evaluations by self-play.
+    #[cfg(feature = "random-shogi")]
+    RandomMatch(random_lab::MatchArgs),
+    /// Compare search shapes by the value they lose against a wider search.
+    #[cfg(feature = "random-shogi")]
+    RandomRegret(random_lab::RegretArgs),
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueLayout,
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
@@ -89,6 +117,22 @@ pub fn run(args: JsonArgs) -> Result<()> {
             Action::NnueMatch(options) => return nnue::play_match(options, args.nnue.as_deref()),
             _ => {}
         }
+    }
+    #[cfg(feature = "gorimuchu")]
+    match args.action {
+        Action::FogSearch(options) => return fog_lab::search(options),
+        Action::FogMatch(options) => return fog_lab::play_match(options),
+        Action::FogGenerate(options) => return fog_lab::generate(options),
+        Action::FogDecisions(options) => return fog_lab::decisions(options),
+        Action::FogLabel(options) => return fog_lab::label(options),
+        Action::FogPolicy(options) => return fog_lab::train_policy(options),
+        _ => {}
+    }
+    #[cfg(feature = "random-shogi")]
+    match args.action {
+        Action::RandomMatch(options) => return random_lab::play_match(options),
+        Action::RandomRegret(options) => return random_lab::regret(options),
+        _ => {}
     }
     if matches!(args.action, Action::Startpos) {
         println!("{}", start_position_json());

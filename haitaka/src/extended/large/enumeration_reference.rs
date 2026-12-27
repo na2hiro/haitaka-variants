@@ -103,15 +103,7 @@ impl Enumeration<'_> {
                 result = self.emit(p, root, path, eligible, early);
             }
             if result == Some(false) && !early && t.next.is_some() && path.len() < MAX_HOPS {
-                result = self.visit(
-                    p,
-                    root,
-                    t.to,
-                    t.next,
-                    path,
-                    eligible,
-                    first.or(Some(t.to)),
-                );
+                result = self.visit(p, root, t.to, t.next, path, eligible, first.or(Some(t.to)));
             }
             path.pop();
             undo.restore(p);

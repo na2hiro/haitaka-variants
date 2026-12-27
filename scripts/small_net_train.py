@@ -248,8 +248,48 @@ class FeatureSet:
         rows = idx.numpy()
         black = torch.from_numpy(self.black[rows].astype(np.int32))
         white = torch.from_numpy(self.white[rows].astype(np.int32))
-        return (black, self.nb[idx], white, self.nw[idx],
-                self.stm[idx], self.bucket[idx], self.score[idx])
+        batch = (black, self.nb[idx], white, self.nw[idx],
+                 self.stm[idx], self.bucket[idx], self.score[idx])
+        return batch if DEVICE == "cpu" else tuple(t.to(DEVICE) for t in batch)
+
+
+# Tiny networks train well on the CPU; "mps" or "cuda" frees a busy one.
+DEVICE = "cpu"
+
+
+def multi_hot(indices, counts, rows):
+    """Row counts per position."""
+    mask = torch.arange(indices.shape[1], device=indices.device).unsqueeze(0) < counts.unsqueeze(1)
+    hot = torch.zeros(len(counts), rows, device=indices.device)
+    return hot.scatter_add_(1, indices.long() * mask, mask.float())
+
+
+class DenseBag(torch.autograd.Function):
+    """EmbeddingBag for a GPU, where a dense product is faster. The row counts
+    are built a slice at a time, again in the backward pass: a whole batch of
+    them would take gigabytes for a large board."""
+
+    CELLS = 1 << 27
+
+    @staticmethod
+    def slices(counts, rows):
+        size = max(1, DenseBag.CELLS // rows)
+        return [slice(i, i + size) for i in range(0, len(counts), size)]
+
+    @staticmethod
+    def forward(ctx, weight, indices, counts):
+        ctx.save_for_backward(indices, counts)
+        ctx.rows = len(weight)
+        return torch.cat([multi_hot(indices[s], counts[s], ctx.rows) @ weight
+                          for s in DenseBag.slices(counts, ctx.rows)])
+
+    @staticmethod
+    def backward(ctx, grad):
+        indices, counts = ctx.saved_tensors
+        total = torch.zeros(ctx.rows, grad.shape[1], device=grad.device)
+        for s in DenseBag.slices(counts, ctx.rows):
+            total += multi_hot(indices[s], counts[s], ctx.rows).T @ grad[s]
+        return total, None, None
 
 
 def bag_inputs(indices, counts):
@@ -319,17 +359,21 @@ class SmallNet(nn.Module):
                     w[:KZ_REAL, l1:] = mat_base.repeat(KZ_ZONES).unsqueeze(1).expand(-1, PSQT_BUCKETS)
 
     def forward(self, black, nb, white, nw, stm, bucket):
-        fb, ob = bag_inputs(black, nb)
-        fw, ow = bag_inputs(white, nw)
-        ab = self.ft(fb, ob)
-        aw = self.ft(fw, ow)
+        if black.device.type == "cpu":
+            fb, ob = bag_inputs(black, nb)
+            fw, ow = bag_inputs(white, nw)
+            ab = self.ft(fb, ob)
+            aw = self.ft(fw, ow)
+        else:
+            ab = DenseBag.apply(self.ft.weight, black, nb)
+            aw = DenseBag.apply(self.ft.weight, white, nw)
         black_to_move = (stm == 0).unsqueeze(1)
         us = torch.where(black_to_move, ab, aw)
         them = torch.where(black_to_move, aw, ab)
         l1 = self.l1
         x = torch.clamp(torch.cat([us[:, :l1], them[:, :l1]], 1) + torch.cat([self.ft_bias, self.ft_bias]), 0.0, 1.0)
         b = bucket
-        rows = torch.arange(len(b))
+        rows = torch.arange(len(b), device=b.device)
         h1 = self.h1(x).view(-1, LAYER_STACKS, L2)[rows, b]
         h1 = torch.clamp(h1, 0.0, 1.0)
         h2 = self.h2(h1).view(-1, LAYER_STACKS, L3)[rows, b]
@@ -517,14 +561,19 @@ def integer_reference(path, data, l1, limit):
     return out
 
 
+def cpu_state(model):
+    return {name: value.cpu() for name, value in model.state_dict().items()}
+
+
 # ---- commands ---------------------------------------------------------------
 def cmd_train(args):
-    global LOSS, FAMILY, WDL_LAMBDA, RULE, HUBER_SCALE
+    global LOSS, FAMILY, WDL_LAMBDA, RULE, HUBER_SCALE, DEVICE
     configure(args.rule)
     LOSS = args.loss
     HUBER_SCALE = args.huber_scale
     WDL_LAMBDA = args.wdl_lambda
     FAMILY = args.family
+    DEVICE = args.device
     torch.manual_seed(args.seed)
     torch.set_num_threads(args.threads)
     out = Path(args.out)
@@ -537,6 +586,7 @@ def cmd_train(args):
     if args.init_checkpoint:
         # fine-tune: start from a trained checkpoint of the same family and width
         model.load_state_dict(torch.load(args.init_checkpoint))
+    model.to(DEVICE)
     groups = [
         {"params": list(model.ft.parameters()) + [model.ft_bias], "lr": args.lr},
         {"params": list(model.h1.parameters()) + list(model.h2.parameters()), "lr": args.lr},
@@ -579,7 +629,8 @@ def cmd_train(args):
         pos += args.batch
         *inp, target = train.batch(idx)
         model.clip_()
-        loss = loss_fn(model(*inp), target, args.k, train.result[idx], train.has_result[idx])
+        result, trusted = train.result[idx].to(DEVICE), train.has_result[idx].to(DEVICE)
+        loss = loss_fn(model(*inp), target, args.k, result, trusted)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         opt.step()
@@ -597,13 +648,14 @@ def cmd_train(args):
             log.append(entry)
             print(json.dumps(entry), flush=True)
             if args.keep_every and step % args.keep_every == 0:
-                torch.save(model.state_dict(), out / f"step{step:05d}.pt")
+                torch.save(cpu_state(model), out / f"step{step:05d}.pt")
             if vloss < best[0] and (not args.select_cap or step <= args.select_cap):
                 best = (vloss, step)
-                torch.save(model.state_dict(), out / "best.pt")
+                torch.save(cpu_state(model), out / "best.pt")
             if args.patience and (step - best[1]) >= args.patience * eval_every:
                 break
-    torch.save(model.state_dict(), out / "last.pt")
+    torch.save(cpu_state(model), out / "last.pt")
+    model.to("cpu")
     model.load_state_dict(torch.load(out / "best.pt"))
     size = export_nnue(model, out / "best.nnue", f"{FAMILY} L1={args.l1} {out.name} step={best[1]}")
     summary = {"args": {k: v for k, v in vars(args).items() if k != "fn"}, "bestStep": best[1], "bestValLoss": best[0], "nnueBytes": size,
@@ -679,6 +731,7 @@ def main():
     t.add_argument("--select-cap", type=int, default=0, help="only select checkpoints at or before this step")
     t.add_argument("--seed", type=int, default=1)
     t.add_argument("--threads", type=int, default=4)
+    t.add_argument("--device", choices=["cpu", "mps", "cuda"], default="cpu")
     t.add_argument("--patience", type=int, default=0)
     t.add_argument("--max-ply", type=int, default=None)
     t.add_argument("--max-abs-score", type=int, default=None)

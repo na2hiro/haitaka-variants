@@ -74,7 +74,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             usize::from(!R::TURN_SCHEDULE.is_empty())
         };
         let max_state_rows = max_state_rows
-            + 2 * usize::from(R::ALL_IN)
+            + 2 * usize::from(R::ALL_IN || R::RANDOM_DESTINATION)
             + match R::SPECIAL {
                 Special::Alice => max_pieces,
                 Special::Tokoyo => max_pieces + 3,
@@ -168,6 +168,13 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         if R::GO_HYBRID {
             hash_bytes(b"GoStoneReserve1");
         }
+        #[cfg(feature = "random-shogi")]
+        if R::RANDOM_DESTINATION {
+            hash_bytes(b"KingThreat1");
+            // Ordinary piece values are ten times too large for this rule, and
+            // training does not recover from them: start from the fitted ones.
+            random::initial_rows(&mut material, &hand_offsets);
+        }
         if material.len() > usize::from(u16::MAX) + 1 {
             return Err("classical NNUE feature table exceeds u16 indices".into());
         }
@@ -184,7 +191,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
     }
 
     #[inline]
-    fn board_row(square: usize, cell: Cell, perspective: u8) -> u16 {
+    pub(super) fn board_row(square: usize, cell: Cell, perspective: u8) -> u16 {
         let squares = R::Geometry::SQUARES;
         let oriented = if perspective == 0 {
             square
@@ -201,7 +208,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
     }
 
     #[inline]
-    fn hand_row(&self, piece: usize, relative_color: u8, slot: u16) -> u16 {
+    pub(super) fn hand_row(&self, piece: usize, relative_color: u8, slot: u16) -> u16 {
         let start = self.hand_offsets[piece];
         let slots = (self.hand_offsets[piece + 1] - start) / 2;
         debug_assert!(usize::from(slot) < slots);
@@ -234,6 +241,7 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             .chain(self.special_turn_rows(&position.state, perspective))
             .chain(self.chess_rows(&position.state, perspective))
             .chain(self.return_rows(&position.state, perspective))
+            .chain(self.threat_rows(position, perspective))
             .chain(
                 position
                     .cells
@@ -268,6 +276,32 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                     (self.turn_offset + i * squares + square) as u16
                 })
             })
+    }
+
+    #[cfg(feature = "random-shogi")]
+    pub(super) fn threat_offset(&self) -> usize {
+        self.turn_offset
+    }
+
+    /// How likely each king is to be captured by a single random move.
+    fn threat_rows(&self, position: &Position<R>, perspective: u8) -> impl Iterator<Item = u16> {
+        #[cfg(feature = "random-shogi")]
+        {
+            // The rules compiled along for tests have no such rows.
+            R::RANDOM_DESTINATION
+                .then(|| {
+                    let threats = random::Board::new(position).position_threats();
+                    random::Board::threat_rows(threats, perspective == position.side)
+                        .map(|row| (self.threat_offset() + row) as u16)
+                })
+                .into_iter()
+                .flatten()
+        }
+        #[cfg(not(feature = "random-shogi"))]
+        {
+            let _ = (position, perspective);
+            std::iter::empty()
+        }
     }
 
     fn chess_rows(&self, state: &R::State, perspective: u8) -> impl Iterator<Item = u16> {
@@ -378,6 +412,11 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             // Six to ten pieces play on; the third capture ends the game.
             return pieces.saturating_sub(6).min(4);
         }
+        self.bucket_of(pieces)
+    }
+
+    #[inline]
+    pub(super) fn bucket_of(&self, pieces: usize) -> usize {
         ((pieces.saturating_sub(1) * BUCKETS) / self.max_pieces).min(BUCKETS - 1)
     }
 
@@ -525,6 +564,16 @@ impl<R: ClassicalRule> FeatureLayout<R> {
                 }
             }
         }
+        if R::RANDOM_DESTINATION {
+            for perspective in 0..2 {
+                for row in self.threat_rows(before, perspective) {
+                    change(perspective as usize, row, false);
+                }
+                for row in self.threat_rows(after, perspective) {
+                    change(perspective as usize, row, true);
+                }
+            }
+        }
         if R::Hands::ENABLED {
             let color = if R::ALL_IN || R::KOKOSE {
                 match mv {
@@ -598,11 +647,37 @@ impl<R: ClassicalRule> FeatureLayout<R> {
 
 /// Inference with the classical feature layout. The runtime owns the weights.
 pub trait Network<R: ClassicalRule> {
-    type Accumulator: Copy + core::fmt::Debug + Eq;
+    type Accumulator: Copy + core::fmt::Debug + Eq + 'static;
     fn layout(&self) -> &FeatureLayout<R>;
     fn empty(&self) -> Self::Accumulator;
     fn update(&self, acc: &mut Self::Accumulator, row: u16, add: bool);
     fn evaluate(&self, acc: &[Self::Accumulator; 2], side: u8, bucket: usize) -> i32;
+    /// `acc` with the `[removed, added]` rows of each perspective changed.
+    fn changed(
+        &self,
+        acc: &[Self::Accumulator; 2],
+        rows: [[&[u16]; 2]; 2],
+    ) -> [Self::Accumulator; 2] {
+        let mut acc = *acc;
+        for (acc, rows) in acc.iter_mut().zip(rows) {
+            for (rows, add) in rows.into_iter().zip([false, true]) {
+                for &row in rows {
+                    self.update(acc, row, add);
+                }
+            }
+        }
+        acc
+    }
+    /// `evaluate` on `changed`, which need not be materialized.
+    fn evaluate_changed(
+        &self,
+        acc: &[Self::Accumulator; 2],
+        rows: [[&[u16]; 2]; 2],
+        side: u8,
+        bucket: usize,
+    ) -> i32 {
+        self.evaluate(&self.changed(acc, rows), side, bucket)
+    }
 }
 
 fn refresh<R: ClassicalRule, N: Network<R>>(
@@ -762,6 +837,14 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         node_budget: u32,
         model: &N,
     ) -> Result<SearchResult<ClassicalMove<R>>, String> {
+        #[cfg(feature = "random-shogi")]
+        if R::RANDOM_DESTINATION {
+            let eval = random::NetworkEval {
+                model,
+                rule: PhantomData,
+            };
+            return random::search(self, &eval, max_depth, timeout_ms, node_budget);
+        }
         let root = refresh(model, self.current());
         let mut game = NnueGame {
             game: self,
