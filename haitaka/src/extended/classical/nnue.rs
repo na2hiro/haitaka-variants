@@ -389,6 +389,28 @@ impl<R: FeatureRule> FeatureLayout<R> {
         })
     }
 
+    /// What each row adds to the handcrafted evaluation: `material`, plus the
+    /// value of royals (`material` leaves them at 0) and the advance.
+    pub fn handcrafted(&self) -> Vec<i32> {
+        let mut values = self.material.clone();
+        for (kind, def) in R::PIECES[..R::FEATURE_KINDS].iter().enumerate() {
+            if R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id) {
+                continue;
+            }
+            for square in 0..R::Geometry::SQUARES {
+                let rank = square % R::LOCAL_RANKS;
+                for (relative, advance) in [R::LOCAL_RANKS - 1 - rank, rank].into_iter().enumerate()
+                {
+                    let advance = if def.royal { 0 } else { advance as i32 * 2 };
+                    let row =
+                        (kind * 2 + relative) * R::FEATURE_SQUARES + R::feature_square(square);
+                    values[row] = (def.value + advance) * if relative == 0 { 1 } else { -1 };
+                }
+            }
+        }
+        values
+    }
+
     #[inline]
     pub(super) fn board_row(square: usize, cell: Cell, perspective: u8) -> u16 {
         let squares = R::Geometry::SQUARES;
