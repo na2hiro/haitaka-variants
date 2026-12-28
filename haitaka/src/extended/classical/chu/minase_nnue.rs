@@ -171,41 +171,13 @@ trait Model<const N: usize> {
     fn linear(&self, feature: usize) -> [i32; 2];
     fn evaluate(&self, acc: &Accumulator<N>, side: usize) -> i32;
 
-    fn add_feature(&self, acc: &mut Accumulator<N>, side: usize, feature: usize, sign: i32) {
+    fn add_feature(&self, acc: &mut Accumulator<N>, side: usize, feature: usize) {
         for (sum, weight) in acc.linear[side].iter_mut().zip(self.linear(feature)) {
-            *sum += sign * weight;
+            *sum += weight;
         }
         for (sum, &weight) in acc.hidden[side].iter_mut().zip(self.row(feature)) {
-            *sum += sign * i32::from(weight);
+            *sum += i32::from(weight);
         }
-    }
-
-    fn add_piece(&self, acc: &mut Accumulator<N>, square: usize, cell: Cell, sign: i32) {
-        let state = STATES[cell.piece.0 as usize];
-        for side in 0..2 {
-            let enemy = usize::from(cell.color as usize != side);
-            let feature = (enemy * PIECE_STATES + state) * SQUARES + relative_square(square, side);
-            self.add_feature(acc, side, feature, sign);
-        }
-    }
-
-    fn set_lion_square(&self, acc: &mut Accumulator<N>, square: Option<usize>) {
-        if acc.lion_square == square {
-            return;
-        }
-        for (target, sign) in [(acc.lion_square, -1), (square, 1)] {
-            if let Some(target) = target {
-                for side in 0..2 {
-                    self.add_feature(
-                        acc,
-                        side,
-                        BOARD_FEATURES + relative_square(target, side),
-                        sign,
-                    );
-                }
-            }
-        }
-        acc.lion_square = square;
     }
 
     fn refresh(&self, pos: &ChuPosition, lion_square: Option<usize>) -> Accumulator<N> {
@@ -213,21 +185,29 @@ trait Model<const N: usize> {
             hidden: [self.bias(); 2],
             linear: [[0; 2]; 2],
             pieces: 0,
-            lion_square: None,
+            lion_square,
         };
         for (square, cell) in pos.cells.iter().enumerate() {
             if let Some(cell) = cell {
-                self.add_piece(&mut acc, square, *cell, 1);
+                for side in 0..2 {
+                    self.add_feature(&mut acc, side, board_feature(square, *cell, side));
+                }
                 acc.pieces += 1;
             }
         }
-        self.set_lion_square(&mut acc, lion_square);
+        if let Some(square) = lion_square {
+            for side in 0..2 {
+                self.add_feature(&mut acc, side, BOARD_FEATURES + relative_square(square, side));
+            }
+        }
         acc
     }
 
+    /// The accumulator after `mv`. Every changed feature is collected first,
+    /// so each perspective is rewritten in a single pass.
     fn after_move(
         &self,
-        mut acc: Accumulator<N>,
+        old: &Accumulator<N>,
         before: &ChuPosition,
         after: &ChuPosition,
         mv: ChuMove,
@@ -235,7 +215,9 @@ trait Model<const N: usize> {
         let ClassicalMove::Move { from, path, .. } = mv else {
             unreachable!("Chu shogi only has board moves");
         };
-        let mut squares = [0; 3];
+        let mut added = Changes::default();
+        let mut removed = Changes::default();
+        let mut squares = [usize::MAX; 3];
         for (i, at) in std::iter::once(from)
             .chain(path.iter().copied())
             .enumerate()
@@ -249,17 +231,105 @@ trait Model<const N: usize> {
                 continue;
             }
             if let Some(cell) = before.cells[square] {
-                self.add_piece(&mut acc, square, cell, -1);
-                acc.pieces -= 1;
+                removed.push([0, 1].map(|side| board_feature(square, cell, side)));
             }
             if let Some(cell) = after.cells[square] {
-                self.add_piece(&mut acc, square, cell, 1);
-                acc.pieces += 1;
+                added.push([0, 1].map(|side| board_feature(square, cell, side)));
             }
         }
-        self.set_lion_square(&mut acc, lion_capture_square(before, mv));
-        acc
+        // A side adds and removes one piece per changed square at most.
+        let pieces = old.pieces + added.count - removed.count;
+        let lion_square = lion_capture_square(before, mv);
+        if old.lion_square != lion_square {
+            for (square, changes) in [(old.lion_square, &mut removed), (lion_square, &mut added)] {
+                if let Some(square) = square {
+                    changes.push([0, 1].map(|side| BOARD_FEATURES + relative_square(square, side)));
+                }
+            }
+        }
+        let mut linear = old.linear;
+        for (changes, sign) in [(&removed, -1), (&added, 1)] {
+            for features in changes.features() {
+                for (sums, &feature) in linear.iter_mut().zip(features) {
+                    for (sum, weight) in sums.iter_mut().zip(self.linear(feature)) {
+                        *sum += sign * weight;
+                    }
+                }
+            }
+        }
+        Accumulator {
+            hidden: [0, 1].map(|side| {
+                let rows = |changes: &Changes| {
+                    let mut rows = [&[0; N]; Changes::MAX];
+                    for (row, features) in rows.iter_mut().zip(changes.features()) {
+                        *row = self.row(features[side]);
+                    }
+                    rows
+                };
+                let (plus, minus) = (rows(&added), rows(&removed));
+                rewrite(
+                    &old.hidden[side],
+                    &plus[..added.count],
+                    &minus[..removed.count],
+                )
+            }),
+            linear,
+            pieces,
+            lion_square,
+        }
     }
+}
+
+/// Feature indices, one per perspective, that one turn adds or removes.
+#[derive(Default)]
+struct Changes {
+    features: [[usize; 2]; Self::MAX],
+    count: usize,
+}
+impl Changes {
+    /// Three squares and the lion square.
+    const MAX: usize = 4;
+    fn push(&mut self, features: [usize; 2]) {
+        self.features[self.count] = features;
+        self.count += 1;
+    }
+    fn features(&self) -> &[[usize; 2]] {
+        &self.features[..self.count]
+    }
+}
+
+/// `old` plus the rows of `plus` minus those of `minus`.
+fn rewrite<const N: usize>(old: &[i32; N], plus: &[&[i16; N]], minus: &[&[i16; N]]) -> [i32; N] {
+    let mut out = [0; N];
+    match (plus, minus) {
+        // A quiet move, and a capture.
+        ([a], [b]) => {
+            for i in 0..N {
+                out[i] = old[i] + (i32::from(a[i]) - i32::from(b[i]));
+            }
+        }
+        ([a], [b, c]) => {
+            for i in 0..N {
+                out[i] = old[i] + (i32::from(a[i]) - i32::from(b[i]) - i32::from(c[i]));
+            }
+        }
+        _ => {
+            out = *old;
+            for (rows, sign) in [(plus, 1), (minus, -1)] {
+                for row in rows {
+                    for (sum, &weight) in out.iter_mut().zip(row.iter()) {
+                        *sum += sign * i32::from(weight);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn board_feature(square: usize, cell: Cell, side: usize) -> usize {
+    let enemy = usize::from(cell.color as usize != side);
+    (enemy * PIECE_STATES + STATES[cell.piece.0 as usize]) * SQUARES + relative_square(square, side)
 }
 
 impl Model<WIDTH> for V2 {
@@ -379,7 +449,7 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
         let parent = self.game.history.len() - 1;
         SearchGame::push(&mut self.game, mv);
         self.stack.push(self.model.after_move(
-            self.stack.last().unwrap().clone(),
+            self.stack.last().unwrap(),
             &self.game.history[parent],
             self.game.current(),
             mv,

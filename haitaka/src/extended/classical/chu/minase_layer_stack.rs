@@ -172,12 +172,23 @@ fn transformer_hash(feature: u8) -> u32 {
     ((0x811c_9dc5_u32 ^ u32::from(feature)).wrapping_mul(0x0100_0193)) ^ (2 * WIDTH as u32)
 }
 
+/// Inputs are at most 127, so two products always fit an i16; summing them
+/// first lets the compiler use the widening instructions of every target.
 fn affine<const N: usize>(bias: i32, weights: &[i8; N], input: &[u8; N]) -> i32 {
-    bias + weights
+    const { assert!(N % 16 == 0) };
+    let mut sums = [0i32; 8];
+    for (weights, input) in weights
+        .as_chunks::<16>()
+        .0
         .iter()
-        .zip(input)
-        .map(|(&w, &x)| i32::from(w) * i32::from(x))
-        .sum::<i32>()
+        .zip(input.as_chunks::<16>().0)
+    {
+        for i in 0..8 {
+            let product = |i: usize| i16::from(weights[i]) * i16::from(input[i]);
+            sums[i] += i32::from(product(i) + product(i + 8));
+        }
+    }
+    bias + sums.iter().sum::<i32>()
 }
 
 fn crelu(value: i32) -> u8 {
