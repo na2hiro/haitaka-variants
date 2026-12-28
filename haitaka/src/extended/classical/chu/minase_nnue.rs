@@ -11,7 +11,7 @@ const BOARD_FEATURES: usize = 2 * PIECE_STATES * SQUARES;
 const FEATURES: usize = BOARD_FEATURES + SQUARES;
 #[path = "minase_layer_stack.rs"]
 mod layer_stack;
-use layer_stack::LayerStack;
+use layer_stack::{LayerStack, Reader, transformer_hash};
 
 const WIDTH: usize = 128;
 const ARCHITECTURE: &[u8] = b"features=P;ft=128;linear=tapered2;head=direct-screlu";
@@ -27,6 +27,8 @@ pub struct MinaseNnue(Network);
 
 enum Network {
     V2(V2),
+    /// The same network as V2 in the format of Minase 3.7.
+    Direct(V2),
     V3(Box<LayerStack>),
 }
 
@@ -34,6 +36,10 @@ impl MinaseNnue {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         if bytes.starts_with(b"MNUE") {
             V2::from_bytes(bytes).map(|model| Self(Network::V2(model)))
+        } else if bytes.starts_with(b"DSA1") {
+            V2::from_direct_bytes(&bytes[4..])
+                .map(|model| Self(Network::Direct(model)))
+                .map_err(|e| format!("NNUE_INVALID_MINASE: {e}"))
         } else {
             LayerStack::from_bytes(bytes).map(|model| Self(Network::V3(Box::new(model))))
         }
@@ -42,6 +48,7 @@ impl MinaseNnue {
     pub fn format(&self) -> &'static str {
         match self.0 {
             Network::V2(_) => "minase-mnue-v5",
+            Network::Direct(_) => "minase-direct",
             Network::V3(_) => "minase-layer-stack",
         }
     }
@@ -54,7 +61,7 @@ impl MinaseNnue {
         nodes: u32,
     ) -> Result<SearchResult<ChuMove>, String> {
         match &self.0 {
-            Network::V2(model) => search_game(
+            Network::V2(model) | Network::Direct(model) => search_game(
                 &mut NnueGame::new(game, model),
                 depth,
                 timeout_ms,
@@ -161,6 +168,69 @@ impl V2 {
             output,
             output_bias,
             scale: (f64::from(cp_per_logit) * 65_536.0 / (127.0 * 4096.0)).round_ties_even() as i64,
+        })
+    }
+}
+
+impl V2 {
+    /// Read a `DSA1` file after its magic: width, output multiplier, feature
+    /// hash, the four LEB128 blocks (biases, first-layer weights, linear
+    /// weights, output weights) and the output bias.
+    fn from_direct_bytes(bytes: &[u8]) -> Result<Self, &'static str> {
+        let mut file = Reader(bytes);
+        if file.u32()? as usize != WIDTH {
+            return Err("expected a DSA1 network of width 128");
+        }
+        let scale = file.i32()?;
+        if scale <= 0 {
+            return Err("invalid DSA1 output multiplier");
+        }
+        if file.u32()? != transformer_hash(b'A', WIDTH) {
+            return Err("DSA1 feature hash mismatch");
+        }
+        let mut block = file.leb_block(WIDTH)?;
+        let mut bias = [0; WIDTH];
+        for value in &mut bias {
+            *value = i32::from(block.signed_i16()?);
+        }
+        block.finish()?;
+        let mut block = file.leb_block(FEATURES * WIDTH)?;
+        let mut weights = Vec::with_capacity(FEATURES);
+        for _ in 0..FEATURES {
+            let mut row = [0; WIDTH];
+            for value in &mut row {
+                *value = block.signed_i16()?;
+            }
+            weights.push(row);
+        }
+        block.finish()?;
+        let mut block = file.leb_block(FEATURES * 2)?;
+        let mut linear = Vec::with_capacity(FEATURES);
+        for _ in 0..FEATURES {
+            linear.push([block.signed_i16()?, block.signed_i16()?]);
+        }
+        block.finish()?;
+        let mut block = file.leb_block(WIDTH * 2)?;
+        let mut output = [[0; WIDTH]; 2];
+        for value in output.as_flattened_mut() {
+            *value = block.signed_i16()?;
+        }
+        block.finish()?;
+        let output_bias = file.i32()?;
+        file.finish()?;
+        // The bound keeps the output sum within an i32.
+        if output.iter().flatten().any(|v| v.unsigned_abs() > 8192)
+            || output_bias.unsigned_abs() > 4_161_536
+        {
+            return Err("DSA1 output weight out of range");
+        }
+        Ok(Self {
+            linear: linear.into(),
+            weights: weights.into(),
+            bias,
+            output,
+            output_bias,
+            scale: i64::from(scale),
         })
     }
 }
@@ -542,6 +612,53 @@ mod tests {
         assert!(matches!(MinaseNnue::from_bytes(&bytes), Err(e) if e.contains("checksum")));
         assert!(matches!(MinaseNnue::from_bytes(&bytes[..HEADER]), Err(e) if e.contains("length")));
 
+        check_positions(&model, [28, 3784, -4493, -3845, -1253, -1986, 2017]);
+    }
+
+    /// The published DSA1 file loads, and a v2.6 network written as DSA1 is
+    /// the same network.
+    #[test]
+    #[ignore = "requires HAITAKA_MINASE_NNUE and a DSA1 model via HAITAKA_MINASE_DIRECT_NNUE"]
+    fn minase_direct_format_is_the_v2_network() {
+        let read = |name| std::fs::read(std::env::var_os(name).expect("set the model path"));
+        let mut direct = read("HAITAKA_MINASE_DIRECT_NNUE").unwrap();
+        let network = MinaseNnue::from_bytes(&direct).unwrap();
+        assert_eq!(network.format(), "minase-direct");
+        direct.pop();
+        assert!(MinaseNnue::from_bytes(&direct).is_err());
+
+        let v2 = V2::from_bytes(&read("HAITAKA_MINASE_NNUE").unwrap()).unwrap();
+        let mut bytes = b"DSA1".to_vec();
+        bytes.extend((WIDTH as u32).to_le_bytes());
+        bytes.extend((v2.scale as i32).to_le_bytes());
+        bytes.extend(transformer_hash(b'A', WIDTH).to_le_bytes());
+        let mut block = |values: &mut dyn Iterator<Item = i16>| {
+            let mut data = Vec::new();
+            for value in values {
+                let mut value = i32::from(value);
+                loop {
+                    let byte = (value & 0x7f) as u8;
+                    value >>= 7;
+                    let done = value == if byte & 0x40 == 0 { 0 } else { -1 };
+                    data.push(byte | if done { 0 } else { 0x80 });
+                    if done {
+                        break;
+                    }
+                }
+            }
+            bytes.extend(b"COMPRESSED_LEB128");
+            bytes.extend((data.len() as u32).to_le_bytes());
+            bytes.extend(data);
+        };
+        block(&mut v2.bias.iter().map(|&v| v as i16));
+        block(&mut v2.weights.iter().flatten().copied());
+        block(&mut v2.linear.iter().flatten().copied());
+        block(&mut v2.output.iter().flatten().copied());
+        bytes.extend(v2.output_bias.to_le_bytes());
+        let network = MinaseNnue::from_bytes(&bytes).unwrap();
+        let Network::Direct(model) = network.0 else {
+            unreachable!()
+        };
         check_positions(&model, [28, 3784, -4493, -3845, -1253, -1986, 2017]);
     }
 
