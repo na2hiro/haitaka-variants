@@ -1,6 +1,8 @@
 //! The first Chu engine, kept as the test oracle of the classical one.
 //! Rules, history and outcomes only; it has no search.
-use super::{CHU_INVENTORY, CHU_PIECES, ChuState, INITIAL, PathMove, Prefix, Request, History, continuation};
+use super::{
+    CHU_INVENTORY, CHU_PIECES, ChuState, History, INITIAL, PathMove, Prefix, Request, continuation,
+};
 use crate::extended::path::Path;
 use crate::extended::*;
 #[derive(Clone, Debug, PartialEq, Eq)]

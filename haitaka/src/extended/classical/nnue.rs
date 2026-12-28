@@ -1092,6 +1092,8 @@ mod tests {
         let model = Sentinel(FeatureLayout::new().unwrap());
         #[cfg(feature = "shoshogi")]
         use compiled::v3 as compiled;
+        #[cfg(feature = "chushogi")]
+        use compiled::v3 as compiled;
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let mut rng = StdRng::seed_from_u64(7);
         // Debug move generation also exercises the slow check oracle per candidate.

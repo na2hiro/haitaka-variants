@@ -86,6 +86,33 @@ impl ClassicalRule for Chushogi {
         CONTINUES[id.0 as usize]
     }
 }
+/// The classical engine underneath, in JSON v3, for the NNUE tools.
+#[cfg(feature = "classical-nnue")]
+pub mod v3 {
+    use super::*;
+    pub type Selected = Chushogi;
+    pub type CompiledGame = ClassicalGame<Selected>;
+    pub fn start_position_json() -> String {
+        CompiledGame::start().to_json()
+    }
+}
+#[cfg(feature = "classical-nnue")]
+pub use v3::Selected;
+#[cfg(feature = "classical-nnue")]
+impl ChuGame {
+    /// Search with a small network on a v2 position, answering with a v2 move.
+    pub fn search_with_nnue<N: super::nnue::Network<Chushogi>>(
+        &mut self,
+        max_depth: u8,
+        timeout_ms: u32,
+        node_budget: u32,
+        model: &N,
+    ) -> Result<SearchResult<PathMove>, String> {
+        self.game
+            .search_with_nnue(max_depth, timeout_ms, node_budget, model)
+            .map(to_v2_result)
+    }
+}
 pub type ChuPosition = Position<Chushogi>;
 pub type ChuMove = ClassicalMove<Chushogi>;
 

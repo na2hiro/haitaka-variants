@@ -46,7 +46,7 @@ impl MinaseNnue {
         }
     }
 
-    pub(super) fn search(
+    pub fn search(
         &self,
         game: ClassicalGame<Chushogi>,
         depth: u8,
@@ -197,7 +197,11 @@ trait Model<const N: usize> {
         }
         if let Some(square) = lion_square {
             for side in 0..2 {
-                self.add_feature(&mut acc, side, BOARD_FEATURES + relative_square(square, side));
+                self.add_feature(
+                    &mut acc,
+                    side,
+                    BOARD_FEATURES + relative_square(square, side),
+                );
             }
         }
         acc
@@ -561,9 +565,14 @@ mod tests {
         let take_twice = two([5, 5], [5, 4], [5, 3]);
         check(&mut falcon, take_twice, -2038);
         falcon.push(to_classical_move(take_twice));
-        let restored = ChuGame { game: falcon.game.clone() };
+        let restored = ChuGame {
+            game: falcon.game.clone(),
+        };
         let restored = ChuGame::parse(&restored.to_json()).unwrap();
-        assert_eq!(NnueGame::new(restored.game, model.as_ref()).evaluate(), -2038);
+        assert_eq!(
+            NnueGame::new(restored.game, model.as_ref()).evaluate(),
+            -2038
+        );
 
         assert!(MinaseNnue::from_bytes(&bytes[..bytes.len() - 1]).is_err());
         bytes.push(0);

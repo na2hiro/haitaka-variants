@@ -491,9 +491,16 @@ fn random_positions_and_pending_hops_match_the_first_engine() {
             assert_eq!(new.game.context_key(), old.context_key());
         }
         // A turn stopped after its first hop, also where that is illegal.
-        let hops: Vec<_> = new.moves().into_iter().filter(|m| m.path.len() == 2).collect();
+        let hops: Vec<_> = new
+            .moves()
+            .into_iter()
+            .filter(|m| m.path.len() == 2)
+            .collect();
         let any = new.moves();
-        for mv in [hops.choose(&mut rng), any.choose(&mut rng)].into_iter().flatten() {
+        for mv in [hops.choose(&mut rng), any.choose(&mut rng)]
+            .into_iter()
+            .flatten()
+        {
             let prefix = Prefix {
                 from: mv.from,
                 via: mv.path[0],
@@ -508,5 +515,8 @@ fn random_positions_and_pending_hops_match_the_first_engine() {
             }
         }
     }
-    assert!(seen > 150 && lions > 1000 && pendings > 100, "{seen} {lions} {pendings}");
+    assert!(
+        seen > 150 && lions > 1000 && pendings > 100,
+        "{seen} {lions} {pendings}"
+    );
 }

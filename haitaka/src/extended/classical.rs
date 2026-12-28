@@ -385,6 +385,8 @@ mod additional;
 mod mop_up_tests;
 #[cfg(feature = "additional-rules")]
 pub use additional::*;
+#[cfg(feature = "chushogi")]
+pub mod chu;
 #[cfg(any(
     feature = "narazu",
     feature = "nifu-ari",
@@ -416,8 +418,6 @@ pub use additional::*;
     feature = "nigyoku"
 ))]
 mod ordinary;
-#[cfg(feature = "chushogi")]
-pub mod chu;
 #[cfg(all(test, feature = "shoshogi"))]
 mod sho_tests;
 #[cfg(feature = "shoshogi")]
@@ -2373,8 +2373,10 @@ impl<R: ClassicalRule> Position<R> {
             }
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
-            let only_captures =
-                TACTICAL && !R::HASAMI && !R::continues(c.piece) && Self::def(c).promotion.is_none();
+            let only_captures = TACTICAL
+                && !R::HASAMI
+                && !R::continues(c.piece)
+                && Self::def(c).promotion.is_none();
             let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
             if let Some(layered) = R::layered_attacks() {
                 let enemies = self.occupied[(c.color ^ 1) as usize];

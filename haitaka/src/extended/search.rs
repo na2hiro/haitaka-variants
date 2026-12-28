@@ -1292,7 +1292,10 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         None,
         JsonPruning::default(),
     );
-    assert_eq!(search.negamax(&mut game.game, 3, 10_000, 10_001, 1).0, 10_000);
+    assert_eq!(
+        search.negamax(&mut game.game, 3, 10_000, 10_001, 1).0,
+        10_000
+    );
     assert!(!search.stopped);
     assert!(search.stats.lmr_reductions > 0);
     assert_eq!(search.stats.lmr_researches, 0);

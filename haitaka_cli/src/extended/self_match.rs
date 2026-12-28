@@ -1,6 +1,6 @@
 //! Paired self-play between two JSON search settings of the same rule, through
 //! the string API shared by every JSON engine (v1–v5). Chu shogi can use a
-//! Minase network for both players.
+//! network for each player.
 use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use haitaka::extended::compiled::*;
@@ -72,6 +72,12 @@ fn placement(position: &str, seat: u8) -> Result<Option<f64>> {
 #[cfg(not(feature = "four-player"))]
 fn placement(_position: &str, _seat: u8) -> Result<Option<f64>> {
     Ok(None)
+}
+
+#[cfg(feature = "chushogi")]
+pub fn load_chu(path: &std::path::Path) -> Result<haitaka_wasm::ChuNnue> {
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    haitaka_wasm::ChuNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))
 }
 
 fn outcome(position: &str) -> Result<Value> {
@@ -176,15 +182,14 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
     ];
     #[cfg(feature = "chushogi")]
     let models = {
-        let load = |path: &std::path::Path| -> Result<MinaseNnue> {
-            let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-            MinaseNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))
-        };
         let opponent = match args.opponent_nnue.as_deref() {
             Some(path) if path.as_os_str() == "handcrafted" => None,
             path => path.or(nnue),
         };
-        [nnue.map(load).transpose()?, opponent.map(load).transpose()?]
+        [
+            nnue.map(load_chu).transpose()?,
+            opponent.map(load_chu).transpose()?,
+        ]
     };
     #[cfg(not(feature = "chushogi"))]
     anyhow::ensure!(
@@ -194,7 +199,7 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
     let search = |_seat: usize, position: &str, ms: u32| -> Result<String, String> {
         #[cfg(feature = "chushogi")]
         if let Some(model) = &models[_seat] {
-            return search_json_with_nnue(position, 100, ms, 0, model);
+            return model.search_json(position, 100, ms, 0);
         }
         search_json(position, 100, ms, 0)
     };

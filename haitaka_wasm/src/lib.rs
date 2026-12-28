@@ -2,6 +2,10 @@ mod movepick;
 mod nnue;
 #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 pub use nnue::classical::ClassicalNnue;
+#[cfg(feature = "chushogi")]
+mod chu_nnue;
+#[cfg(feature = "chushogi")]
+pub use chu_nnue::ChuNnue;
 #[doc(hidden)]
 pub mod nnue_kernels;
 mod pruning;
