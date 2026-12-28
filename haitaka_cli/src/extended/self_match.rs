@@ -1,7 +1,7 @@
 //! Paired self-play between two JSON search settings of the same rule, through
 //! the string API shared by every JSON engine (v1–v5). Chu shogi can use a
 //! Minase network for both players.
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow};
 use clap::Args;
 use haitaka::extended::compiled::*;
 #[cfg(feature = "four-player")]
@@ -187,7 +187,7 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
         [nnue.map(load).transpose()?, opponent.map(load).transpose()?]
     };
     #[cfg(not(feature = "chushogi"))]
-    ensure!(
+    anyhow::ensure!(
         nnue.is_none() && args.opponent_nnue.is_none(),
         "self-match networks are only for Chu shogi"
     );

@@ -1,5 +1,7 @@
 //! Inference and shared incremental features for Minase Chu shogi networks.
-use super::{Cell, ChuGame, ChuPosition, Outcome, PathMove, SearchGame, lion};
+use super::super::{Cell, ClassicalGame, ClassicalMove, Outcome, lion as is_lion};
+use super::{ChuMove, ChuPosition, Chushogi, SearchResult, search_game};
+use crate::extended::search::SearchGame;
 use sha2::{Digest, Sha256};
 
 const HEADER: usize = 192;
@@ -46,23 +48,25 @@ impl MinaseNnue {
 
     pub(super) fn search(
         &self,
-        game: ChuGame,
+        game: ClassicalGame<Chushogi>,
         depth: u8,
         timeout_ms: u32,
         nodes: u32,
-    ) -> Result<String, String> {
+    ) -> Result<SearchResult<ChuMove>, String> {
         match &self.0 {
-            Network::V2(model) => super::search::search_json(
+            Network::V2(model) => search_game(
                 &mut NnueGame::new(game, model),
                 depth,
                 timeout_ms,
                 nodes,
+                None,
             ),
-            Network::V3(model) => super::search::search_json(
+            Network::V3(model) => search_game(
                 &mut NnueGame::new(game, model.as_ref()),
                 depth,
                 timeout_ms,
                 nodes,
+                None,
             ),
         }
     }
@@ -226,11 +230,14 @@ trait Model<const N: usize> {
         mut acc: Accumulator<N>,
         before: &ChuPosition,
         after: &ChuPosition,
-        mv: PathMove,
+        mv: ChuMove,
     ) -> Accumulator<N> {
+        let ClassicalMove::Move { from, path, .. } = mv else {
+            unreachable!("Chu shogi only has board moves");
+        };
         let mut squares = [0; 3];
-        for (i, at) in std::iter::once(mv.from)
-            .chain(mv.path.iter().copied())
+        for (i, at) in std::iter::once(from)
+            .chain(path.iter().copied())
             .enumerate()
         {
             let square = ChuPosition::index(at).unwrap();
@@ -297,15 +304,21 @@ fn relative_square(square: usize, side: usize) -> usize {
     rank * 12 + file
 }
 
-fn lion_capture_square(before: &ChuPosition, mv: PathMove) -> Option<usize> {
-    let mover = before.cells[ChuPosition::index(mv.from).unwrap()].unwrap();
+fn lion(cell: Cell) -> bool {
+    is_lion::<Chushogi>(cell)
+}
+
+fn lion_capture_square(before: &ChuPosition, mv: ChuMove) -> Option<usize> {
+    let ClassicalMove::Move { from, path, .. } = mv else {
+        unreachable!("Chu shogi only has board moves");
+    };
+    let mover = before.cells[ChuPosition::index(from).unwrap()].unwrap();
     if lion(mover) {
         return None;
     }
     // Minase keeps the last lion captured anywhere in the completed move.
     // The Shogitter rule flag describes only the final hop.
-    mv.path
-        .iter()
+    path.iter()
         .rev()
         .map(|&at| ChuPosition::index(at).unwrap())
         .find(|&square| {
@@ -314,13 +327,13 @@ fn lion_capture_square(before: &ChuPosition, mv: PathMove) -> Option<usize> {
 }
 
 struct NnueGame<'a, M, const N: usize> {
-    game: ChuGame,
+    game: ClassicalGame<Chushogi>,
     model: &'a M,
     stack: Vec<Accumulator<N>>,
 }
 
 impl<'a, M: Model<N>, const N: usize> NnueGame<'a, M, N> {
-    fn new(game: ChuGame, model: &'a M) -> Self {
+    fn new(game: ClassicalGame<Chushogi>, model: &'a M) -> Self {
         let capture = game
             .played
             .last()
@@ -336,12 +349,17 @@ impl<'a, M: Model<N>, const N: usize> NnueGame<'a, M, N> {
 }
 
 impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
-    type Move = PathMove;
-    const SCHEMA: u8 = ChuGame::SCHEMA;
-    const REDUCE_QUIET_MOVES: bool = ChuGame::REDUCE_QUIET_MOVES;
+    type Move = ChuMove;
+    const SCHEMA: u8 = ClassicalGame::<Chushogi>::SCHEMA;
+    const REDUCE_QUIET_MOVES: bool = ClassicalGame::<Chushogi>::REDUCE_QUIET_MOVES;
+    const NO_MOVE_LOSES: bool = ClassicalGame::<Chushogi>::NO_MOVE_LOSES;
 
-    fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<PathMove>> {
+    fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<ChuMove>> {
         SearchGame::moves(&self.game, limit, stop)
+    }
+
+    fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<ChuMove>> {
+        self.game.tactical_moves(stop)
     }
 
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
@@ -357,9 +375,9 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
             .evaluate(self.stack.last().unwrap(), self.side() as usize)
     }
 
-    fn push(&mut self, mv: PathMove) {
+    fn push(&mut self, mv: ChuMove) {
         let parent = self.game.history.len() - 1;
-        self.game.push(mv);
+        SearchGame::push(&mut self.game, mv);
         self.stack.push(self.model.after_move(
             self.stack.last().unwrap().clone(),
             &self.game.history[parent],
@@ -369,7 +387,7 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     }
 
     fn pop(&mut self) {
-        self.game.pop();
+        SearchGame::pop(&mut self.game);
         self.stack.pop();
     }
 
@@ -379,10 +397,10 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     fn position_key(&self) -> u64 {
         self.game.position_key()
     }
-    fn history_key(&self, mv: PathMove) -> Option<u32> {
+    fn history_key(&self, mv: ChuMove) -> Option<u32> {
         self.game.history_key(mv)
     }
-    fn reducible(&self, mv: PathMove) -> bool {
+    fn reducible(&self, mv: ChuMove) -> bool {
         self.game.reducible(mv)
     }
     fn push_null(&mut self) -> bool {
@@ -398,25 +416,25 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
         self.stack.pop();
     }
 
-    fn capture_value(&self, mv: PathMove) -> i32 {
+    fn capture_value(&self, mv: ChuMove) -> i32 {
         self.game.capture_value(mv)
     }
 
-    fn promotion(mv: PathMove) -> bool {
-        ChuGame::promotion(mv)
+    fn promotion(mv: ChuMove) -> bool {
+        ClassicalGame::<Chushogi>::promotion(mv)
     }
 
-    fn quiet_for_reduction(&self, mv: PathMove) -> bool {
+    fn quiet_for_reduction(&self, mv: ChuMove) -> bool {
         self.game.quiet_for_reduction(mv)
     }
 
     fn royal_threatened(&self, side: u8) -> bool {
         self.game.royal_threatened(side)
     }
-    fn landing(&self, mv: PathMove) -> Option<[u16; 2]> {
+    fn landing(&self, mv: ChuMove) -> Option<[u16; 2]> {
         self.game.landing(mv)
     }
-    fn captures_royal(&self, mv: PathMove) -> bool {
+    fn captures_royal(&self, mv: ChuMove) -> bool {
         self.game.captures_royal(mv)
     }
 }
@@ -425,8 +443,9 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
 mod tests {
     use super::*;
     use crate::extended::chu::{
-        start_position_json,
+        ChuGame, PathMove, start_position_json,
         tests::{game, kings, one, two},
+        to_classical_move,
     };
 
     #[test]
@@ -463,16 +482,18 @@ mod tests {
                 &kings(&[([5, 5], "cz", 0), ([5, 4], "bl", 1), ([5, 3], "aa", 1)]),
                 0,
                 false,
-            ),
+            )
+            .game,
             model.as_ref(),
         );
         // Minase's extended SFEN records the lion square 5d in both cases.
         check(&mut falcon, two([5, 5], [5, 4], [5, 5]), -1755);
         let take_twice = two([5, 5], [5, 4], [5, 3]);
         check(&mut falcon, take_twice, -2038);
-        falcon.push(take_twice);
-        let restored = ChuGame::parse(&falcon.game.to_json()).unwrap();
-        assert_eq!(NnueGame::new(restored, model.as_ref()).evaluate(), -2038);
+        falcon.push(to_classical_move(take_twice));
+        let restored = ChuGame { game: falcon.game.clone() };
+        let restored = ChuGame::parse(&restored.to_json()).unwrap();
+        assert_eq!(NnueGame::new(restored.game, model.as_ref()).evaluate(), -2038);
 
         assert!(MinaseNnue::from_bytes(&bytes[..bytes.len() - 1]).is_err());
         bytes.push(0);
@@ -493,27 +514,27 @@ mod tests {
             clear_senjishi,
         ] = scores;
         let start = ChuGame::parse(&start_position_json()).unwrap();
-        assert_eq!(NnueGame::new(start, model).evaluate(), initial);
+        assert_eq!(NnueGame::new(start.game, model).evaluate(), initial);
 
         let lion_game = game(
             &kings(&[([5, 5], "bl", 0), ([6, 5], "aa", 1), ([7, 5], "ad", 1)]),
             0,
             false,
         );
-        let mut lion_game = NnueGame::new(lion_game, model);
+        let mut lion_game = NnueGame::new(lion_game.game, model);
         check(&mut lion_game, two([5, 5], [6, 5], [7, 5]), double_capture);
         check(&mut lion_game, two([5, 5], [6, 5], [5, 5]), igui);
         assert_eq!(lion_game.evaluate(), lion);
 
         let promotion = game(&kings(&[([5, 5], "ad", 0)]), 0, false);
-        let mut promotion = NnueGame::new(promotion, model);
+        let mut promotion = NnueGame::new(promotion.game, model);
         check(&mut promotion, one([5, 5], [5, 4], true), promote);
 
         let capture = game(&kings(&[([5, 5], "ag", 0), ([5, 3], "bl", 1)]), 0, false);
-        let mut capture = NnueGame::new(capture, model);
+        let mut capture = NnueGame::new(capture.game, model);
         let take = one([5, 5], [5, 3], false);
         check(&mut capture, take, senjishi);
-        capture.push(take);
+        capture.push(to_classical_move(take));
         check(&mut capture, one([12, 1], [11, 1], false), clear_senjishi);
     }
 
@@ -522,6 +543,7 @@ mod tests {
         mv: PathMove,
         expected: i32,
     ) {
+        let mv = to_classical_move(mv);
         assert!(game.game.moves().contains(&mv));
         let before = game.stack.last().unwrap().clone();
         game.push(mv);

@@ -238,6 +238,22 @@ pub trait ClassicalRule:
     }
 
     fn continuation(id: PieceId, delta: (isize, isize)) -> Option<&'static [(isize, isize)]>;
+    /// Whether `continuation` ever answers for this piece. The others skip
+    /// quiet targets in tactical generation.
+    fn continues(_id: PieceId) -> bool {
+        Self::LION
+    }
+    /// Late move reductions of the `search-lmr` experiment. A move to an
+    /// empty square is not quiet under a try win or forced captures.
+    const REDUCE_QUIET_MOVES: bool = Self::CHECK
+        && matches!(Self::SPECIAL, Special::None)
+        && !Self::LION
+        && !Self::TRY
+        && !Self::FORCE_CAPTURE;
+    /// Late move reductions also leave alone the turns of royals and of
+    /// `continues` pieces, and any turn under the lion-trade restriction; and
+    /// a `continues` piece within two squares of a royal counts as a check.
+    const CAREFUL_LIONS: bool = false;
 }
 /// `CaptureRoyalRule::atoms` for a concrete geometry, built once per rule.
 macro_rules! atom_tables {
@@ -400,6 +416,8 @@ pub use additional::*;
     feature = "nigyoku"
 ))]
 mod ordinary;
+#[cfg(feature = "chushogi")]
+pub mod chu;
 #[cfg(all(test, feature = "shoshogi"))]
 mod sho_tests;
 #[cfg(feature = "shoshogi")]
@@ -849,7 +867,62 @@ impl<R: ClassicalRule> Position<R> {
             R::atoms()
         }
     }
+    /// An enemy `continues` piece within two squares of `color`'s royals,
+    /// wherever its path is blocked.
+    fn lion_near_royal(&self, color: u8) -> bool {
+        let royal = |c: &Cell| Self::def(*c).royal;
+        let mut royals = [(0, 0); 8];
+        let mut count = 0;
+        let mut own = self.occupied[color as usize];
+        while let Some(at) = own.pop_first() {
+            if self.cells[at].as_ref().is_some_and(royal) && count < royals.len() {
+                royals[count] = R::Geometry::coordinates(at).unwrap();
+                count += 1;
+            }
+        }
+        let mut enemies = self.occupied[(color ^ 1) as usize];
+        while let Some(at) = enemies.pop_first() {
+            if R::continues(self.cells[at].unwrap().piece) {
+                let (x, y) = R::Geometry::coordinates(at).unwrap();
+                if royals[..count]
+                    .iter()
+                    .any(|&(u, v)| x.abs_diff(u).max(y.abs_diff(v)) <= 2)
+                {
+                    return true;
+                }
+            }
+        }
+        false
+    }
     fn protected_classical_lion(&self, target: usize, capturing: u8, remove: usize) -> bool {
+        if R::TOPOLOGY == atoms::Topology::Flat
+            && R::layered_attacks().is_none()
+            && let Some(atoms) = R::atoms()
+        {
+            // Lift `remove` off without copying the position.
+            let occupied = self.occupied[0].union(self.occupied[1]).without(remove);
+            let mut defenders = self.occupied[(capturing ^ 1) as usize].without(remove);
+            let mut protected = false;
+            while let Some(from) = defenders.pop_first() {
+                let c = self.cells[from].unwrap();
+                if atoms
+                    .attacks(c.piece, c.color, from, occupied)
+                    .contains(target)
+                {
+                    protected = true;
+                    break;
+                }
+            }
+            #[cfg(test)]
+            assert_eq!(
+                protected,
+                self.protected_classical_lion_walk(target, capturing, remove)
+            );
+            return protected;
+        }
+        self.protected_classical_lion_walk(target, capturing, remove)
+    }
+    fn protected_classical_lion_walk(&self, target: usize, capturing: u8, remove: usize) -> bool {
         let mut p = self.clone();
         p.set_cell_scratch(remove, None);
         p.cells.iter().enumerate().any(|(i, c)| {
@@ -2301,7 +2374,7 @@ impl<R: ClassicalRule> Position<R> {
             let sign = if c.color == 0 { 1 } else { -1 };
             let (a, b) = R::Geometry::coordinates(from).unwrap();
             let only_captures =
-                TACTICAL && !R::HASAMI && !R::LION && Self::def(c).promotion.is_none();
+                TACTICAL && !R::HASAMI && !R::continues(c.piece) && Self::def(c).promotion.is_none();
             let mut reach = <R::Geometry as BoardGeometry>::Bits::EMPTY;
             if let Some(layered) = R::layered_attacks() {
                 let enemies = self.occupied[(c.color ^ 1) as usize];
@@ -2349,6 +2422,7 @@ impl<R: ClassicalRule> Position<R> {
                     reach = reach.intersection(occupied.union(go_atari));
                 } else if TACTICAL
                     && (R::SPECIAL != Special::None
+                        || R::LION && !R::continues(c.piece)
                         || R::KOKOSE
                         || R::ALL_IN
                         || R::GO_HYBRID
@@ -2660,7 +2734,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             return Err("unsupported schemaVersion or ruleId".into());
         }
         let current = Position::<R>::from_wire(&req.position)?;
-        let mut game = if let Some(h) = req.history {
+        let game = if let Some(h) = req.history {
             let mut g = Self::root(Position::from_wire(&h.initial)?);
             for mv in h.moves {
                 g.replay(mv)?;
@@ -2672,8 +2746,14 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         if game.current() != &current {
             return Err("history must end at position including reserves and rule state".into());
         }
+        game.with_pending(req.pending)
+    }
+    /// The same game with a turn already begun on the board: a first hop
+    /// that some legal move continues.
+    fn with_pending(mut self, pending: Option<Pending>) -> Result<Self, String> {
+        let game = &mut self;
         game.pending_ply = game.played.len();
-        game.pending = req.pending;
+        game.pending = pending;
         let lion = game.pending;
         #[cfg(feature = "checker-shogi")]
         let lion = lion.and_then(Pending::lion);
@@ -2714,7 +2794,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         {
             return Err("invalid pending capture chain".into());
         }
-        Ok(game)
+        Ok(self)
     }
     pub fn start() -> Self {
         let position = Position::<R>::from_wire(&WirePosition {
@@ -3369,9 +3449,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const SCHEMA: u8 = 3;
     const MAY_FORCE_TACTICS: bool = R::CHECKER || R::SQUEEZE;
     const NO_MOVE_LOSES: bool = R::STUCK_LOSES;
-    // A move to an empty square is not quiet under a try win or forced captures.
-    const REDUCE_QUIET_MOVES: bool =
-        R::CHECK && matches!(R::SPECIAL, Special::None) && !R::LION && !R::TRY && !R::FORCE_CAPTURE;
+    const REDUCE_QUIET_MOVES: bool = R::REDUCE_QUIET_MOVES;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     const MAY_KEEP_SIDE: bool = !R::TURN_SCHEDULE.is_empty()
         || matches!(R::SPECIAL, Special::Speed | Special::Duck | Special::Tokoyo);
@@ -3544,9 +3622,39 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     fn promotion(mv: Self::Move) -> bool {
         mv.promotes()
     }
+    fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
+        match mv {
+            ClassicalMove::Move { path, .. } if R::LION => path.last().copied(),
+            _ => None,
+        }
+    }
+    fn captures_royal(&self, mv: Self::Move) -> bool {
+        // Only the lion rules bound quiescence; elsewhere nothing is skipped.
+        let ClassicalMove::Move { path, .. } = mv else {
+            return true;
+        };
+        let position = self.current();
+        !R::LION
+            || path.iter().any(|&at| {
+                position.cells[Position::<R>::idx(at)]
+                    .is_some_and(|c| c.color != position.side && Position::<R>::def(c).royal)
+            })
+    }
     fn quiet_for_reduction(&self, mv: Self::Move) -> bool {
         if (R::CHESS_HYBRID || R::GO_HYBRID) && self.capture_value(mv) != 0 {
             return false;
+        }
+        if R::CAREFUL_LIONS
+            && let ClassicalMove::Move { from, .. } = mv
+        {
+            let position = self.current();
+            let mover = position.cells[Position::<R>::idx(from)].unwrap();
+            if position.state.senjishi()
+                || Position::<R>::def(mover).royal
+                || R::continues(mover.piece)
+            {
+                return false;
+            }
         }
         matches!(mv, ClassicalMove::Move { path, promotion: false, .. }
             if (path.len() == 1 || Self::speed_turn_end(mv).is_some()) && self.pending().is_none()
@@ -3560,6 +3668,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             side
         };
         self.current().classical_attacked(color)
+            || R::CAREFUL_LIONS && self.current().lion_near_royal(color)
     }
     fn position_key(&self) -> u64 {
         let p = self.current();
@@ -3629,6 +3738,10 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         let mut next = self.spare.0.pop().unwrap_or_else(|| self.current().clone());
         next.clone_from(self.current());
         next.side ^= 1;
+        if R::LION_CAPTURE_RULES {
+            // The lion-trade restriction binds only the turn that was passed.
+            next.state.set_senjishi(false);
+        }
         if self.contexts.len() == self.history.len() {
             let last = *self.contexts.last().unwrap();
             self.contexts.push(fold_context(last, next.search_key()));

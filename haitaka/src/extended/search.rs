@@ -1245,7 +1245,7 @@ fn chu_node_budget_restores_completed_turn_history() {
     let before = game.to_json();
     // Enter the first child, then interrupt before it settles.
     let mut search = new_search(Instant::now(), 10_000, 2, None, JsonPruning::default());
-    let result = search.negamax(&mut game, 2, -MATE - 1, MATE + 1, 0);
+    let result = search.negamax(&mut game.game, 2, -MATE - 1, MATE + 1, 0);
     assert!(search.stopped);
     assert_eq!(search.nodes, 2);
     assert_eq!(result, (0, None));
@@ -1261,9 +1261,9 @@ fn chu_node_budget_restores_completed_turn_history() {
 ))]
 #[test]
 fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
-    use super::chu::{ChuGame, ChuPosition, ChuState};
+    use super::chu::{ChuGame, ChuState};
     use super::{PlacedPiece, WirePosition};
-    let position = ChuPosition::from_wire(&WirePosition {
+    let mut game = ChuGame::from_wire(WirePosition {
         side_to_move: 0,
         pieces: [
             ([1, 12], "ah", 0),
@@ -1283,9 +1283,8 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         state: ChuState::default(),
     })
     .unwrap();
-    let mut game = ChuGame::from_position(position);
     let before = game.to_json();
-    let key = game.key();
+    let key = game.game.key();
     let mut search = new_search(
         Instant::now(),
         10_000,
@@ -1293,7 +1292,7 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         None,
         JsonPruning::default(),
     );
-    assert_eq!(search.negamax(&mut game, 3, 10_000, 10_001, 1).0, 10_000);
+    assert_eq!(search.negamax(&mut game.game, 3, 10_000, 10_001, 1).0, 10_000);
     assert!(!search.stopped);
     assert!(search.stats.lmr_reductions > 0);
     assert_eq!(search.stats.lmr_researches, 0);

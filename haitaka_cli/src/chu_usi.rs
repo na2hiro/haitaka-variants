@@ -1,7 +1,7 @@
 //! Lishogi's Chu notation at the native CLI boundary.
 use super::{ENGINE_NAME, EngineEvalKind, UsiArgs};
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use haitaka::extended::chu::{ChuGame, ChuPosition, ChuState, Path, PathMove};
+use haitaka::extended::chu::{ChuGame, ChuState, Path, PathMove};
 use haitaka::extended::{PlacedPiece, WirePosition, chu};
 use std::io::{self, BufRead, Write};
 use std::sync::{
@@ -129,14 +129,13 @@ fn parse_sfen(board: &str, side: &str, hands: &str, move_number: &str) -> Result
         ensure!(remaining == 0, "rank too short in Chu SFEN");
     }
     ensure!(ranks == 12, "expected twelve ranks in Chu SFEN");
-    let position = ChuPosition::from_wire(&WirePosition {
+    ChuGame::from_wire(WirePosition {
         side_to_move,
         pieces,
         hands: Default::default(),
         state: ChuState::default(),
     })
-    .map_err(|error| anyhow!(error))?;
-    Ok(ChuGame::from_position(position))
+    .map_err(|error| anyhow!(error))
 }
 
 fn startpos() -> ChuGame {
@@ -401,8 +400,8 @@ mod tests {
             "6f7e6f",
         ])
         .unwrap();
-        assert_eq!(p.played.len(), 1);
-        assert_eq!(format_move(p.played[0]), "6f7e6f");
+        assert_eq!(p.game.played.len(), 1);
+        assert_eq!(format_move(p.moves_played()[0]), "6f7e6f");
         assert_eq!(p.current().to_wire().pieces.len(), 3);
         assert_eq!(p.current().to_wire().side_to_move, 1);
         for text in ["12l11k", "8d8c+", "12f11e12f"] {
