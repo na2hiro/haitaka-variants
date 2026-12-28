@@ -58,7 +58,7 @@ fn classical_moves(g: &ClassicalGame<ShoClassical>) -> Vec<JsonMove> {
                     promotion,
                 }
             }
-            ClassicalMove::Drop { .. } => panic!("Shoshogi has no drops"),
+            _ => panic!("Shoshogi only has board moves"),
         })
         .collect();
     out.sort();
@@ -381,9 +381,14 @@ fn sho_convert_decided() {
     let lines = std::fs::read_to_string(path).unwrap();
     let (mut won, mut total, mut plies_sum) = (0, 0, 0);
     for line in lines.lines().filter(|l| !l.is_empty()) {
-        let wire: WirePosition<ClassicalState, ClassicalPiece> = serde_json::from_str(line).unwrap();
+        let wire: WirePosition<ClassicalState, ClassicalPiece> =
+            serde_json::from_str(line).unwrap();
         let mut g = ClassicalGame::root(Position::<ShoClassical>::from_wire(&wire).unwrap());
-        let strong = if g.current().mop_up().unwrap() > 0 { g.current().side } else { g.current().side ^ 1 };
+        let strong = if g.current().mop_up().unwrap() > 0 {
+            g.current().side
+        } else {
+            g.current().side ^ 1
+        };
         let mut plies = 0;
         while g.outcome() == Outcome::ONGOING && plies < 300 {
             let r = search_position(&mut g, 100, 100_000, nodes, None).unwrap();
@@ -397,5 +402,8 @@ fn sho_convert_decided() {
         }
         eprintln!("{:?} after {plies}", g.outcome());
     }
-    eprintln!("converted {won}/{total}, mean plies {}", plies_sum / won.max(1));
+    eprintln!(
+        "converted {won}/{total}, mean plies {}",
+        plies_sum / won.max(1)
+    );
 }

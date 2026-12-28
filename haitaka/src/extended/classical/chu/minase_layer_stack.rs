@@ -28,7 +28,7 @@ impl LayerStack {
     fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
         let mut file = Reader(bytes);
         if file.u32()? != VERSION {
-            return Err("expected Minase Tatara LayerStack or MNUE v5");
+            return Err("expected Minase Tatara LayerStack, DSA1 or MNUE v5");
         }
         let network_hash = file.u32()?;
         let length = file.u32()? as usize;
@@ -39,8 +39,8 @@ impl LayerStack {
             .ok_or("missing features")?;
         // v3.0.0 called the same input set P. v3.0.1 changed its name and hash only.
         let (arch, feature_hash) = match arch.as_bytes().first() {
-            Some(b'A') => (&arch[1..], transformer_hash(b'A')),
-            Some(b'P') => (&arch[1..], transformer_hash(b'P')),
+            Some(b'A') => (&arch[1..], transformer_hash(b'A', WIDTH)),
+            Some(b'P') => (&arch[1..], transformer_hash(b'P', WIDTH)),
             _ => return Err("expected Minase A or P features"),
         };
         let scale = arch
@@ -168,54 +168,65 @@ impl Model<WIDTH> for LayerStack {
     }
 }
 
-fn transformer_hash(feature: u8) -> u32 {
-    ((0x811c_9dc5_u32 ^ u32::from(feature)).wrapping_mul(0x0100_0193)) ^ (2 * WIDTH as u32)
+pub(super) fn transformer_hash(feature: u8, width: usize) -> u32 {
+    ((0x811c_9dc5_u32 ^ u32::from(feature)).wrapping_mul(0x0100_0193)) ^ (2 * width as u32)
 }
 
+/// Inputs are at most 127, so two products always fit an i16; summing them
+/// first lets the compiler use the widening instructions of every target.
 fn affine<const N: usize>(bias: i32, weights: &[i8; N], input: &[u8; N]) -> i32 {
-    bias + weights
+    const { assert!(N % 16 == 0) };
+    let mut sums = [0i32; 8];
+    for (weights, input) in weights
+        .as_chunks::<16>()
+        .0
         .iter()
-        .zip(input)
-        .map(|(&w, &x)| i32::from(w) * i32::from(x))
-        .sum::<i32>()
+        .zip(input.as_chunks::<16>().0)
+    {
+        for i in 0..8 {
+            let product = |i: usize| i16::from(weights[i]) * i16::from(input[i]);
+            sums[i] += i32::from(product(i) + product(i + 8));
+        }
+    }
+    bias + sums.iter().sum::<i32>()
 }
 
 fn crelu(value: i32) -> u8 {
     (value >> 6).clamp(0, 127) as u8
 }
 
-struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, count: usize) -> Result<&'a [u8], &'static str> {
         let (head, tail) = self
             .0
             .split_at_checked(count)
-            .ok_or("truncated LayerStack file")?;
+            .ok_or("truncated file")?;
         self.0 = tail;
         Ok(head)
     }
 
-    fn u32(&mut self) -> Result<u32, &'static str> {
+    pub(super) fn u32(&mut self) -> Result<u32, &'static str> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
 
-    fn i32(&mut self) -> Result<i32, &'static str> {
+    pub(super) fn i32(&mut self) -> Result<i32, &'static str> {
         Ok(self.u32()? as i32)
     }
 
-    fn leb_block(&mut self, count: usize) -> Result<Self, &'static str> {
+    pub(super) fn leb_block(&mut self, count: usize) -> Result<Self, &'static str> {
         if self.take(17)? != b"COMPRESSED_LEB128" {
-            return Err("missing LayerStack LEB128 marker");
+            return Err("missing LEB128 marker");
         }
         let size = self.u32()? as usize;
         if !(count..=3 * count).contains(&size) {
-            return Err("invalid LayerStack LEB128 section size");
+            return Err("invalid LEB128 section size");
         }
         Ok(Self(self.take(size)?))
     }
 
-    fn signed_i16(&mut self) -> Result<i16, &'static str> {
+    pub(super) fn signed_i16(&mut self) -> Result<i16, &'static str> {
         let mut value = 0_i32;
         for shift in [0, 7, 14] {
             let byte = self.take(1)?[0];
@@ -224,10 +235,10 @@ impl<'a> Reader<'a> {
                 if byte & 0x40 != 0 {
                     value |= -1 << (shift + 7);
                 }
-                return i16::try_from(value).map_err(|_| "LayerStack LEB128 value out of range");
+                return i16::try_from(value).map_err(|_| "LEB128 value out of range");
             }
         }
-        Err("LayerStack LEB128 value exceeds three bytes")
+        Err("LEB128 value exceeds three bytes")
     }
 
     fn dense_biases<const N: usize>(&mut self) -> Result<[i32; N], &'static str> {
@@ -246,11 +257,11 @@ impl<'a> Reader<'a> {
         Ok(bytes.map(|byte| byte as i8))
     }
 
-    fn finish(&self) -> Result<(), &'static str> {
+    pub(super) fn finish(&self) -> Result<(), &'static str> {
         if self.0.is_empty() {
             Ok(())
         } else {
-            Err("trailing bytes in LayerStack section")
+            Err("trailing bytes")
         }
     }
 }

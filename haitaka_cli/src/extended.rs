@@ -2,8 +2,12 @@ use anyhow::{Result, anyhow};
 use clap::{Parser, Subcommand};
 use haitaka::extended::compiled::*;
 use std::io::{self, BufRead, Read};
+#[cfg(feature = "gorimuchu")]
+mod fog_lab;
 #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 mod nnue;
+#[cfg(feature = "random-shogi")]
+mod random_lab;
 mod self_match;
 
 #[derive(Debug, Subcommand)]
@@ -39,6 +43,30 @@ enum Action {
     Swing(crate::extended_quantum::DatagenArgs),
     /// Paired self-play between two JSON search settings (`--candidate-pruning`).
     SelfMatch(self_match::SelfMatchArgs),
+    /// Play players of Gorimuchu shogi, who see only part of the board.
+    #[cfg(feature = "gorimuchu")]
+    FogMatch(fog_lab::MatchArgs),
+    /// Choose moves of Gorimuchu shogi from the views a player was shown.
+    #[cfg(feature = "gorimuchu")]
+    FogSearch(fog_lab::SearchArgs),
+    /// Record self-play games of Gorimuchu shogi.
+    #[cfg(feature = "gorimuchu")]
+    FogGenerate(fog_lab::GenerateArgs),
+    /// Fit the move model of Gorimuchu shogi to recorded games.
+    #[cfg(feature = "gorimuchu")]
+    FogPolicy(fog_lab::PolicyArgs),
+    /// Turn recorded games into training rows for a network.
+    #[cfg(feature = "gorimuchu")]
+    FogLabel(fog_lab::LabelArgs),
+    /// Turn recorded games into training data for the move model's network.
+    #[cfg(feature = "gorimuchu")]
+    FogDecisions(fog_lab::DecisionArgs),
+    /// Compare random shogi search shapes and evaluations by self-play.
+    #[cfg(feature = "random-shogi")]
+    RandomMatch(random_lab::MatchArgs),
+    /// Compare search shapes by the value they lose against a wider search.
+    #[cfg(feature = "random-shogi")]
+    RandomRegret(random_lab::RegretArgs),
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueLayout,
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
@@ -89,7 +117,9 @@ pub fn run(args: JsonArgs) -> Result<()> {
     }
     #[cfg(feature = "chushogi")]
     anyhow::ensure!(
-        args.nnue.is_none() || matches!(args.action, Action::Search),
+        cfg!(feature = "classical-nnue")
+            || args.nnue.is_none()
+            || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
     #[cfg(feature = "quantum")]
@@ -159,6 +189,22 @@ pub fn run(args: JsonArgs) -> Result<()> {
             _ => {}
         }
     }
+    #[cfg(feature = "gorimuchu")]
+    match args.action {
+        Action::FogSearch(options) => return fog_lab::search(options),
+        Action::FogMatch(options) => return fog_lab::play_match(options),
+        Action::FogGenerate(options) => return fog_lab::generate(options),
+        Action::FogDecisions(options) => return fog_lab::decisions(options),
+        Action::FogLabel(options) => return fog_lab::label(options),
+        Action::FogPolicy(options) => return fog_lab::train_policy(options),
+        _ => {}
+    }
+    #[cfg(feature = "random-shogi")]
+    match args.action {
+        Action::RandomMatch(options) => return random_lab::play_match(options),
+        Action::RandomRegret(options) => return random_lab::regret(options),
+        _ => {}
+    }
     if matches!(args.action, Action::Startpos) {
         println!("{}", start_position_json());
         return Ok(());
@@ -198,22 +244,20 @@ pub fn run(args: JsonArgs) -> Result<()> {
         Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
-            if let Some(path) = args.nnue {
-                use anyhow::Context;
-                let bytes =
-                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-                let model = MinaseNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))?;
-                return search_json_with_nnue(
+            if let Some(path) = args.nnue.as_deref() {
+                let result = self_match::load_chu(path)?.search_json(
                     &input,
                     args.depth,
                     args.timeout_ms,
                     args.nodes,
-                    &model,
-                )
-                .map(|result| println!("{result}"))
-                .map_err(|e| anyhow!(e));
+                );
+                println!("{}", result.map_err(|e| anyhow!(e))?);
+                return Ok(());
             }
-            #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+            #[cfg(all(
+                not(feature = "chushogi"),
+                any(feature = "classical-nnue", feature = "four-player")
+            ))]
             if let Some(path) = args.nnue.as_deref() {
                 nnue::load(path)?
                     .search_json(&input, args.depth, args.timeout_ms, args.nodes)

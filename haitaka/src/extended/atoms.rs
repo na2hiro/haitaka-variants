@@ -207,7 +207,9 @@ impl<G: BoardGeometry> Atoms<G> {
                 for from in 0..squares {
                     let set = &mut steps[slot * squares + from];
                     for &(x, y) in def.steps {
-                        if let Some(to) = R::step_destination(PieceId(id as u16), from, x * sign, y * sign) {
+                        if let Some(to) =
+                            R::step_destination(PieceId(id as u16), from, x * sign, y * sign)
+                        {
                             set.insert(to);
                         }
                     }
@@ -275,7 +277,11 @@ impl<G: BoardGeometry> Atoms<G> {
         for at in 0..squares {
             let (_, rank) = G::coordinates(at).unwrap();
             for (color, zone) in promotion_zone.iter_mut().enumerate() {
-                let rank = if color == 0 { rank } else { G::HEIGHT - 1 - rank };
+                let rank = if color == 0 {
+                    rank
+                } else {
+                    G::HEIGHT - 1 - rank
+                };
                 if rank < R::PROMOTION_RANKS {
                     zone.insert(at);
                 }

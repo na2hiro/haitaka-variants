@@ -1,9 +1,9 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use clap::Args;
+#[cfg(feature = "random-shogi")]
+use haitaka::extended::classical::ClassicalMove;
 #[cfg(not(feature = "four-player"))]
-use haitaka::extended::classical::ClassicalRule;
-#[cfg(not(feature = "four-player"))]
-use haitaka::extended::classical::nnue::{self, row_capacity};
+use haitaka::extended::classical::nnue::{self, FeatureRule, row_capacity};
 #[cfg(feature = "four-player")]
 use haitaka::extended::four_player::{
     CANDIDATE_SEATS, NAME, TEAMS,
@@ -13,7 +13,7 @@ use haitaka::extended::four_player::{
 #[cfg(not(feature = "four-player"))]
 type Layout = nnue::FeatureLayout<Selected>;
 #[cfg(not(feature = "four-player"))]
-const NAME: &str = Selected::NAME;
+use haitaka::extended::compiled::NAME;
 #[cfg(not(feature = "four-player"))]
 const TEAMS: bool = false;
 
@@ -25,11 +25,11 @@ fn same_side(a: u8, b: u8) -> bool {
 const SOLO: bool = cfg!(feature = "four-player") && !TEAMS;
 #[cfg(not(feature = "four-player"))]
 const CANDIDATE_SEATS: &[u8] = &[0, 1];
-#[cfg(not(any(feature = "shoshogi", feature = "four-player")))]
+#[cfg(not(any(feature = "shoshogi", feature = "chushogi", feature = "four-player")))]
 use haitaka::extended::compiled::Selected;
-#[cfg(feature = "shoshogi")]
+#[cfg(any(feature = "shoshogi", feature = "chushogi"))]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
-#[cfg(not(feature = "shoshogi"))]
+#[cfg(not(any(feature = "shoshogi", feature = "chushogi")))]
 use haitaka::extended::compiled::{CompiledGame, start_position_json};
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
@@ -127,9 +127,8 @@ pub struct MatchArgs {
 
 fn default_adjudicate_score() -> i32 {
     #[cfg(not(feature = "four-player"))]
-    if Selected::GO_HYBRID {
-        return 12_000;
-    }
+    return Selected::ADJUDICATE_SCORE;
+    #[cfg(feature = "four-player")]
     3000
 }
 pub fn layout() -> Result<()> {
@@ -139,14 +138,44 @@ pub fn layout() -> Result<()> {
 }
 
 pub fn load(path: &Path) -> Result<ClassicalNnue> {
-    Ok(load_identified(path)?.0)
+    let (bytes, _) = read_identified(path)?;
+    ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))
 }
 
-fn load_identified(path: &Path) -> Result<(ClassicalNnue, String)> {
+fn read_identified(path: &Path) -> Result<(Vec<u8>, String)> {
     let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
-    let model = ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))?;
-    Ok((model, digest))
+    Ok((bytes, digest))
+}
+
+/// Search with a network, or with the handcrafted evaluation without one.
+macro_rules! search {
+    ($game:expr, $timeout_ms:expr, $nodes:expr, $model:expr) => {
+        match $model {
+            None => $game.search(100, $timeout_ms, $nodes),
+            Some(Player::Small(model)) => $game.search_with_nnue(100, $timeout_ms, $nodes, model),
+            #[cfg(feature = "chushogi")]
+            Some(Player::Minase(model)) => model.search($game.clone(), 100, $timeout_ms, $nodes),
+        }
+        .map_err(|e| anyhow!(e))
+    };
+}
+
+/// A network that can play or label positions.
+#[cfg(not(feature = "chushogi"))]
+enum Player {
+    Small(ClassicalNnue),
+}
+#[cfg(feature = "chushogi")]
+use haitaka_wasm::ChuNnue as Player;
+
+fn load_player(path: &Path) -> Result<(Player, String)> {
+    let (bytes, digest) = read_identified(path)?;
+    #[cfg(feature = "chushogi")]
+    let player = Player::from_bytes(&bytes).map_err(|e| anyhow!(e))?;
+    #[cfg(not(feature = "chushogi"))]
+    let player = Player::Small(ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))?);
+    Ok((player, digest))
 }
 
 pub fn evaluate(position: &str, model: Option<&Path>) -> Result<()> {
@@ -161,6 +190,22 @@ fn rng(seed: u64, index: u32) -> StdRng {
     bytes[..8].copy_from_slice(&seed.to_le_bytes());
     bytes[8..12].copy_from_slice(&index.to_le_bytes());
     StdRng::from_seed(bytes)
+}
+
+/// What playing `mv` turns into: under random shogi, one of the landings of
+/// the chosen piece; otherwise `mv` itself (and `rng` stays untouched).
+#[cfg(feature = "random-shogi")]
+fn realize(
+    game: &CompiledGame,
+    mv: ClassicalMove<Selected>,
+    rng: &mut StdRng,
+) -> ClassicalMove<Selected> {
+    *game.realizations(mv).choose(rng).unwrap()
+}
+
+#[cfg(not(feature = "random-shogi"))]
+fn realize<M>(_: &CompiledGame, mv: M, _: &mut StdRng) -> M {
+    mv
 }
 
 fn opening(initial: &CompiledGame, rng: &mut StdRng, plies: u16) -> Result<Option<CompiledGame>> {
@@ -251,20 +296,33 @@ fn label_views(pruning: JsonPruning) -> u32 {
 
 /// A training row from the view of `seat`, the side to move except in singles.
 fn row(game: &CompiledGame, layout: &Layout, ply: u16, score: i32, seat: u8) -> [u8; ROW_BYTES] {
-    let mut row = [0; ROW_BYTES];
-    row[..2].copy_from_slice(&(score.clamp(-12_000, 12_000) as i16).to_le_bytes());
-    row[2..4].copy_from_slice(&ply.to_le_bytes());
-    row[4] = seat;
-    row[5] = layout.bucket(game.current()) as u8;
     #[cfg(feature = "four-player")]
     let perspectives = Layout::perspectives(seat);
     #[cfg(not(feature = "four-player"))]
     let perspectives = [Some(0), Some(1)];
-    for (side, perspective) in perspectives.into_iter().enumerate() {
+    encode_row(
+        (ply, seat, layout.bucket(game.current())),
+        perspectives.map(|perspective| {
+            perspective
+                .into_iter()
+                .flat_map(|seat| layout.rows(game.current(), seat))
+        }),
+        score,
+    )
+}
+
+fn encode_row(
+    (ply, side, bucket): (u16, u8, usize),
+    features: [impl Iterator<Item = u16>; 2],
+    score: i32,
+) -> [u8; ROW_BYTES] {
+    let mut row = [0; ROW_BYTES];
+    row[..2].copy_from_slice(&(score.clamp(-12_000, 12_000) as i16).to_le_bytes());
+    row[2..4].copy_from_slice(&ply.to_le_bytes());
+    row[4] = side;
+    row[5] = bucket as u8;
+    for (side, features) in features.into_iter().enumerate() {
         let mut count = 0u16;
-        let features = perspective
-            .into_iter()
-            .flat_map(|seat| layout.rows(game.current(), seat));
         for (i, feature) in features.enumerate() {
             assert!(i < ROW_CAPACITY);
             let offset = 12 + 2 * (side * ROW_CAPACITY + i);
@@ -281,11 +339,25 @@ fn row(game: &CompiledGame, layout: &Layout, ply: u16, score: i32, seat: u8) -> 
     row
 }
 
+/// Append a training row made elsewhere, with its result.
+#[cfg(feature = "gorimuchu")]
+pub fn write_row(
+    out: &mut Vec<u8>,
+    position: (u16, u8, usize),
+    features: [impl Iterator<Item = u16>; 2],
+    score: i32,
+    result: i8,
+) {
+    let mut row = encode_row(position, features, score);
+    row[RESULT_OFFSET] = result as u8;
+    out.extend(row);
+}
+
 fn generate_game(
     args: &GenerateArgs,
     initial: &CompiledGame,
     layout: &Layout,
-    teacher: Option<&ClassicalNnue>,
+    teacher: Option<&Player>,
     index: u32,
     out: &mut impl Write,
 ) -> Result<()> {
@@ -314,12 +386,7 @@ fn generate_game(
     let mut streak = 0;
     let mut stuck = None;
     for ply in 8..args.max_plies {
-        let result = if let Some(model) = teacher {
-            game.search_with_nnue(100, u32::MAX, args.nodes_per_move, model)
-        } else {
-            game.search(100, u32::MAX, args.nodes_per_move)
-        }
-        .map_err(|e| anyhow!(e))?;
+        let result = search!(game, u32::MAX, args.nodes_per_move, teacher)?;
         let Some(mut mv) = result.best_move else {
             stuck = stuck_winner(&game);
             break;
@@ -333,7 +400,7 @@ fn generate_game(
                 && let Some(seat) = game.other_view(|count| rng.random_range(0..count))
             {
                 let nodes = args.nodes_per_move / 2;
-                let view = if let Some(model) = teacher {
+                let view = if let Some(Player::Small(model)) = teacher {
                     game.search_view_with_nnue(seat, nodes, model)
                 } else {
                     game.search_view(seat, nodes)
@@ -367,7 +434,8 @@ fn generate_game(
             // A four-player seat without a legal move resigns; there is no other choice.
             mv = game.moves().choose(&mut rng).copied().unwrap_or(mv);
         }
-        game.play(mv).map_err(|e| anyhow!(e))?;
+        game.play(realize(&game, mv, &mut rng))
+            .map_err(|e| anyhow!(e))?;
     }
     let winner = if args.board_compatible && streak >= 4 {
         adjudication
@@ -405,7 +473,7 @@ fn stuck_winner(_game: &CompiledGame) -> Option<u8> {
 }
 
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
-    let teacher = teacher.map(load_identified).transpose()?;
+    let teacher = teacher.map(load_player).transpose()?;
     let layout = Layout::new().map_err(|e| anyhow!(e))?;
     let mut settings = json!({
         "version":1, "layoutHash":layout.feature_hash, "games":args.games,
@@ -504,9 +572,10 @@ struct MatchSearch {
 
 fn timed_game(
     mut game: CompiledGame,
+    index: u32,
     candidate_side: u8,
-    candidate: &ClassicalNnue,
-    opponent: Option<&ClassicalNnue>,
+    candidate: &Player,
+    opponent: Option<&Player>,
     args: &MatchArgs,
 ) -> Result<MatchGame> {
     let mut plies = 6;
@@ -518,6 +587,7 @@ fn timed_game(
     ];
     // Each player keeps its own table between its moves (`keeptt`).
     let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
+    let mut rng = rng(args.seed ^ 0x5eed_1a4d, index);
     while plies < args.max_plies {
         let is_candidate = same_side(game.side_to_move(), candidate_side);
         let seat = usize::from(!is_candidate);
@@ -540,12 +610,7 @@ fn timed_game(
         } else {
             !args.opponent_no_mop_up
         });
-        let result = if let Some(model) = model {
-            game.search_with_nnue(100, timeout, nodes, model)
-        } else {
-            game.search(100, timeout, nodes)
-        }
-        .map_err(|e| anyhow!(e))?;
+        let result = search!(game, timeout, nodes, model)?;
         tables[seat] = take_kept_table();
         let Some(mv) = result.best_move else {
             stuck = stuck_winner(&game);
@@ -556,7 +621,8 @@ fn timed_game(
         counters.nodes += result.states;
         counters.elapsed_ms += result.elapsed_ms;
         counters.depth_zero += u32::from(result.completed_depth == 0);
-        game.play(mv).map_err(|e| anyhow!(e))?;
+        game.play(realize(&game, mv, &mut rng))
+            .map_err(|e| anyhow!(e))?;
         plies += 1;
     }
     let outcome = game.outcome();
@@ -595,8 +661,8 @@ pub(super) fn placement_summary(rotations: &[Vec<Option<f64>>]) -> serde_json::V
 
 pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     let (candidate, candidate_hash) =
-        load_identified(candidate.context("nnue-match requires --nnue")?)?;
-    let opponent = args.opponent.as_deref().map(load_identified).transpose()?;
+        load_player(candidate.context("nnue-match requires --nnue")?)?;
+    let opponent = args.opponent.as_deref().map(load_player).transpose()?;
     let mut settings = json!({
         "version":1, "candidateSha256":candidate_hash, "opponentSha256":opponent.as_ref().map(|(_, hash)| hash),
         "pairs":args.pairs, "seed":args.seed, "moveMs":args.move_ms, "maxPlies":args.max_plies,
@@ -631,9 +697,12 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             let mut opening_rng = rng(args.seed, i);
             let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
-            let games: Vec<_> = CANDIDATE_SEATS
-                .iter()
-                .map(|&seat| timed_game(initial.clone(), seat, &candidate, opponent, &args))
+            let games: Vec<_> = (0..)
+                .zip(CANDIDATE_SEATS)
+                .map(|(game, &seat)| {
+                    let index = i * CANDIDATE_SEATS.len() as u32 + game;
+                    timed_game(initial.clone(), index, seat, &candidate, opponent, &args)
+                })
                 .collect::<Result<_>>()?;
             write_atomic(&path, |out| {
                 serde_json::to_writer(out, &games)?;

@@ -4,6 +4,10 @@ mod nnue;
 pub use haitaka::nnue_kernels;
 #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 pub use nnue::classical::ClassicalNnue;
+#[cfg(feature = "chushogi")]
+mod chu_nnue;
+#[cfg(feature = "chushogi")]
+pub use chu_nnue::ChuNnue;
 mod pruning;
 /// SFNN model and incremental position state used by the search runtime.
 pub mod sfnn;
