@@ -917,8 +917,8 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.moves(limit, stop)
     }
-    fn root_move(&self, mv: Self::Move) -> Self::Move {
-        self.game.root_move(mv)
+    fn root_turn(&self, mv: Self::Move) -> Vec<Self::Move> {
+        self.game.root_turn(mv)
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
         self.game.outcome(stop)

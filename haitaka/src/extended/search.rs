@@ -462,10 +462,10 @@ pub(super) trait SearchGame {
         false
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
-    /// The move to report for a root move of `moves`. A game whose search
-    /// moves stand for several actions returns the first action.
-    fn root_move(&self, mv: Self::Move) -> Self::Move {
-        mv
+    /// The actions a root move of `moves` stands for, in order: just `mv`
+    /// unless the search takes several actions as one move.
+    fn root_turn(&self, mv: Self::Move) -> Vec<Self::Move> {
+        vec![mv]
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
     /// The mover's score of an outcome without a winner.
@@ -591,6 +591,10 @@ impl SearchGame for Game<Shoshogi> {
 pub struct SearchResult<M = JsonMove> {
     pub schema_version: u8,
     pub best_move: Option<M>,
+    /// Every action of the turn that `best_move` starts, when the search chose
+    /// more than one. Play them all instead of searching again after each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub best_turn: Vec<M>,
     pub completed_depth: u8,
     pub timed_out: bool,
     pub node_limit_reached: bool,
@@ -1313,10 +1317,15 @@ pub(super) fn search_position<G: SearchGame>(
     }
     let elapsed_ms = search.start.elapsed().as_secs_f64() * 1000.;
     let (best_move, _) = select_root_move(None, completed_move, || fallback);
-    let best_move = best_move.map(|mv| game.root_move(mv));
+    let mut best_turn = best_move.map_or(vec![], |mv| game.root_turn(mv));
+    let best_move = best_turn.first().copied();
+    if best_turn.len() == 1 {
+        best_turn.clear();
+    }
     Ok(SearchResult {
         schema_version: G::SCHEMA,
         best_move,
+        best_turn,
         completed_depth,
         timed_out: search.stopped && elapsed_ms >= f64::from(timeout_ms),
         node_limit_reached: search.stopped && search.nodes >= search.limit,

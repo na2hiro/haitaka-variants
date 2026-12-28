@@ -136,7 +136,7 @@ python scripts/small_net_train.py train --family classical --json-layout layout.
 CLI・WASMともにルールごとに1つの feature を選ぶ。指し手、探索深さ、perft は JSON v3 の操作単位で数える。手番を維持する操作の後も、探索と学習では実際に指す側を評価視点に使う。
 
 - アリスの `state.boardB` は鏡の世界にある駒の座標。通常世界へ打つときは `kind: "drop"`、鏡へ打つときは `kind: "mirrorDrop"` を使う。走り駒の経路と二歩は世界ごとに調べる。[アリス将棋のルール](https://shogitter.com/rule/アリス将棋)
-- スピードの `state.moving` は同じ手番で続けて動かせる駒の座標。自玉が安全なら `{"schemaVersion":3,"kind":"pass"}` で手番を渡せる。初回の駒取り・成りと駒打ちはそこで手番を終える。[スピード将棋のルール](https://shogitter.com/rule/スピード将棋)
+- スピードの `state.moving` は同じ手番で続けて動かせる駒の座標。自玉が安全なら `{"schemaVersion":3,"kind":"pass"}` で手番を渡せる。初回の駒取り・成りと駒打ちはそこで手番を終える。探索は手番全体を一手として読むので、結果の `bestTurn` に最後の `pass` までの操作を最短経路の順で返す（`bestMove` はその最初の操作）。一歩ごとに探索し直すと行き先が変わって遠回りするので、`bestTurn` があれば全部を続けて指す。[スピード将棋のルール](https://shogitter.com/rule/スピード将棋)
 - 常世の `state.native` は一度も相手側に渡っていない小駒の座標。王の後継は `{"schemaVersion":3,"kind":"designate","at":[4,1]}` で指定し、`state.designated` に先手・後手の順で保存する。麒麟が成った獅子の一歩目に続く操作は、`state.moving` の駒をもう一歩動かすか `pass` で確定する。[常世将棋のルール](https://shogitter.com/rule/常世将棋)
 - 反王は駒ID `bm`。自玉の王手と、相手の歩以外の利きから自分の反王が外れる状態の両方を解消する必要がある。反王が取った味方駒は相手の駒台に載る。[反王将棋のルール](https://shogitter.com/rule/反王将棋)
 - アヒルは駒ID `1g`。最初は先手の駒台にあり、盤上では中立色 `9` で表す。`state.duckPending` が真ならアヒルの `drop` または `move` だけが選べる。玉を取った手ではアヒルの操作を省く。[アヒル将棋のルール](https://shogitter.com/rule/アヒル将棋)
