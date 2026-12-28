@@ -10,8 +10,9 @@
 
 ## 駒・盤面・勝敗
 
-- 盤面は `Position<Chushogi>`、色別占有は実際に `MultiBitBoard<3,144>` を使う。
-  未使用48ビットは常に0。走り駒の利きは盤形に沿った走査で求め、巨大なMagic表は作らない。
+- 盤面と探索は、大将棋などと同じ古典系エンジン（`ClassicalGame<Chushogi>`）を使う。
+  JSON v2 は `haitaka/src/extended/classical/chu.rs` の薄い変換層で、要求・応答・ハッシュは統合前と同じ。
+  統合前のエンジン（`chu/legacy.rs`）は、合法手・遷移・ハッシュを照合するテスト専用に残している。
 - 玉 `ah` と太子 `cg` が王相当。両方あれば片方を失っても続行する。
   最後の王相当を失うか、指せる手がなくなると負ける。王手・詰みの放置は合法。
 - 持ち駒は使わない。同じ動きでも、例えば初期の竜馬 `am` と角行の成り `dl`、
@@ -115,6 +116,7 @@ WASMの関数名と引数は小将棋と同じで、v2のJSON文字列を入出�
 Haitaka は次の形式を `json search --nnue` と WASM の `load_nnue(Uint8Array)` で読み込める。
 
 - Minase v3.0.1 の A 型と v3.0.0 の P 型（Tatara LayerStack、256×16×32、1 PSQT バケット）。推奨の lishogi 学習済みモデルは両リリースで重みが同じ。 [v3.0.1 リリース](https://github.com/stepney141/minase/releases/tag/v3.0.1) · [モデル配布ページ](https://huggingface.co/stepney141/minase-nets)
+- Minase v3.7.0 以降の `DSA1`（A 型、幅128、direct-SCReLU）。計算式は v2.6.0 と同じで、保存形式だけが違う。
 - Minase v2.6.0 同梱の `nnue.bin`（MNUE v5、P 型、幅128、direct-SCReLU）。 [モデル](https://github.com/stepney141/minase/blob/v2.6.0/crates/minase/nets/nnue.bin)
 
 探索は Haitaka の中将棋ルールで行う。NNUE には Minase と同じく、完了手の全経路のうち獅子以外が最後に獅子を取った升を渡す。
@@ -123,10 +125,19 @@ Haitaka は次の形式を `json search --nnue` と WASM の `load_nnue(Uint8Arr
 ```bash
 ./target/release/haitaka_cli json search --nnue path/to/minase.nnue --depth 4 < /tmp/chushogi.json
 HAITAKA_MINASE_V3_NNUE=path/to/minase-v3.nnue HAITAKA_MINASE_NNUE=path/to/minase-v2.6.bin \
-  cargo test -p haitaka --features chushogi extended::chu::minase_nnue -- --ignored
+HAITAKA_MINASE_DIRECT_NNUE=path/to/minase-direct.nnue \
+  cargo test --release -p haitaka --lib --features chushogi minase -- --include-ignored
 ```
 
-WASM の読み込みが成功すると、v3 は `minase-layer-stack`、v2.6 は `minase-mnue-v5` を返す。
+WASM の読み込みが成功すると、v3 は `minase-layer-stack`、DSA1 は `minase-direct`、v2.6 は `minase-mnue-v5` を返す。
+
+強さの比較（2026-12-28、枝刈りは推奨設定）は [plans/chu-strength.md](../plans/chu-strength.md)。
+
+### 学習データの生成
+
+`chushogi,classical-nnue` でビルドすると、`json nnue-generate --nnue <Minase のネット>` で自己対局の学習データを作れる。
+`scripts/minase_fine_tune.py` は、そのデータで Minase v2.6 形式のネットを追加学習する。
+派生したネットを配布するときは Minase の CC BY 4.0 の表示が要る。
 
 ## ネイティブ CLI の USI
 

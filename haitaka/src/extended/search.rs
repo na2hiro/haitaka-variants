@@ -81,15 +81,32 @@ pub struct JsonPruning {
     /// Quiescence reads only recaptures on the last landing square from its
     /// third ply on. Not in `all`.
     pub qrecap: bool,
+    /// Zero-window searches of every move after the first, re-searched when
+    /// they fail high. Makes the other options act near the root. Not in `all`.
+    pub zw: bool,
+    /// Try only captures and promotions near the leaves when the static score
+    /// is far below alpha. Not in `all`.
+    pub fut: bool,
+    /// Among captures of equal value, try the cheapest capturer first. Not in
+    /// `all`.
+    pub lva: bool,
+    /// Quiescence skips a capture that gives a piece for a cheaper one on a
+    /// protected square (lion rules). Not in `all`.
+    pub qsee: bool,
 }
 
 /// Slack of `qdelta` for what a capture gains beyond the captured pieces.
 const QDELTA_MARGIN: i32 = 200;
+/// `fut` acts up to this depth, below alpha by this margin per depth.
+const FUTILITY_DEPTH: u8 = 2;
+const FUTILITY_MARGIN: i32 = 300;
+/// `qsee` keeps captures that lose less than this.
+const QSEE_MARGIN: i32 = 50;
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 11] = [
+    pub const NAMES: [&'static str; 15] = [
         "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder", "paranoid",
-        "qdelta", "qrecap",
+        "qdelta", "qrecap", "zw", "fut", "lva", "qsee",
     ];
     pub const ALL: Self = Self {
         poskey: true,
@@ -103,6 +120,10 @@ impl JsonPruning {
         paranoid: false,
         qdelta: false,
         qrecap: false,
+        zw: false,
+        fut: false,
+        lva: false,
+        qsee: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -117,6 +138,10 @@ impl JsonPruning {
             "paranoid" => &mut self.paranoid,
             "qdelta" => &mut self.qdelta,
             "qrecap" => &mut self.qrecap,
+            "zw" => &mut self.zw,
+            "fut" => &mut self.fut,
+            "lva" => &mut self.lva,
+            "qsee" => &mut self.qsee,
             _ => return None,
         })
     }
@@ -125,6 +150,18 @@ impl JsonPruning {
     pub fn recommended(rule: &str) -> Self {
         let paranoid = RECOMMENDED_SINGLES.contains(&rule);
         let quiescence = RECOMMENDED_QUIESCENCE.contains(&rule);
+        if rule == "chushogi" {
+            // Measured on Chu shogi only (see plans/search-pruning/json.md).
+            return Self {
+                partial: true,
+                qrecap: true,
+                zw: true,
+                fut: true,
+                lva: true,
+                qsee: true,
+                ..Self::ALL
+            };
+        }
         if paranoid || quiescence || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
@@ -181,16 +218,15 @@ impl JsonPruning {
 const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "maka-dai-dai", "tenjiku-dai"];
 
 /// Rules where `all` measured not significantly worse than `none` and
-/// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
-/// 200 ms for chushogi; see plans/search-pruning/json.md). They get
-/// `all,partial`; Volleyball also gets `reorder`.
+/// `all,partial` not worse than `all` (paired self-play, 100 ms per move; see
+/// plans/search-pruning/json.md). They get `all,partial`; Volleyball also gets
+/// `reorder`.
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
     "alice",
     "all-in",
     "checker-shogi",
-    "chushogi",
     "cylinder",
     "daishogi",
     "diamond",
@@ -319,8 +355,13 @@ pub fn put_kept_table(table: Option<Box<dyn core::any::Any>>) {
 /// `moves` stably sorted by descending priority: the hash move, then
 /// captures by value, then promotions. Most moves score zero, so only the
 /// scored ones are sorted and the rest keep their generated order.
-fn by_priority<G: SearchGame>(g: &G, moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
-    by_priority_inner(g, moves, best, None::<fn(G::Move) -> i32>)
+fn by_priority<G: SearchGame>(
+    g: &G,
+    moves: Vec<G::Move>,
+    best: Option<G::Move>,
+    lva: bool,
+) -> Vec<G::Move> {
+    by_priority_inner(g, moves, best, lva, None::<fn(G::Move) -> i32>)
 }
 
 /// `by_priority`, with the unscored (quiet) moves sorted by `quiet`, highest
@@ -329,15 +370,17 @@ fn by_priority_with<G: SearchGame>(
     g: &G,
     moves: Vec<G::Move>,
     best: Option<G::Move>,
+    lva: bool,
     quiet: impl Fn(G::Move) -> i32,
 ) -> Vec<G::Move> {
-    by_priority_inner(g, moves, best, Some(quiet))
+    by_priority_inner(g, moves, best, lva, Some(quiet))
 }
 
 fn by_priority_inner<G: SearchGame>(
     g: &G,
     mut moves: Vec<G::Move>,
     best: Option<G::Move>,
+    lva: bool,
     quiet: Option<impl Fn(G::Move) -> i32>,
 ) -> Vec<G::Move> {
     if quiet.is_none() && g.all_moves_quiet() {
@@ -350,9 +393,13 @@ fn by_priority_inner<G: SearchGame>(
     let mut zeros = 0;
     for i in 0..moves.len() {
         let m = moves[i];
-        let priority = if Some(m) == best { 100000 } else { 0 }
-            + g.capture_value(m) * 10
+        let capture = g.capture_value(m);
+        let mut priority = if Some(m) == best { 100000 } else { 0 }
+            + capture * 10
             + if G::promotion(m) { 500 } else { 0 };
+        if lva && capture > 0 {
+            priority -= g.mover_value(m);
+        }
         if priority == 0 {
             moves[zeros] = m;
             zeros += 1;
@@ -459,6 +506,15 @@ pub(super) trait SearchGame {
     /// A small index of a quiet move for the history table, or `None`.
     fn history_key(&self, _mv: Self::Move) -> Option<u32> {
         None
+    }
+    /// The value of the capturing piece, for `lva`.
+    fn mover_value(&self, _mv: Self::Move) -> i32 {
+        0
+    }
+    /// A capture on a protected square that gives up more than `margin` over
+    /// what it takes, for `qsee`.
+    fn loses_exchange(&self, _mv: Self::Move, _margin: i32) -> bool {
+        false
     }
     /// The square `mv` ends on, for `qrecap`; `None` keeps every capture.
     fn landing(&self, _mv: Self::Move) -> Option<[u16; 2]> {
@@ -687,11 +743,11 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
     ) -> Option<Vec<M>> {
         let moves = g.moves(usize::MAX, &mut || self.expired())?;
         if !self.pruning.order {
-            return Some(by_priority(g, moves, best));
+            return Some(by_priority(g, moves, best, self.pruning.lva));
         }
         let killers = self.killers.get(ply as usize).copied().unwrap_or_default();
         let history = &self.history;
-        let moves = by_priority_with(g, moves, best, |m: M| {
+        let moves = by_priority_with(g, moves, best, self.pruning.lva, |m: M| {
             if killers[0] == Some(m) {
                 1 << 30
             } else if killers[1] == Some(m) {
@@ -794,7 +850,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     return self.eval(g);
                 }
                 let (mut best, mut alpha) = (-MATE - 1, alpha);
-                for mv in by_priority(g, moves, None) {
+                for mv in by_priority(g, moves, None, self.pruning.lva) {
                     g.push(mv);
                     let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1, None);
                     g.pop();
@@ -862,7 +918,14 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         let side = g.side();
         // Only the landing square of the previous capture stays contested.
         let recapture = last.filter(|_| self.pruning.qrecap && left <= QSEARCH_PLIES - 2);
-        for mv in by_priority(g, moves, None) {
+        for mv in by_priority(g, moves, None, self.pruning.lva) {
+            if self.pruning.qsee
+                && optional.is_some()
+                && !is_mate_score(window.alpha())
+                && g.loses_exchange(mv, QSEE_MARGIN)
+            {
+                continue;
+            }
             let landing = g.landing(mv);
             if let Some(stand_pat) = optional
                 && !is_mate_score(window.alpha())
@@ -949,7 +1012,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             && !is_mate_score(alpha)
             && !is_mate_score(beta);
         let static_eval = (prunable
-            && ((pruning.rfp && depth <= 6) || (pruning.nmp && depth >= 3)))
+            && ((pruning.rfp && depth <= 6)
+                || (pruning.nmp && depth >= 3)
+                || (pruning.fut && depth <= FUTILITY_DEPTH)))
             .then(|| self.eval(g))
             .filter(|eval| !is_mate_score(*eval));
         if pruning.rfp
@@ -988,9 +1053,32 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 return (if is_mate_score(score) { beta } else { score }, None);
             }
         }
-        let Some(mut moves) = self.ordered(g, entry.and_then(|e| e.best), ply) else {
+        let best = entry.and_then(|e| e.best);
+        // With `fut`: the most a skipped quiet move is taken to score.
+        let futile = static_eval
+            .filter(|_| pruning.fut && depth <= FUTILITY_DEPTH)
+            .map(|eval| eval + FUTILITY_MARGIN * i32::from(depth))
+            .filter(|&bound| bound <= alpha);
+        let moves = if futile.is_some() {
+            g.tactical_moves(&mut || self.expired()).map(|mut moves| {
+                if let Some(best) = best
+                    && !moves.contains(&best)
+                {
+                    moves.push(best);
+                }
+                by_priority(g, moves, best, pruning.lva)
+            })
+        } else {
+            self.ordered(g, best, ply)
+        };
+        let Some(mut moves) = moves else {
             return (0, None);
         };
+        if let Some(bound) = futile
+            && moves.is_empty()
+        {
+            return (bound, None);
+        }
         if reorder.is_some() {
             let all = moves.len();
             moves.retain(|&m| !g.reorders_turn(m));
@@ -1053,6 +1141,8 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     ChildTrial::Reduced(reduction as u8)
                 } else if quiet_late && !g.royal_threatened(side ^ 1) {
                     ChildTrial::Lmr
+                } else if pruning.zw && node.number > 1 && node.window.0 + 1 < node.window.1 {
+                    ChildTrial::Pvs
                 } else {
                     ChildTrial::pvs(PVS, depth, node.window, node.number == 1)
                 };
@@ -1100,9 +1190,12 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 Ok(())
             },
         );
-        let Ok(result) = result else {
+        let Ok(mut result) = result else {
             return (0, None);
         };
+        if let Some(bound) = futile {
+            result.score = result.score.max(bound);
+        }
         if pruning.order
             && result.score >= beta
             && let Some(mv) = result.best_move
@@ -1245,7 +1338,7 @@ fn chu_node_budget_restores_completed_turn_history() {
     let before = game.to_json();
     // Enter the first child, then interrupt before it settles.
     let mut search = new_search(Instant::now(), 10_000, 2, None, JsonPruning::default());
-    let result = search.negamax(&mut game, 2, -MATE - 1, MATE + 1, 0);
+    let result = search.negamax(&mut game.game, 2, -MATE - 1, MATE + 1, 0);
     assert!(search.stopped);
     assert_eq!(search.nodes, 2);
     assert_eq!(result, (0, None));
@@ -1261,9 +1354,9 @@ fn chu_node_budget_restores_completed_turn_history() {
 ))]
 #[test]
 fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
-    use super::chu::{ChuGame, ChuPosition, ChuState};
+    use super::chu::{ChuGame, ChuState};
     use super::{PlacedPiece, WirePosition};
-    let position = ChuPosition::from_wire(&WirePosition {
+    let mut game = ChuGame::from_wire(WirePosition {
         side_to_move: 0,
         pieces: [
             ([1, 12], "ah", 0),
@@ -1283,9 +1376,8 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         state: ChuState::default(),
     })
     .unwrap();
-    let mut game = ChuGame::from_position(position);
     let before = game.to_json();
-    let key = game.key();
+    let key = game.game.key();
     let mut search = new_search(
         Instant::now(),
         10_000,
@@ -1293,7 +1385,10 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         None,
         JsonPruning::default(),
     );
-    assert_eq!(search.negamax(&mut game, 3, 10_000, 10_001, 1).0, 10_000);
+    assert_eq!(
+        search.negamax(&mut game.game, 3, 10_000, 10_001, 1).0,
+        10_000
+    );
     assert!(!search.stopped);
     assert!(search.stats.lmr_reductions > 0);
     assert_eq!(search.stats.lmr_researches, 0);
@@ -1305,7 +1400,8 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
 fn recommended_json_pruning_by_rule() {
     let spec = |rule| JsonPruning::recommended(rule).to_string();
     let all = "poskey,keeptt,order,lmr,rfp,partial";
-    assert_eq!(spec("chushogi"), all);
+    assert_eq!(spec("chushogi"), format!("{all},qrecap,zw,fut,lva,qsee"));
+    assert_eq!(spec("daishogi"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));

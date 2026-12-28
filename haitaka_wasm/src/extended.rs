@@ -10,9 +10,12 @@ use std::sync::{Arc, RwLock};
 use wasm_bindgen::prelude::*;
 
 #[cfg(feature = "chushogi")]
-static MINASE_NNUE: RwLock<Option<Arc<core::MinaseNnue>>> = RwLock::new(None);
+static CHU_NNUE: RwLock<Option<Arc<crate::ChuNnue>>> = RwLock::new(None);
 
-#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+#[cfg(all(
+    not(feature = "chushogi"),
+    any(feature = "classical-nnue", feature = "four-player")
+))]
 static CLASSICAL_NNUE: RwLock<Option<Arc<crate::ClassicalNnue>>> = RwLock::new(None);
 
 fn js(result: Result<String, String>) -> Result<String, JsValue> {
@@ -50,19 +53,18 @@ pub fn search_json(
     node_budget: u32,
 ) -> Result<String, JsValue> {
     #[cfg(feature = "chushogi")]
-    let model = MINASE_NNUE.read().unwrap().clone();
-    #[cfg(feature = "chushogi")]
+    let model = CHU_NNUE.read().unwrap().clone();
+    #[cfg(all(
+        not(feature = "chushogi"),
+        any(feature = "classical-nnue", feature = "four-player")
+    ))]
+    let model = CLASSICAL_NNUE.read().unwrap().clone();
+    #[cfg(any(
+        feature = "chushogi",
+        feature = "classical-nnue",
+        feature = "four-player"
+    ))]
     if let Some(model) = model {
-        return js(core::search_json_with_nnue(
-            position,
-            max_depth,
-            timeout_ms,
-            node_budget,
-            &model,
-        ));
-    }
-    #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
-    if let Some(model) = CLASSICAL_NNUE.read().unwrap().clone() {
         return js(model.search_json(position, max_depth, timeout_ms, node_budget));
     }
     js(core::search_json(
@@ -127,13 +129,16 @@ pub fn json_pruning() -> String {
 #[cfg(feature = "chushogi")]
 #[wasm_bindgen]
 pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
-    let model = core::MinaseNnue::from_bytes(bytes).map_err(|e| JsValue::from_str(&e))?;
-    let format = model.format();
-    *MINASE_NNUE.write().unwrap() = Some(Arc::new(model));
-    Ok(format.into())
+    let model = crate::ChuNnue::from_bytes(bytes).map_err(|e| JsValue::from_str(&e))?;
+    let description = model.description().to_string();
+    *CHU_NNUE.write().unwrap() = Some(Arc::new(model));
+    Ok(description)
 }
 
-#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+#[cfg(all(
+    not(feature = "chushogi"),
+    any(feature = "classical-nnue", feature = "four-player")
+))]
 #[wasm_bindgen]
 pub fn load_nnue(bytes: &[u8]) -> Result<String, JsValue> {
     let model =

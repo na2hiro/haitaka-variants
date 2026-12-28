@@ -1501,6 +1501,9 @@ impl SearchGame for LargeGame {
     fn reducible(&self, mv: LargeMove) -> bool {
         self.prefix().is_none() && !mv.promotion && self.capture_value(mv) == 0
     }
+    fn mover_value(&self, mv: LargeMove) -> i32 {
+        self.position.cells[Pos::index(mv.from).unwrap()].map_or(0, |c| Pos::def(c).value)
+    }
     fn landing(&self, mv: LargeMove) -> Option<[u16; 2]> {
         mv.path.last().copied()
     }

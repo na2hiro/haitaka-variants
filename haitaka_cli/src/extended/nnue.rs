@@ -25,11 +25,11 @@ fn same_side(a: u8, b: u8) -> bool {
 const SOLO: bool = cfg!(feature = "four-player") && !TEAMS;
 #[cfg(not(feature = "four-player"))]
 const CANDIDATE_SEATS: &[u8] = &[0, 1];
-#[cfg(not(any(feature = "shoshogi", feature = "four-player")))]
+#[cfg(not(any(feature = "shoshogi", feature = "chushogi", feature = "four-player")))]
 use haitaka::extended::compiled::Selected;
-#[cfg(feature = "shoshogi")]
+#[cfg(any(feature = "shoshogi", feature = "chushogi"))]
 use haitaka::extended::compiled::v3::{CompiledGame, Selected, start_position_json};
-#[cfg(not(feature = "shoshogi"))]
+#[cfg(not(any(feature = "shoshogi", feature = "chushogi")))]
 use haitaka::extended::compiled::{CompiledGame, start_position_json};
 use haitaka::extended::{JsonPruning, put_kept_table, set_json_pruning, take_kept_table};
 use haitaka_wasm::ClassicalNnue;
@@ -138,14 +138,44 @@ pub fn layout() -> Result<()> {
 }
 
 pub fn load(path: &Path) -> Result<ClassicalNnue> {
-    Ok(load_identified(path)?.0)
+    let (bytes, _) = read_identified(path)?;
+    ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))
 }
 
-fn load_identified(path: &Path) -> Result<(ClassicalNnue, String)> {
+fn read_identified(path: &Path) -> Result<(Vec<u8>, String)> {
     let bytes = fs::read(path).with_context(|| format!("read {}", path.display()))?;
     let digest = format!("{:x}", Sha256::digest(&bytes));
-    let model = ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))?;
-    Ok((model, digest))
+    Ok((bytes, digest))
+}
+
+/// Search with a network, or with the handcrafted evaluation without one.
+macro_rules! search {
+    ($game:expr, $timeout_ms:expr, $nodes:expr, $model:expr) => {
+        match $model {
+            None => $game.search(100, $timeout_ms, $nodes),
+            Some(Player::Small(model)) => $game.search_with_nnue(100, $timeout_ms, $nodes, model),
+            #[cfg(feature = "chushogi")]
+            Some(Player::Minase(model)) => model.search($game.clone(), 100, $timeout_ms, $nodes),
+        }
+        .map_err(|e| anyhow!(e))
+    };
+}
+
+/// A network that can play or label positions.
+#[cfg(not(feature = "chushogi"))]
+enum Player {
+    Small(ClassicalNnue),
+}
+#[cfg(feature = "chushogi")]
+use haitaka_wasm::ChuNnue as Player;
+
+fn load_player(path: &Path) -> Result<(Player, String)> {
+    let (bytes, digest) = read_identified(path)?;
+    #[cfg(feature = "chushogi")]
+    let player = Player::from_bytes(&bytes).map_err(|e| anyhow!(e))?;
+    #[cfg(not(feature = "chushogi"))]
+    let player = Player::Small(ClassicalNnue::from_bytes(&bytes).map_err(|e| anyhow!("{}", e))?);
+    Ok((player, digest))
 }
 
 pub fn evaluate(position: &str, model: Option<&Path>) -> Result<()> {
@@ -327,7 +357,7 @@ fn generate_game(
     args: &GenerateArgs,
     initial: &CompiledGame,
     layout: &Layout,
-    teacher: Option<&ClassicalNnue>,
+    teacher: Option<&Player>,
     index: u32,
     out: &mut impl Write,
 ) -> Result<()> {
@@ -356,12 +386,7 @@ fn generate_game(
     let mut streak = 0;
     let mut stuck = None;
     for ply in 8..args.max_plies {
-        let result = if let Some(model) = teacher {
-            game.search_with_nnue(100, u32::MAX, args.nodes_per_move, model)
-        } else {
-            game.search(100, u32::MAX, args.nodes_per_move)
-        }
-        .map_err(|e| anyhow!(e))?;
+        let result = search!(game, u32::MAX, args.nodes_per_move, teacher)?;
         let Some(mut mv) = result.best_move else {
             stuck = stuck_winner(&game);
             break;
@@ -375,7 +400,7 @@ fn generate_game(
                 && let Some(seat) = game.other_view(|count| rng.random_range(0..count))
             {
                 let nodes = args.nodes_per_move / 2;
-                let view = if let Some(model) = teacher {
+                let view = if let Some(Player::Small(model)) = teacher {
                     game.search_view_with_nnue(seat, nodes, model)
                 } else {
                     game.search_view(seat, nodes)
@@ -448,7 +473,7 @@ fn stuck_winner(_game: &CompiledGame) -> Option<u8> {
 }
 
 pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
-    let teacher = teacher.map(load_identified).transpose()?;
+    let teacher = teacher.map(load_player).transpose()?;
     let layout = Layout::new().map_err(|e| anyhow!(e))?;
     let mut settings = json!({
         "version":1, "layoutHash":layout.feature_hash, "games":args.games,
@@ -549,8 +574,8 @@ fn timed_game(
     mut game: CompiledGame,
     index: u32,
     candidate_side: u8,
-    candidate: &ClassicalNnue,
-    opponent: Option<&ClassicalNnue>,
+    candidate: &Player,
+    opponent: Option<&Player>,
     args: &MatchArgs,
 ) -> Result<MatchGame> {
     let mut plies = 6;
@@ -585,12 +610,7 @@ fn timed_game(
         } else {
             !args.opponent_no_mop_up
         });
-        let result = if let Some(model) = model {
-            game.search_with_nnue(100, timeout, nodes, model)
-        } else {
-            game.search(100, timeout, nodes)
-        }
-        .map_err(|e| anyhow!(e))?;
+        let result = search!(game, timeout, nodes, model)?;
         tables[seat] = take_kept_table();
         let Some(mv) = result.best_move else {
             stuck = stuck_winner(&game);
@@ -641,8 +661,8 @@ pub(super) fn placement_summary(rotations: &[Vec<Option<f64>>]) -> serde_json::V
 
 pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     let (candidate, candidate_hash) =
-        load_identified(candidate.context("nnue-match requires --nnue")?)?;
-    let opponent = args.opponent.as_deref().map(load_identified).transpose()?;
+        load_player(candidate.context("nnue-match requires --nnue")?)?;
+    let opponent = args.opponent.as_deref().map(load_player).transpose()?;
     let mut settings = json!({
         "version":1, "candidateSha256":candidate_hash, "opponentSha256":opponent.as_ref().map(|(_, hash)| hash),
         "pairs":args.pairs, "seed":args.seed, "moveMs":args.move_ms, "maxPlies":args.max_plies,

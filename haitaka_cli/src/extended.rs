@@ -95,7 +95,9 @@ pub fn run(args: JsonArgs) -> Result<()> {
     }
     #[cfg(feature = "chushogi")]
     anyhow::ensure!(
-        args.nnue.is_none() || matches!(args.action, Action::Search),
+        cfg!(feature = "classical-nnue")
+            || args.nnue.is_none()
+            || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
@@ -173,22 +175,20 @@ pub fn run(args: JsonArgs) -> Result<()> {
         Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
-            if let Some(path) = args.nnue {
-                use anyhow::Context;
-                let bytes =
-                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-                let model = MinaseNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))?;
-                return search_json_with_nnue(
+            if let Some(path) = args.nnue.as_deref() {
+                let result = self_match::load_chu(path)?.search_json(
                     &input,
                     args.depth,
                     args.timeout_ms,
                     args.nodes,
-                    &model,
-                )
-                .map(|result| println!("{result}"))
-                .map_err(|e| anyhow!(e));
+                );
+                println!("{}", result.map_err(|e| anyhow!(e))?);
+                return Ok(());
             }
-            #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+            #[cfg(all(
+                not(feature = "chushogi"),
+                any(feature = "classical-nnue", feature = "four-player")
+            ))]
             if let Some(path) = args.nnue.as_deref() {
                 nnue::load(path)?
                     .search_json(&input, args.depth, args.timeout_ms, args.nodes)

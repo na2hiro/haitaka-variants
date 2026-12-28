@@ -967,6 +967,12 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     fn reducible(&self, mv: Self::Move) -> bool {
         self.game.reducible(mv)
     }
+    fn mover_value(&self, mv: Self::Move) -> i32 {
+        self.game.mover_value(mv)
+    }
+    fn loses_exchange(&self, mv: Self::Move, margin: i32) -> bool {
+        self.game.loses_exchange(mv, margin)
+    }
     fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
         self.game.landing(mv)
     }
@@ -1091,6 +1097,8 @@ mod tests {
         use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
         let model = Sentinel(FeatureLayout::new().unwrap());
         #[cfg(feature = "shoshogi")]
+        use compiled::v3 as compiled;
+        #[cfg(feature = "chushogi")]
         use compiled::v3 as compiled;
         let start = compiled::CompiledGame::parse(&compiled::start_position_json()).unwrap();
         let mut rng = StdRng::seed_from_u64(7);
