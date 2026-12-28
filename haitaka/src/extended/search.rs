@@ -150,6 +150,18 @@ impl JsonPruning {
     pub fn recommended(rule: &str) -> Self {
         let paranoid = RECOMMENDED_SINGLES.contains(&rule);
         let quiescence = RECOMMENDED_QUIESCENCE.contains(&rule);
+        if rule == "chushogi" {
+            // Measured on Chu shogi only (see plans/search-pruning/json.md).
+            return Self {
+                partial: true,
+                qrecap: true,
+                zw: true,
+                fut: true,
+                lva: true,
+                qsee: true,
+                ..Self::ALL
+            };
+        }
         if paranoid || quiescence || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
@@ -206,16 +218,15 @@ impl JsonPruning {
 const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "maka-dai-dai", "tenjiku-dai"];
 
 /// Rules where `all` measured not significantly worse than `none` and
-/// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
-/// 200 ms for chushogi; see plans/search-pruning/json.md). They get
-/// `all,partial`; Volleyball also gets `reorder`.
+/// `all,partial` not worse than `all` (paired self-play, 100 ms per move; see
+/// plans/search-pruning/json.md). They get `all,partial`; Volleyball also gets
+/// `reorder`.
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
     "alice",
     "all-in",
     "checker-shogi",
-    "chushogi",
     "cylinder",
     "daishogi",
     "diamond",
@@ -1389,7 +1400,8 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
 fn recommended_json_pruning_by_rule() {
     let spec = |rule| JsonPruning::recommended(rule).to_string();
     let all = "poskey,keeptt,order,lmr,rfp,partial";
-    assert_eq!(spec("chushogi"), all);
+    assert_eq!(spec("chushogi"), format!("{all},qrecap,zw,fut,lva,qsee"));
+    assert_eq!(spec("daishogi"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
