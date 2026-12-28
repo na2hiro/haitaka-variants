@@ -3308,13 +3308,15 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         nodes
     }
 }
+/// A square of a Speed shogi walk and the index of the one before it.
+type SpeedStep = ([u16; 2], Option<usize>);
 /// Speed shogi turns for search. A piece may keep stepping to empty squares
 /// for as long as it likes, so a search that spends one ply per step can
 /// always push the opponent's reply past its horizon and never passes. The
 /// search therefore sees a whole turn as one move: a turn-ending first step
 /// (capture, promotion or drop), or `from` → `[end, end]`, which walks the
 /// piece through quiet steps to `end` and passes. Only search uses these
-/// moves; `root_move` turns one back into the first step of a shortest walk.
+/// moves; `root_turn` turns one back into the steps of a shortest walk.
 impl<R: ClassicalRule> ClassicalGame<R> {
     fn speed_turn_end(mv: ClassicalMove<R>) -> Option<[u16; 2]> {
         match mv {
@@ -3350,18 +3352,20 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         visited
     }
-    /// The squares where a turn may end after the quiet first `steps` of one
-    /// piece, each with the first step of a shortest walk there.
+    /// The squares the quiet first `steps` of one piece lead to, each with the
+    /// index of the square before it on a shortest walk, and the indices of
+    /// those where the turn may end.
     fn speed_ends(
         &self,
         steps: &[(ClassicalMove<R>, Position<R>)],
         stop: &mut dyn FnMut() -> bool,
-    ) -> Option<Vec<([u16; 2], [u16; 2])>> {
+    ) -> Option<(Vec<SpeedStep>, Vec<usize>)> {
         let mut seen = self.speed_visited();
         if let Some((ClassicalMove::Move { from, .. }, _)) = steps.first() {
             // Walking back to the start square would only pass the turn.
             seen.insert(Position::<R>::idx(*from));
         }
+        let mut walked = Vec::with_capacity(16);
         let mut queue = std::collections::VecDeque::with_capacity(16);
         for (mv, next) in steps {
             let to = mv.destination();
@@ -3369,26 +3373,27 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                 continue;
             }
             seen.insert(Position::<R>::idx(to));
-            queue.push_back((next.clone(), to));
+            queue.push_back((next.clone(), walked.len()));
+            walked.push((to, None));
         }
         let mut ends = Vec::new();
-        while let Some((position, first)) = queue.pop_front() {
-            let here = R::special(&position.state).moving.unwrap();
+        while let Some((position, here)) = queue.pop_front() {
             for mv in position.classical_moves(usize::MAX, stop)? {
                 match mv {
-                    ClassicalMove::Pass { .. } => ends.push((here, first)),
+                    ClassicalMove::Pass { .. } => ends.push(here),
                     ClassicalMove::Move { path, .. } => {
                         let to = Position::<R>::idx(path[0]);
                         if !seen.contains(to) {
                             seen.insert(to);
-                            queue.push_back((position.classical_apply(mv), first));
+                            queue.push_back((position.classical_apply(mv), walked.len()));
+                            walked.push((path[0], Some(here)));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        Some(ends)
+        Some((walked, ends))
     }
     fn speed_turns(
         &self,
@@ -3415,17 +3420,18 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         steps.sort_by_key(|(m, _)| source(m));
         for group in steps.chunk_by(|(a, _), (b, _)| source(a) == source(b)) {
             let from = source(&group[0].0);
-            for (end, _) in self.speed_ends(group, stop)? {
-                out.push(Self::speed_turn(from, end));
+            let (walked, ends) = self.speed_ends(group, stop)?;
+            for end in ends {
+                out.push(Self::speed_turn(from, walked[end].0));
             }
         }
         out.truncate(limit);
         Some(out)
     }
-    /// The first step of the walk a search turn stands for.
-    fn speed_first_step(&self, mv: ClassicalMove<R>) -> ClassicalMove<R> {
+    /// The steps of the walk a search turn stands for, and the pass that ends it.
+    fn speed_walk(&self, mv: ClassicalMove<R>) -> Vec<ClassicalMove<R>> {
         let (Some(end), ClassicalMove::Move { from, .. }) = (Self::speed_turn_end(mv), mv) else {
-            return mv;
+            return vec![mv];
         };
         let current = self.current();
         let steps: Vec<_> = self
@@ -3436,14 +3442,18 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             .map(|m| (m, current.classical_apply(m)))
             .filter(|(_, next)| next.continuing_speed())
             .collect();
-        let first = self
-            .speed_ends(&steps, &mut || false)
-            .unwrap()
-            .into_iter()
-            .find(|&(e, _)| e == end)
-            .map(|(_, first)| first)
-            .expect("speed turn ends on a reachable square");
-        ClassicalMove::board(from, Path::one(first), false)
+        let (walked, ends) = self.speed_ends(&steps, &mut || false).unwrap();
+        let mut at = ends.into_iter().find(|&i| walked[i].0 == end);
+        assert!(at.is_some(), "speed turn ends on a reachable square");
+        let mut turn = vec![ClassicalMove::Pass { schema_version: 3 }];
+        while let Some(i) = at {
+            let (to, previous) = walked[i];
+            let source = previous.map_or(from, |i| walked[i].0);
+            turn.push(ClassicalMove::board(source, Path::one(to), false));
+            at = previous;
+        }
+        turn.reverse();
+        turn
     }
 }
 impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
@@ -3498,8 +3508,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         }
         self.paths(limit, stop)
     }
-    fn root_move(&self, mv: Self::Move) -> Self::Move {
-        self.speed_first_step(mv)
+    fn root_turn(&self, mv: Self::Move) -> Vec<Self::Move> {
+        self.speed_walk(mv)
     }
     fn turn_previous(&self) -> Option<u32> {
         self.previous_action().map(Self::action_order)

@@ -311,6 +311,7 @@ fn to_v2_result(r: SearchResult<ChuMove>) -> SearchResult<PathMove> {
     SearchResult {
         schema_version: 2,
         best_move: r.best_move.map(to_v2_move),
+        best_turn: r.best_turn.into_iter().map(to_v2_move).collect(),
         completed_depth: r.completed_depth,
         timed_out: r.timed_out,
         node_limit_reached: r.node_limit_reached,

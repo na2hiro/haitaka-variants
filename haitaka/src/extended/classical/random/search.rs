@@ -891,6 +891,7 @@ pub(in super::super) fn search<R: ClassicalRule, E: Evaluator>(
     Ok(SearchResult {
         schema_version: 3,
         best_move,
+        best_turn: vec![],
         completed_depth: found.depth,
         timed_out: search.stopped && search.nodes < search.limit,
         node_limit_reached: search.nodes >= search.limit,

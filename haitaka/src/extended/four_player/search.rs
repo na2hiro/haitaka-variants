@@ -533,6 +533,7 @@ fn max_n(
     Ok(SearchResult {
         schema_version: 3,
         best_move,
+        best_turn: vec![],
         completed_depth,
         timed_out: search.timed_out,
         node_limit_reached: search.nodes >= search.budget,
