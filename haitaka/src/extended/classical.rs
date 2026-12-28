@@ -78,7 +78,9 @@ pub enum Freeze {
     SameKind,
 }
 
-pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + Ord + 'static {
+pub trait ClassicalRule:
+    CaptureRoyalRule<Placement = ClassicalPiece> + Copy + Ord + 'static
+{
     const NAME: &'static str;
     const FORCED: bool;
     const CHECK: bool;
@@ -120,6 +122,8 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     fn set_effect_loser(_state: &mut Self::State, _loser: Option<u8>) {}
     const FREEZE: Freeze = Freeze::None;
     const RENSA: bool = false;
+    /// Drops go only to squares that a friendly piece reaches.
+    const SEEN_DROPS: bool = false;
     const CHECKER: bool = false;
     const ROYAL_CAPTURE_PRIORITY: bool = false;
     const BITBOARD_MOVEGEN: bool = false;
@@ -133,6 +137,8 @@ pub trait ClassicalRule: CaptureRoyalRule<Placement = ClassicalPiece> + Copy + O
     /// Numbered king-moving pieces that capture in a ring; see `numbers`.
     const NUMBERS: Option<&'static numbers::NumberTables<<Self::Geometry as BoardGeometry>::Bits>> =
         None;
+    /// A move names a piece; its landing square is uniformly random.
+    const RANDOM_DESTINATION: bool = false;
 
     fn forbidden_return(_state: &Self::State) -> Option<[[u16; 2]; 2]> {
         None
@@ -357,10 +363,10 @@ pub use special::*;
 include!("classical/defs.rs");
 #[cfg(feature = "shoshogi")]
 include!("classical/sho.rs");
-#[cfg(test)]
-mod mop_up_tests;
 #[cfg(feature = "additional-rules")]
 mod additional;
+#[cfg(test)]
+mod mop_up_tests;
 #[cfg(feature = "additional-rules")]
 pub use additional::*;
 #[cfg(any(
@@ -443,6 +449,8 @@ mod small_flip;
     feature = "kyoto-minishogi"
 ))]
 use small_flip::*;
+mod hasami;
+mod hybrid;
 #[cfg(any(
     feature = "kanashibari",
     feature = "madrasi",
@@ -454,12 +462,18 @@ use small_flip::*;
     feature = "checker-shogi",
 ))]
 pub mod movement;
-mod hasami;
-mod hybrid;
 pub use hybrid::{ChessPromotion, ChessState, ShogiVsChess, ShogiVsGo};
+#[cfg(any(feature = "random-shogi", feature = "gorimuchu"))]
+mod compact;
+#[cfg(any(feature = "random-shogi", feature = "gorimuchu"))]
+mod compact_net;
+#[cfg(feature = "gorimuchu")]
+pub mod fog;
 mod multi_turn;
 mod numbers;
 mod piece_control;
+#[cfg(feature = "random-shogi")]
+pub mod random;
 mod shogitter;
 mod xiangqi;
 
@@ -1203,9 +1217,13 @@ impl<R: ClassicalRule> Position<R> {
             (tx as isize - fx as isize) * sign,
             (ty as isize - fy as isize) * sign,
         );
-        if (R::WRAP_ROYAL_FILES && def.royal && def.steps.iter().any(|&(dx, dy)| {
-            R::step_destination(c.piece, from, dx * sign, dy * sign) == Some(to)
-        })) || def.steps.contains(&(x, y)) {
+        if (R::WRAP_ROYAL_FILES
+            && def.royal
+            && def.steps.iter().any(|&(dx, dy)| {
+                R::step_destination(c.piece, from, dx * sign, dy * sign) == Some(to)
+            }))
+            || def.steps.contains(&(x, y))
+        {
             return true;
         }
         for &(dx, dy) in def.rays {
@@ -2244,7 +2262,7 @@ impl<R: ClassicalRule> Position<R> {
         if R::SQUEEZE {
             drop_mask = drop_mask.intersection(R::squeeze_mask(self.border()));
         }
-        if R::RENSA {
+        if R::RENSA || R::SEEN_DROPS {
             let atoms = R::atoms().unwrap();
             let mut squares = friends;
             let mut support = <R::Geometry as BoardGeometry>::Bits::EMPTY;
@@ -2347,8 +2365,8 @@ impl<R: ClassicalRule> Position<R> {
             } else {
                 targets.clear();
                 if !R::MOVE_EFFECTS.is_empty() {
-                    scratch.epoxy_group = matches!(R::MOVE_EFFECTS, [MoveEffect::Epoxy])
-                        .then(|| self.epoxied(from));
+                    scratch.epoxy_group =
+                        matches!(R::MOVE_EFFECTS, [MoveEffect::Epoxy]).then(|| self.epoxied(from));
                     self.effect_targets::<TACTICAL>(from, c, scratch.epoxy_group, &mut targets);
                 } else {
                     self.geometric_targets_into(from, c, false, &mut targets);
@@ -2716,6 +2734,16 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         timeout_ms: u32,
         node_budget: u32,
     ) -> Result<SearchResult<ClassicalMove<R>>, String> {
+        #[cfg(feature = "random-shogi")]
+        if R::RANDOM_DESTINATION {
+            return random::search(
+                self,
+                &random::Handcrafted,
+                max_depth,
+                timeout_ms,
+                node_budget,
+            );
+        }
         search::search_position(self, max_depth, timeout_ms, node_budget, None)
     }
 
@@ -3491,8 +3519,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             && self.current().cells[Position::<R>::idx(from)].is_some_and(|c| {
                 (R::SPECIAL == Special::Hanno && c.piece == PieceId(14))
                     || ((R::KOKOSE || R::ALL_IN) && c.color != self.current().side)
-            })
-        {
+            }) {
             -1
         } else {
             1
@@ -3714,6 +3741,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     feature = "minishogi-3d",
     feature = "kerorinmura",
     feature = "medamagaeru",
+    feature = "random-shogi",
+    feature = "gorimuchu",
 ))]
 pub mod compiled {
     use super::*;
@@ -3897,6 +3926,10 @@ pub mod compiled {
     pub type Selected = numbers::Kerorinmura;
     #[cfg(feature = "medamagaeru")]
     pub type Selected = numbers::Medamagaeru;
+    #[cfg(feature = "random-shogi")]
+    pub type Selected = random::RandomShogi;
+    #[cfg(feature = "gorimuchu")]
+    pub type Selected = fog::Gorimuchu;
 
     pub type CompiledGame = ClassicalGame<Selected>;
     pub const PROTOCOL: &str = super::PROTOCOL;
@@ -3938,6 +3971,9 @@ pub mod compiled {
         node_budget: u32,
     ) -> Result<String, String> {
         let mut game = CompiledGame::parse(json)?;
+        #[cfg(feature = "random-shogi")]
+        return game.search(max_depth, timeout_ms, node_budget)?.to_json();
+        #[cfg(not(feature = "random-shogi"))]
         search::search_json(&mut game, max_depth, timeout_ms, node_budget)
     }
 }

@@ -1026,6 +1026,8 @@ fn default_rule_id(ruleset: &str) -> u32 {
         "minishogi-3d" => 170,
         "kerorinmura" => 120,
         "medamagaeru" => 121,
+        "random-shogi" => 107,
+        "gorimuchu" => 178,
         _ => 0,
     }
 }
@@ -1111,6 +1113,8 @@ fn inferred_package_feature(ruleset: &str) -> Option<&'static str> {
         "minishogi-3d" => Some("minishogi-3d"),
         "kerorinmura" => Some("kerorinmura"),
         "medamagaeru" => Some("medamagaeru"),
+        "random-shogi" => Some("random-shogi"),
+        "gorimuchu" => Some("gorimuchu"),
         _ => None,
     }
 }

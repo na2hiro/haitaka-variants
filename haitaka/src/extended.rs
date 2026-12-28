@@ -611,7 +611,11 @@ impl<R: CaptureRoyalRule> Position<R> {
                         R::Placement::make(
                             Self::at(i),
                             Self::def(c).id,
-                            if R::NEUTRAL_PIECE == Some(c.piece) { 9 } else { c.color },
+                            if R::NEUTRAL_PIECE == Some(c.piece) {
+                                9
+                            } else {
+                                c.color
+                            },
                             R::origin(c.piece),
                         )
                     })
@@ -1339,6 +1343,8 @@ pub mod classical;
     feature = "minishogi-3d",
     feature = "kerorinmura",
     feature = "medamagaeru",
+    feature = "random-shogi",
+    feature = "gorimuchu",
 ))]
 pub use classical::compiled;
 
