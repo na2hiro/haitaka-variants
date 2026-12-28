@@ -1254,6 +1254,13 @@ pub fn search_json(
 pub use classical::chu;
 #[cfg(feature = "chushogi")]
 pub use classical::chu as compiled;
+#[cfg(feature = "quantum")]
+pub mod quantum;
+#[cfg(feature = "quantum")]
+pub mod compiled {
+    pub use super::quantum::QGame as CompiledGame;
+    pub use super::quantum::*;
+}
 /// Shoshogi keeps its JSON v1 API, served by the classical engine.
 #[cfg(feature = "shoshogi")]
 pub use classical::sho_v1 as compiled;

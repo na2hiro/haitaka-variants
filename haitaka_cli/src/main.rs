@@ -6134,6 +6134,8 @@ mod tests {
 
 #[cfg(feature = "extended-json")]
 mod extended;
+#[cfg(feature = "quantum")]
+mod extended_quantum;
 fn default_startpos() -> String {
     #[cfg(feature = "extended-json")]
     {
