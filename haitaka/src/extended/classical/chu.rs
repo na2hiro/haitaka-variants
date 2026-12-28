@@ -30,6 +30,7 @@ impl CaptureRoyalRule for Chushogi {
     const INVENTORY: &'static [usize] = CHU_INVENTORY;
     const PROMOTION_RANKS: usize = 4;
     const CACHE_ROYALS: bool = true;
+    const OPEN_REACH: bool = true;
     fn initial() -> Vec<ClassicalPiece> {
         INITIAL
             .iter()

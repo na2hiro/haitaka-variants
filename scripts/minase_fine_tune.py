@@ -161,6 +161,7 @@ def main():
     ap.add_argument("--save-every", type=int, default=1000)
     ap.add_argument("--max-abs-score", type=int, default=12000)
     ap.add_argument("--quiet", action="store_true", help="drop positions where the played move captures")
+    ap.add_argument("--only", help="comma-separated parameters to train (default: all)")
     ap.add_argument("--seed", type=int, default=1)
     args = ap.parse_args()
     raw = Path(args.net).read_bytes()
@@ -179,6 +180,9 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "args.json").write_text(json.dumps(vars(args), indent=1))
+    if args.only:
+        for name, p in net.named_parameters():
+            p.requires_grad_(name in args.only.split(","))
     optimizer = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999))
     schedule = torch.optim.lr_scheduler.LambdaLR(
         optimizer, lambda s: min(1, (s + 1) / 100) * (0.05 + 0.95 * (1 + math.cos(math.pi * s / args.steps)) / 2))

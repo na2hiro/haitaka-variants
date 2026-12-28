@@ -1,6 +1,6 @@
 //! Tatara LayerStack with the Minase 256x16x32 A/P features and one PSQT bucket.
 //! Format reference: https://github.com/stepney141/minase/tree/v3.0.1/crates/minase/src/eval/nnue
-use super::{Accumulator, FEATURES, Model};
+use super::{Accumulator, FEATURES, Model, check_hidden};
 
 const WIDTH: usize = 256;
 const VERSION: u32 = 0x7af3_2f21;
@@ -8,7 +8,7 @@ const FC_HASH: u32 = 0x6333_714e;
 const ARCH_SUFFIX: &str = "(Friend)[13680->256x2],PSQT=1,Network=AffineTransform[1<-32](ClippedReLU[32](AffineTransform[32<-30](SqrClippedReLU[30](AffineTransform[16<-512](InputSlice[512(0:512)]))))),fv_scale=";
 
 pub(super) struct LayerStack {
-    bias: [i32; WIDTH],
+    bias: [i16; WIDTH],
     weights: Box<[[i16; WIDTH]]>,
     psqt: Box<[i32]>,
     l1_bias: [i32; 16],
@@ -111,7 +111,7 @@ impl LayerStack {
             }
         }
         Ok(Self {
-            bias,
+            bias: check_hidden(&bias, &weights)?,
             weights: weights.into_boxed_slice(),
             psqt,
             l1_bias,
@@ -126,7 +126,7 @@ impl LayerStack {
 }
 
 impl Model<WIDTH> for LayerStack {
-    fn bias(&self) -> [i32; WIDTH] {
+    fn bias(&self) -> [i16; WIDTH] {
         self.bias
     }
 
@@ -199,10 +199,7 @@ pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, count: usize) -> Result<&'a [u8], &'static str> {
-        let (head, tail) = self
-            .0
-            .split_at_checked(count)
-            .ok_or("truncated file")?;
+        let (head, tail) = self.0.split_at_checked(count).ok_or("truncated file")?;
         self.0 = tail;
         Ok(head)
     }
