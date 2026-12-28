@@ -1551,3 +1551,32 @@ fn recommended_json_pruning_by_rule() {
     assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("taikyoku"), "none");
 }
+
+/// A short game with every option on: the test builds of the engines compare
+/// each generated list, key and accumulator with its reference.
+#[test]
+#[cfg(any(
+    feature = "torishogi",
+    feature = "washogi",
+    feature = "heian-dai",
+    feature = "daishogi",
+    feature = "shoshogi",
+    feature = "tenjiku-dai",
+    feature = "dai-dai",
+    feature = "maka-dai-dai",
+    feature = "taishogi",
+    feature = "taikyoku"
+))]
+fn every_option_plays_a_legal_game() {
+    use crate::extended::compiled;
+    let spec = "all,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see";
+    set_json_pruning(JsonPruning::parse(spec).unwrap());
+    let mut game = compiled::start_position_json();
+    for _ in 0..12 {
+        let found = compiled::search_json(&game, 4, 60_000, 400).unwrap();
+        let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+        let mv = found["bestMove"].to_string();
+        game = compiled::apply_move_json(&game, &mv).unwrap();
+    }
+    set_json_pruning(JsonPruning::default());
+}
