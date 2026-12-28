@@ -93,6 +93,12 @@ pub struct JsonPruning {
     /// Quiescence skips a capture that gives a piece for a cheaper one on a
     /// protected square (lion rules). Not in `all`.
     pub qsee: bool,
+    /// Late move pruning: up to depth 4, skip quiet moves other than the best
+    /// and killer moves once enough moves were searched. Not in `all`.
+    pub lmp: bool,
+    /// `qsee` in the main search near the leaves: skip captures that lose the
+    /// exchange (lion rules). Not in `all`.
+    pub see: bool,
 }
 
 /// Slack of `qdelta` for what a capture gains beyond the captured pieces.
@@ -102,11 +108,18 @@ const FUTILITY_DEPTH: u8 = 2;
 const FUTILITY_MARGIN: i32 = 300;
 /// `qsee` keeps captures that lose less than this.
 const QSEE_MARGIN: i32 = 50;
+/// `lmp` acts up to this depth, after this many moves at depth 1, and twice as
+/// many for every further depth.
+const LMP_DEPTH: u8 = 4;
+const LMP_MOVES: u32 = 16;
+/// `see` acts up to this depth and keeps captures that lose less than
+/// `QSEE_MARGIN` per depth.
+const SEE_DEPTH: u8 = 3;
 
 impl JsonPruning {
-    pub const NAMES: [&'static str; 15] = [
+    pub const NAMES: [&'static str; 17] = [
         "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder", "paranoid",
-        "qdelta", "qrecap", "zw", "fut", "lva", "qsee",
+        "qdelta", "qrecap", "zw", "fut", "lva", "qsee", "lmp", "see",
     ];
     pub const ALL: Self = Self {
         poskey: true,
@@ -124,6 +137,8 @@ impl JsonPruning {
         fut: false,
         lva: false,
         qsee: false,
+        lmp: false,
+        see: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -142,6 +157,8 @@ impl JsonPruning {
             "fut" => &mut self.fut,
             "lva" => &mut self.lva,
             "qsee" => &mut self.qsee,
+            "lmp" => &mut self.lmp,
+            "see" => &mut self.see,
             _ => return None,
         })
     }
@@ -159,6 +176,9 @@ impl JsonPruning {
                 fut: true,
                 lva: true,
                 qsee: true,
+                nmp: true,
+                lmp: true,
+                see: true,
                 ..Self::ALL
             };
         }
@@ -800,6 +820,11 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
     }
+    fn is_killer(&self, mv: M, ply: i32) -> bool {
+        self.killers
+            .get(ply as usize)
+            .is_some_and(|k| k.contains(&Some(mv)))
+    }
     fn set_check(&mut self, ply: i32, check: Option<bool>) {
         let ply = ply as usize;
         if self.checks.len() <= ply {
@@ -1165,6 +1190,11 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             && !is_mate_score(alpha)
             && !is_mate_score(beta)
             && !g.royal_threatened(side);
+        // The number of searched moves after which quiet moves are skipped.
+        let late = (pruning.lmp && prunable && depth <= LMP_DEPTH && futile.is_none())
+            .then(|| LMP_MOVES << (depth - 1));
+        let skip_losing = pruning.see && prunable && depth <= SEE_DEPTH;
+        let (mut searched, mut skipped) = (0u32, false);
         let mut hash_move = first;
         let mut generated = first.is_none();
         let mut moves = moves.into_iter();
@@ -1172,15 +1202,29 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             &mut (&mut *self, &mut *g),
             |(search, g)| {
                 if let Some(mv) = hash_move.take() {
+                    searched += 1;
                     return Ok(Some(mv));
                 }
                 if !generated {
                     generated = true;
                     moves = search.ordered(&**g, first, ply).ok_or(())?.into_iter();
-                    let skipped = moves.next();
-                    debug_assert!(skipped == first);
+                    let repeated = moves.next();
+                    debug_assert!(repeated == first);
                 }
-                Ok(moves.next())
+                let next = moves.find(|&mv| {
+                    let skip = searched > 0
+                        && Some(mv) != best
+                        && ((late.is_some_and(|late| searched >= late)
+                            && g.reducible(mv)
+                            && !search.is_killer(mv, ply))
+                            || (skip_losing
+                                && g.capture_value(mv) != 0
+                                && g.loses_exchange(mv, QSEE_MARGIN * i32::from(depth))));
+                    skipped |= skip;
+                    !skip
+                });
+                searched += u32::from(next.is_some());
+                Ok(next)
             },
             (alpha, beta),
             -MATE - 1,
@@ -1196,10 +1240,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     && node.number > 1 + u32::from(pv_node)
                     && entry.is_none_or(|entry| entry.best != Some(mv))
                     && g.reducible(mv);
-                let killer = search
-                    .killers
-                    .get(ply as usize)
-                    .is_some_and(|k| k.contains(&Some(mv)));
+                let killer = search.is_killer(mv, ply);
                 g.push(mv);
                 let same_side = G::MAY_KEEP_SIDE && g.side() == side;
                 // A turn of several actions may keep the side to move.
@@ -1270,6 +1311,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         };
         if let Some(bound) = futile {
             result.score = result.score.max(bound);
+        }
+        if skipped && result.score < alpha && is_mate_score(result.score) {
+            // A skipped move may still escape the mate.
+            result.score = alpha;
         }
         if pruning.order
             && result.score >= beta
@@ -1475,7 +1520,10 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
 fn recommended_json_pruning_by_rule() {
     let spec = |rule| JsonPruning::recommended(rule).to_string();
     let all = "poskey,keeptt,order,lmr,rfp,partial";
-    assert_eq!(spec("chushogi"), format!("{all},qrecap,zw,fut,lva,qsee"));
+    assert_eq!(
+        spec("chushogi"),
+        "poskey,keeptt,order,lmr,rfp,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see"
+    );
     assert_eq!(spec("daishogi"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
