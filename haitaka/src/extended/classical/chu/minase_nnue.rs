@@ -505,6 +505,12 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     fn royal_threatened(&self, side: u8) -> bool {
         self.game.royal_threatened(side)
     }
+    fn mover_value(&self, mv: Self::Move) -> i32 {
+        self.game.mover_value(mv)
+    }
+    fn loses_exchange(&self, mv: Self::Move, margin: i32) -> bool {
+        self.game.loses_exchange(mv, margin)
+    }
     fn landing(&self, mv: ChuMove) -> Option<[u16; 2]> {
         self.game.landing(mv)
     }

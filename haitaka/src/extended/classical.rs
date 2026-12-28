@@ -3624,6 +3624,39 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     fn promotion(mv: Self::Move) -> bool {
         mv.promotes()
     }
+    fn mover_value(&self, mv: Self::Move) -> i32 {
+        let ClassicalMove::Move { from, .. } = mv else {
+            return 0;
+        };
+        self.current().cells[Position::<R>::idx(from)].map_or(0, |c| Position::<R>::def(c).value)
+    }
+    fn loses_exchange(&self, mv: Self::Move, margin: i32) -> bool {
+        if !R::LION {
+            return false;
+        }
+        let ClassicalMove::Move {
+            from,
+            path,
+            promotion: false,
+            ..
+        } = mv
+        else {
+            return false;
+        };
+        let &[to] = &path[..] else {
+            return false;
+        };
+        let position = self.current();
+        let (from, to) = (Position::<R>::idx(from), Position::<R>::idx(to));
+        let (Some(mover), Some(victim)) = (position.cells[from], position.cells[to]) else {
+            return false;
+        };
+        let (mover, victim) = (Position::<R>::def(mover), Position::<R>::def(victim));
+        !mover.royal
+            && !victim.royal
+            && victim.value + margin < mover.value
+            && position.protected_classical_lion(to, position.side, from)
+    }
     fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
         match mv {
             ClassicalMove::Move { path, .. } if R::LION => path.last().copied(),
