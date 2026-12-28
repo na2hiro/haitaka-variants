@@ -5,7 +5,7 @@
 採用仕様は将棋ったーの `chushogi.ts`、駒定義、Chu成り・Shishi捕獲制御。
 
 将棋ったーの[中将棋](https://shogitter.com/rule/48)で「相手」を「将棋ったーAI」にすると対局できる。
-既定のモデルは「Minase NNUE (v2.6.0)」。将棋ったーのバージョン付きURLから重みを取得して探索に使う。
+既定のモデルは「Minase NNUE (v3.7.0) 追加学習 v1.1」（v3.7.0 の出力層と駒・位置ごとの点数を学習し直したもの）。将棋ったーのバージョン付きURLから重みを取得して探索に使う。
 「設定」→「モデル」で手書きの「選択肢評価」に切り替えられる。
 
 ## 駒・盤面・勝敗
@@ -136,7 +136,8 @@ WASM の読み込みが成功すると、v3 は `minase-layer-stack`、DSA1 は 
 ### 学習データの生成
 
 `chushogi,classical-nnue` でビルドすると、`json nnue-generate --nnue <Minase のネット>` で自己対局の学習データを作れる。
-`scripts/minase_fine_tune.py` は、そのデータで Minase v2.6 形式のネットを追加学習する。
+`scripts/minase_fine_tune.py` は、そのデータで Minase v2.6 形式のネットを追加学習する（`--only` で学習する重みを選ぶ。出力層と駒・位置ごとの点数だけの学習が強くなった）。
+`scripts/minase_convert.py` で `DSA1` 形式と相互に変換できる。
 派生したネットを配布するときは Minase の CC BY 4.0 の表示が要る。
 
 ## ネイティブ CLI の USI

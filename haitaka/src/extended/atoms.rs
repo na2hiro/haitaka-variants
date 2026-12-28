@@ -157,6 +157,11 @@ impl<B: SquareSet> SandwichRays<B> {
 pub struct Atoms<G: BoardGeometry> {
     /// `steps[(piece * 2 + color) * SQUARES + square]`.
     steps: Vec<G::Bits>,
+    /// The same with the rays of an empty board; only for flat lion rules.
+    open: Vec<G::Bits>,
+    /// `open_sources[color * SQUARES + to]`: every square from which some
+    /// piece of `color` reaches `to` on an empty board. Kept with `open`.
+    open_sources: Vec<G::Bits>,
     /// Reverse step masks, unioned across kinds, indexed by defender color.
     #[cfg_attr(not(feature = "classical-rules"), allow(dead_code))]
     step_sources: Vec<G::Bits>,
@@ -331,7 +336,41 @@ impl<G: BoardGeometry> Atoms<G> {
                 }
             }
         }
+        let mut open = Vec::new();
+        if R::OPEN_REACH {
+            open.clone_from(&steps);
+            for (i, set) in open.iter_mut().enumerate() {
+                for ray in &rays[i / squares] {
+                    let mut at = i % squares;
+                    let (dx, dy) = vectors[ray.direction as usize];
+                    let mut left = if ray.limit == 0 {
+                        usize::MAX
+                    } else {
+                        ray.limit as usize
+                    };
+                    while left > 0
+                        && let Some(next) = G::offset(at, dx, dy)
+                    {
+                        set.insert(next);
+                        at = next;
+                        left -= 1;
+                    }
+                }
+            }
+        }
+        let mut open_sources = Vec::new();
+        if R::OPEN_REACH {
+            open_sources.resize(2 * squares, G::Bits::EMPTY);
+            for (i, &set) in open.iter().enumerate() {
+                let mut set = set;
+                while let Some(to) = set.pop_first() {
+                    open_sources[i / squares % 2 * squares + to].insert(i % squares);
+                }
+            }
+        }
         Self {
+            open,
+            open_sources,
             topology,
             step_sources,
             sandwich_rays: R::PREPARE_SANDWICH_RAYS.then(SandwichRays::build::<G>),
@@ -639,6 +678,44 @@ impl<G: BoardGeometry> Atoms<G> {
         let mut set = self.steps[slot * G::SQUARES + from];
         for &ray in &self.rays[slot] {
             set = set.union(self.slide(ray, from, occupied));
+        }
+        set
+    }
+
+    /// Squares from which a piece of `color` may reach one of `targets`,
+    /// blocked or not.
+    pub fn sources(&self, color: u8, mut targets: G::Bits) -> G::Bits {
+        let mut found = G::Bits::EMPTY;
+        while let Some(to) = targets.pop_first() {
+            found = found.union(self.open_sources[color as usize * G::SQUARES + to]);
+        }
+        found
+    }
+
+    /// `attacks` restricted to `allowed`. With `open`, a piece or ray that
+    /// cannot reach `allowed` on an empty board is skipped.
+    #[inline]
+    pub fn attacks_within(
+        &self,
+        piece: PieceId,
+        color: u8,
+        from: usize,
+        occupied: G::Bits,
+        allowed: G::Bits,
+    ) -> G::Bits {
+        let slot = Self::slot(piece, color);
+        let index = slot * G::SQUARES + from;
+        if let Some(open) = self.open.get(index)
+            && open.intersection(allowed) == G::Bits::EMPTY
+        {
+            return G::Bits::EMPTY;
+        }
+        let mut set = self.steps[index].intersection(allowed);
+        for &ray in &self.rays[slot] {
+            let line = self.full[ray.direction as usize * G::SQUARES + from];
+            if line.intersection(allowed) != G::Bits::EMPTY {
+                set = set.union(self.slide(ray, from, occupied).intersection(allowed));
+            }
         }
         set
     }

@@ -409,15 +409,25 @@ fn speed_search_moves_are_whole_turns() {
         SearchGame::push(&mut after, turn);
         assert_eq!(after.current().side, 1, "{turn:?}");
         assert!(!after.current().special_threatened(0), "{turn:?}");
-        // The reported first step is a legal action leading towards the end.
-        let step = SearchGame::root_move(&game, turn);
-        assert!(game.moves().contains(&step), "{turn:?} -> {step:?}");
+        // The reported steps are legal actions that end the same turn.
+        let steps = SearchGame::root_turn(&game, turn);
+        let mut walked = ClassicalGame::<Speed>::parse(&game.to_json()).unwrap();
+        let mut squares = vec![];
+        for &step in &steps {
+            assert_eq!(walked.current().side, 0, "{turn:?} -> {steps:?}");
+            walked.play(step).unwrap();
+            if let ClassicalMove::Move { .. } = step {
+                assert!(!squares.contains(&step.destination()), "{steps:?}");
+                squares.push(step.destination());
+            }
+        }
+        assert_eq!(walked.current(), after.current(), "{turn:?} -> {steps:?}");
     }
 }
 
 /// Two walks to the same square leave different squares to walk on to, so a
 /// table entry kept (`keeptt`) from one must not answer for the other: its
-/// best move can be a turn that `root_move` cannot find a walk for.
+/// best move can be a turn that `root_turn` cannot find a walk for.
 #[test]
 fn speed_position_key_separates_walks() {
     let pieces = [([5, 9], "ah", 0), ([5, 1], "ah", 1), ([5, 8], "ae", 0)];
@@ -447,7 +457,7 @@ fn speed_position_key_separates_walks() {
 
 /// The table kept from one walk must not answer a search after another: here
 /// the best turn of the first walk ends on a square the second one has left,
-/// and `root_move` found no walk there.
+/// and `root_turn` found no walk there.
 #[test]
 fn speed_kept_table_returns_reachable_turns() {
     use crate::extended::search::{JsonPruning, set_json_pruning, take_kept_table};
@@ -486,7 +496,16 @@ fn speed_search_passes_within_a_few_steps() {
             break;
         }
         let side = game.current().side;
-        let best = game.search(100, u32::MAX, 3000).unwrap().best_move.unwrap();
+        let result = game.search(100, u32::MAX, 3000).unwrap();
+        let best = result.best_move.unwrap();
+        // The whole turn ends without another search.
+        let mut turn = ClassicalGame::<Speed>::parse(&game.to_json()).unwrap();
+        assert!(result.best_turn.is_empty() || result.best_turn[0] == best);
+        for &step in &result.best_turn {
+            assert_eq!(turn.current().side, side);
+            turn.play(step).unwrap();
+        }
+        assert!(result.best_turn.is_empty() || turn.current().side != side);
         assert!(
             matches!(best, ClassicalMove::Move { path, .. } if path.len() == 1)
                 || !matches!(best, ClassicalMove::Move { .. })

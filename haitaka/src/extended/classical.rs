@@ -867,6 +867,21 @@ impl<R: ClassicalRule> Position<R> {
             R::atoms()
         }
     }
+    /// The squares of `color`'s pieces that `test` accepts.
+    fn squares_where(
+        &self,
+        color: u8,
+        test: impl Fn(PieceId) -> bool,
+    ) -> <R::Geometry as BoardGeometry>::Bits {
+        let mut left = self.occupied[color as usize];
+        let mut found = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        while let Some(at) = left.pop_first() {
+            if self.cells[at].is_some_and(|c| test(c.piece)) {
+                found.insert(at);
+            }
+        }
+        found
+    }
     /// An enemy `continues` piece within two squares of `color`'s royals,
     /// wherever its path is blocked.
     fn lion_near_royal(&self, color: u8) -> bool {
@@ -905,9 +920,9 @@ impl<R: ClassicalRule> Position<R> {
             let mut protected = false;
             while let Some(from) = defenders.pop_first() {
                 let c = self.cells[from].unwrap();
-                if atoms
-                    .attacks(c.piece, c.color, from, occupied)
-                    .contains(target)
+                let square = <R::Geometry as BoardGeometry>::Bits::EMPTY.with(target);
+                if atoms.attacks_within(c.piece, c.color, from, occupied, square)
+                    != <R::Geometry as BoardGeometry>::Bits::EMPTY
                 {
                     protected = true;
                     break;
@@ -2119,7 +2134,7 @@ impl<R: ClassicalRule> Position<R> {
             };
             return Some(
                 !self
-                    .classical_moves_where::<false>(1, Some(&survives), stop)?
+                    .classical_moves_where::<false>(1, Some(&survives), None, stop)?
                     .is_empty(),
             );
         }
@@ -2131,7 +2146,7 @@ impl<R: ClassicalRule> Position<R> {
         let escapes = |mv| !self.classical_apply(mv).classical_attacked(self.side);
         Some(
             !self
-                .classical_moves_where::<false>(1, Some(&escapes), stop)?
+                .classical_moves_where::<false>(1, Some(&escapes), None, stop)?
                 .is_empty(),
         )
     }
@@ -2229,16 +2244,18 @@ impl<R: ClassicalRule> Position<R> {
         limit: usize,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
-        self.classical_moves_where::<false>(limit, None, stop)
+        self.classical_moves_where::<false>(limit, None, None, stop)
     }
     /// Legal moves that also satisfy `keep`, which is tested first.
     /// With `TACTICAL`, `keep` must reject every move that neither captures
     /// material nor promotes; such candidates are then not even built, and
-    /// drops are skipped.
+    /// drops are skipped. With `R::OPEN_REACH`, `onto` limits single steps and
+    /// slides to these squares; pieces that `continue` are not limited.
     fn classical_moves_where<const TACTICAL: bool>(
         &self,
         limit: usize,
         keep: Option<&dyn Fn(ClassicalMove<R>) -> bool>,
+        onto: Option<<R::Geometry as BoardGeometry>::Bits>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
         if self.classical_capture_outcome() != Outcome::ONGOING || limit == 0 {
@@ -2316,6 +2333,15 @@ impl<R: ClassicalRule> Position<R> {
         };
         if R::SPECIAL != Special::None {
             pieces = self.special_sources(pieces);
+        }
+        if let Some(onto) = onto
+            && R::OPEN_REACH
+        {
+            pieces = R::atoms()
+                .unwrap()
+                .sources(color, onto)
+                .union(self.squares_where(color, |piece| R::continues(piece)))
+                .intersection(pieces);
         }
         if R::DISTINCT_MOVERS {
             for at in R::spent_squares(&self.state).into_iter().flatten() {
@@ -2395,6 +2421,22 @@ impl<R: ClassicalRule> Position<R> {
                     occupied,
                     allowed.intersection(friends.complement()),
                 );
+            } else if TACTICAL && R::OPEN_REACH && !R::continues(c.piece) {
+                let promotion = R::atoms().unwrap().promotion_zone(c.color);
+                let mut allowed = self.occupied[(c.color ^ 1) as usize];
+                if !only_captures {
+                    allowed = if promotion.contains(from) {
+                        friends.complement()
+                    } else {
+                        allowed.union(promotion.intersection(friends.complement()))
+                    };
+                }
+                if let Some(onto) = onto {
+                    allowed = allowed.intersection(onto);
+                }
+                reach = R::atoms()
+                    .unwrap()
+                    .attacks_within(c.piece, c.color, from, occupied, allowed);
             } else if R::BITBOARD_MOVEGEN {
                 reach = if R::RENSA {
                     Self::rensa_targets(from, friends, &direct)
@@ -3066,6 +3108,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                         .classical_moves_where::<false>(
                             1,
                             Some(&|candidate| candidate == mv),
+                            None,
                             &mut || false,
                         )
                         .unwrap()
@@ -3308,13 +3351,15 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         nodes
     }
 }
+/// A square of a Speed shogi walk and the index of the one before it.
+type SpeedStep = ([u16; 2], Option<usize>);
 /// Speed shogi turns for search. A piece may keep stepping to empty squares
 /// for as long as it likes, so a search that spends one ply per step can
 /// always push the opponent's reply past its horizon and never passes. The
 /// search therefore sees a whole turn as one move: a turn-ending first step
 /// (capture, promotion or drop), or `from` → `[end, end]`, which walks the
 /// piece through quiet steps to `end` and passes. Only search uses these
-/// moves; `root_move` turns one back into the first step of a shortest walk.
+/// moves; `root_turn` turns one back into the steps of a shortest walk.
 impl<R: ClassicalRule> ClassicalGame<R> {
     fn speed_turn_end(mv: ClassicalMove<R>) -> Option<[u16; 2]> {
         match mv {
@@ -3350,18 +3395,20 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         }
         visited
     }
-    /// The squares where a turn may end after the quiet first `steps` of one
-    /// piece, each with the first step of a shortest walk there.
+    /// The squares the quiet first `steps` of one piece lead to, each with the
+    /// index of the square before it on a shortest walk, and the indices of
+    /// those where the turn may end.
     fn speed_ends(
         &self,
         steps: &[(ClassicalMove<R>, Position<R>)],
         stop: &mut dyn FnMut() -> bool,
-    ) -> Option<Vec<([u16; 2], [u16; 2])>> {
+    ) -> Option<(Vec<SpeedStep>, Vec<usize>)> {
         let mut seen = self.speed_visited();
         if let Some((ClassicalMove::Move { from, .. }, _)) = steps.first() {
             // Walking back to the start square would only pass the turn.
             seen.insert(Position::<R>::idx(*from));
         }
+        let mut walked = Vec::with_capacity(16);
         let mut queue = std::collections::VecDeque::with_capacity(16);
         for (mv, next) in steps {
             let to = mv.destination();
@@ -3369,26 +3416,27 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                 continue;
             }
             seen.insert(Position::<R>::idx(to));
-            queue.push_back((next.clone(), to));
+            queue.push_back((next.clone(), walked.len()));
+            walked.push((to, None));
         }
         let mut ends = Vec::new();
-        while let Some((position, first)) = queue.pop_front() {
-            let here = R::special(&position.state).moving.unwrap();
+        while let Some((position, here)) = queue.pop_front() {
             for mv in position.classical_moves(usize::MAX, stop)? {
                 match mv {
-                    ClassicalMove::Pass { .. } => ends.push((here, first)),
+                    ClassicalMove::Pass { .. } => ends.push(here),
                     ClassicalMove::Move { path, .. } => {
                         let to = Position::<R>::idx(path[0]);
                         if !seen.contains(to) {
                             seen.insert(to);
-                            queue.push_back((position.classical_apply(mv), first));
+                            queue.push_back((position.classical_apply(mv), walked.len()));
+                            walked.push((path[0], Some(here)));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        Some(ends)
+        Some((walked, ends))
     }
     fn speed_turns(
         &self,
@@ -3415,17 +3463,18 @@ impl<R: ClassicalRule> ClassicalGame<R> {
         steps.sort_by_key(|(m, _)| source(m));
         for group in steps.chunk_by(|(a, _), (b, _)| source(a) == source(b)) {
             let from = source(&group[0].0);
-            for (end, _) in self.speed_ends(group, stop)? {
-                out.push(Self::speed_turn(from, end));
+            let (walked, ends) = self.speed_ends(group, stop)?;
+            for end in ends {
+                out.push(Self::speed_turn(from, walked[end].0));
             }
         }
         out.truncate(limit);
         Some(out)
     }
-    /// The first step of the walk a search turn stands for.
-    fn speed_first_step(&self, mv: ClassicalMove<R>) -> ClassicalMove<R> {
+    /// The steps of the walk a search turn stands for, and the pass that ends it.
+    fn speed_walk(&self, mv: ClassicalMove<R>) -> Vec<ClassicalMove<R>> {
         let (Some(end), ClassicalMove::Move { from, .. }) = (Self::speed_turn_end(mv), mv) else {
-            return mv;
+            return vec![mv];
         };
         let current = self.current();
         let steps: Vec<_> = self
@@ -3436,14 +3485,18 @@ impl<R: ClassicalRule> ClassicalGame<R> {
             .map(|m| (m, current.classical_apply(m)))
             .filter(|(_, next)| next.continuing_speed())
             .collect();
-        let first = self
-            .speed_ends(&steps, &mut || false)
-            .unwrap()
-            .into_iter()
-            .find(|&(e, _)| e == end)
-            .map(|(_, first)| first)
-            .expect("speed turn ends on a reachable square");
-        ClassicalMove::board(from, Path::one(first), false)
+        let (walked, ends) = self.speed_ends(&steps, &mut || false).unwrap();
+        let mut at = ends.into_iter().find(|&i| walked[i].0 == end);
+        assert!(at.is_some(), "speed turn ends on a reachable square");
+        let mut turn = vec![ClassicalMove::Pass { schema_version: 3 }];
+        while let Some(i) = at {
+            let (to, previous) = walked[i];
+            let source = previous.map_or(from, |i| walked[i].0);
+            turn.push(ClassicalMove::board(source, Path::one(to), false));
+            at = previous;
+        }
+        turn.reverse();
+        turn
     }
 }
 impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
@@ -3452,6 +3505,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const MAY_FORCE_TACTICS: bool = R::CHECKER || R::SQUEEZE;
     const NO_MOVE_LOSES: bool = R::STUCK_LOSES;
     const REDUCE_QUIET_MOVES: bool = R::REDUCE_QUIET_MOVES;
+    const STAGED_MOVES: bool = R::OPEN_REACH;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     const MAY_KEEP_SIDE: bool = !R::TURN_SCHEDULE.is_empty()
         || matches!(R::SPECIAL, Special::Speed | Special::Duck | Special::Tokoyo);
@@ -3498,8 +3552,8 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         }
         self.paths(limit, stop)
     }
-    fn root_move(&self, mv: Self::Move) -> Self::Move {
-        self.speed_first_step(mv)
+    fn root_turn(&self, mv: Self::Move) -> Vec<Self::Move> {
+        self.speed_walk(mv)
     }
     fn turn_previous(&self) -> Option<u32> {
         self.previous_action().map(Self::action_order)
@@ -3560,12 +3614,43 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             R::MOVE_EFFECTS
                 .is_empty()
                 .then_some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+            None,
             stop,
         )?;
         #[cfg(test)]
         {
             let mut all = self.paths(usize::MAX, &mut || false).unwrap();
             all.retain(|&m| keep(m));
+            assert_eq!(moves, all);
+        }
+        Some(moves)
+    }
+    fn tactical_moves_onto(
+        &self,
+        landing: [u16; 2],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<Self::Move>> {
+        if !R::OPEN_REACH || self.pending().is_some() {
+            return self.tactical_moves(stop);
+        }
+        let position = self.current();
+        let onto = position
+            .squares_where(position.side ^ 1, |piece| R::PIECES[piece.0 as usize].royal)
+            .with(Position::<R>::idx(landing));
+        let keep = |m: ClassicalMove<R>| {
+            (self.landing(m) == Some(landing) && (self.capture_value(m) != 0 || m.promotes()))
+                || self.captures_royal(m)
+        };
+        let moves = position.classical_moves_where::<true>(
+            usize::MAX,
+            Some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+            Some(onto),
+            stop,
+        )?;
+        #[cfg(test)]
+        {
+            let mut all = self.tactical_moves(&mut || false).unwrap();
+            all.retain(|&m| self.landing(m) == Some(landing) || self.captures_royal(m));
             assert_eq!(moves, all);
         }
         Some(moves)
