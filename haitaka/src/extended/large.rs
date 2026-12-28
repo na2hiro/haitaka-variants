@@ -60,12 +60,22 @@ mod enumeration_reference;
 mod hash;
 #[cfg(all(
     feature = "classical-nnue",
-    any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai")
+    any(
+        feature = "tenjiku-dai",
+        feature = "dai-dai",
+        feature = "maka-dai-dai",
+        feature = "taishogi"
+    )
 ))]
 mod nnue;
 #[cfg(all(
     feature = "classical-nnue",
-    any(feature = "tenjiku-dai", feature = "dai-dai", feature = "maka-dai-dai")
+    any(
+        feature = "tenjiku-dai",
+        feature = "dai-dai",
+        feature = "maka-dai-dai",
+        feature = "taishogi"
+    )
 ))]
 pub(super) use nnue::{ORIGINLESS, ORIGINLESS_KINDS};
 mod prepared;

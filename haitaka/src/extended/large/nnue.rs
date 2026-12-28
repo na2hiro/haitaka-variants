@@ -100,7 +100,14 @@ mod tests {
             assert_eq!(movement(i), movement(kind));
         }
         let shared = PIECES.len() - ORIGINLESS_KINDS;
-        assert_eq!(shared, if RULE_ID == 61 { 21 } else { 0 });
+        assert_eq!(
+            shared,
+            match RULE_ID {
+                61 => 21,
+                63 => 51,
+                _ => 0,
+            }
+        );
     }
 
     fn movement(i: usize) -> String {
