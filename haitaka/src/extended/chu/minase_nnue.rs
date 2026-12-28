@@ -413,6 +413,12 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     fn royal_threatened(&self, side: u8) -> bool {
         self.game.royal_threatened(side)
     }
+    fn landing(&self, mv: PathMove) -> Option<[u16; 2]> {
+        self.game.landing(mv)
+    }
+    fn captures_royal(&self, mv: PathMove) -> bool {
+        self.game.captures_royal(mv)
+    }
 }
 
 #[cfg(test)]

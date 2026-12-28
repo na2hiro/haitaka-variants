@@ -600,6 +600,16 @@ impl SearchGame for ChuGame {
         let &to = mv.path.last()?;
         Some(ChuPosition::index(mv.from).ok()? as u32 * 144 + ChuPosition::index(to).ok()? as u32)
     }
+    fn landing(&self, mv: PathMove) -> Option<[u16; 2]> {
+        mv.path.last().copied()
+    }
+    fn captures_royal(&self, mv: PathMove) -> bool {
+        let position = self.current();
+        mv.path.iter().any(|&at| {
+            position.cells[ChuPosition::index(at).unwrap()]
+                .is_some_and(|c| c.color != position.side && ChuPosition::def(c).royal)
+        })
+    }
     fn royal_threatened(&self, side: u8) -> bool {
         let position = self.current();
         if position.attacked(side) {

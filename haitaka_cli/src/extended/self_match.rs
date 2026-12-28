@@ -40,6 +40,9 @@ pub struct SelfMatchArgs {
     candidate_pruning: String,
     #[arg(long, default_value = "none")]
     opponent_pruning: String,
+    /// Chu shogi: the opponent's network, or `handcrafted`. Defaults to `--nnue`.
+    #[arg(long)]
+    opponent_nnue: Option<PathBuf>,
 }
 
 #[derive(Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -103,7 +106,7 @@ fn play(
     candidate_side: u8,
     pruning: [JsonPruning; 2],
     args: &SelfMatchArgs,
-    search: &dyn Fn(&str, u32) -> Result<String, String>,
+    search: &dyn Fn(usize, &str, u32) -> Result<String, String>,
 ) -> Result<Played> {
     let mut counters = [Counters::default(); 2];
     let mut tables: [Option<Box<dyn std::any::Any>>; 2] = [None, None];
@@ -137,7 +140,7 @@ fn play(
         set_json_pruning(pruning[seat]);
         put_kept_table(tables[seat].take());
         let result: Value =
-            serde_json::from_str(&search(&position, args.move_ms).map_err(|e| anyhow!(e))?)?;
+            serde_json::from_str(&search(seat, &position, args.move_ms).map_err(|e| anyhow!(e))?)?;
         tables[seat] = take_kept_table();
         let c = &mut counters[seat];
         c.moves += 1;
@@ -172,17 +175,25 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
         JsonPruning::parse_for(&args.opponent_pruning, Some(NAME)).map_err(|e| anyhow!(e))?,
     ];
     #[cfg(feature = "chushogi")]
-    let model = nnue
-        .map(|path| -> Result<MinaseNnue> {
+    let models = {
+        let load = |path: &std::path::Path| -> Result<MinaseNnue> {
             let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
             MinaseNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))
-        })
-        .transpose()?;
+        };
+        let opponent = match args.opponent_nnue.as_deref() {
+            Some(path) if path.as_os_str() == "handcrafted" => None,
+            path => path.or(nnue),
+        };
+        [nnue.map(load).transpose()?, opponent.map(load).transpose()?]
+    };
     #[cfg(not(feature = "chushogi"))]
-    ensure!(nnue.is_none(), "self-match --nnue is only for Chu shogi");
-    let search = |position: &str, ms: u32| -> Result<String, String> {
+    ensure!(
+        nnue.is_none() && args.opponent_nnue.is_none(),
+        "self-match networks are only for Chu shogi"
+    );
+    let search = |_seat: usize, position: &str, ms: u32| -> Result<String, String> {
         #[cfg(feature = "chushogi")]
-        if let Some(model) = &model {
+        if let Some(model) = &models[_seat] {
             return search_json_with_nnue(position, 100, ms, 0, model);
         }
         search_json(position, 100, ms, 0)
@@ -255,7 +266,7 @@ pub fn run(args: SelfMatchArgs, nnue: Option<&std::path::Path>) -> Result<()> {
     let nps = |c: &Counters| c.states as f64 * 1000.0 / c.elapsed_ms.max(1.0);
     let mut report = json!({
         "candidatePruning": pruning[0].to_string(), "opponentPruning": pruning[1].to_string(),
-        "moveMs": args.move_ms, "pairs": args.pairs, "seed": args.seed,
+        "nnue": nnue, "opponentNnue": args.opponent_nnue, "moveMs": args.move_ms, "pairs": args.pairs, "seed": args.seed,
         "wins": wins, "losses": losses, "draws": draws, "capped": capped,
         "depth": [depth(&totals[0]), depth(&totals[1])],
         "nps": [nps(&totals[0]), nps(&totals[1])],
