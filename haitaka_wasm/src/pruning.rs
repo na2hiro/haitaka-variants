@@ -307,6 +307,7 @@ const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
     "poskey,lmr,nmp,rfp"
 } else if cfg!(not(any(
     feature = "donor-category",
+    feature = "plain-king-free",
     feature = "win-condition-category",
     feature = "king-constraint-category",
     feature = "hand-category",
@@ -484,6 +485,7 @@ mod tests {
             assert_eq!(recommended_spec(), bundle);
         } else if cfg!(not(any(
             feature = "donor-category",
+            feature = "plain-king-free",
             feature = "win-condition-category",
             feature = "king-constraint-category",
             feature = "hand-category",
