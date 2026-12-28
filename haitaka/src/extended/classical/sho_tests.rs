@@ -58,7 +58,7 @@ fn classical_moves(g: &ClassicalGame<ShoClassical>) -> Vec<JsonMove> {
                     promotion,
                 }
             }
-            ClassicalMove::Drop { .. } => panic!("Shoshogi has no drops"),
+            _ => panic!("Shoshogi only has board moves"),
         })
         .collect();
     out.sort();

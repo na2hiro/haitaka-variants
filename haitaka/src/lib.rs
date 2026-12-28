@@ -199,6 +199,10 @@ pub mod attacks;
 pub mod board;
 pub mod dfpn;
 pub mod history;
+/// Integer affine kernels (scalar, AVX2, NEON, Wasm SIMD) shared by the
+/// NNUE evaluators.
+#[doc(hidden)]
+pub mod nnue_kernels;
 #[doc(hidden)]
 pub mod search;
 #[cfg_attr(feature = "compact-board", path = "small_slider_moves.rs")]
@@ -234,7 +238,8 @@ pub mod extended;
         feature = "shoshogi",
         feature = "chushogi",
         feature = "classical-rules",
-        feature = "four-player"
+        feature = "four-player",
+        feature = "quantum"
     ),
     any(
         feature = "variant-board",
@@ -356,7 +361,8 @@ const _: () = assert!(
         + cfg!(feature = "goban-yonin-shogi") as u8
         + cfg!(feature = "yonin-medamagaeru") as u8
         + cfg!(feature = "random-shogi") as u8
-        + cfg!(feature = "gorimuchu") as u8)
+        + cfg!(feature = "gorimuchu") as u8
+        + cfg!(feature = "quantum") as u8)
         <= 1,
     "select exactly one extended ruleset"
 );

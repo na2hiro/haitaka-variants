@@ -1,4 +1,5 @@
 use super::*;
+use crate::extended::search::SearchGame;
 pub(super) fn game(pieces: &[([u16; 2], &str, u8)], side: u8, senjishi: bool) -> ChuGame {
     let wire = WirePosition {
         side_to_move: side,
@@ -13,12 +14,7 @@ pub(super) fn game(pieces: &[([u16; 2], &str, u8)], side: u8, senjishi: bool) ->
         hands: Default::default(),
         state: ChuState { senjishi },
     };
-    ChuGame {
-        history: vec![ChuPosition::from_wire(&wire).unwrap()],
-        played: vec![],
-        pending: None,
-        pending_ply: 0,
-    }
+    ChuGame::from_wire(wire).unwrap()
 }
 pub(super) fn kings<'a>(extra: &[([u16; 2], &'a str, u8)]) -> Vec<([u16; 2], &'a str, u8)> {
     let mut p = vec![([12, 12], "ah", 0), ([12, 1], "ah", 1)];
@@ -90,11 +86,11 @@ fn lion_paths_capture_twice_return_and_stop_without_advancing_twice() {
     let m = two([5, 5], [6, 5], [7, 5]);
     assert!(g.moves().contains(&m));
     g.play(m).unwrap();
-    assert_eq!(g.history.len(), 2);
-    assert_eq!(g.played.len(), 1);
+    assert_eq!(g.game.history.len(), 2);
+    assert_eq!(g.game.played.len(), 1);
     assert_eq!(g.current().side, 1);
     assert!(g.current().cells[ChuPosition::index([6, 5]).unwrap()].is_none());
-    assert_eq!(root.capture_value(m), 550);
+    assert_eq!(root.game.capture_value(to_classical_move(m)), 550);
     let mut igui = root.clone();
     igui.play(two([5, 5], [6, 5], [5, 5])).unwrap();
     assert_eq!(
@@ -113,7 +109,7 @@ fn lion_paths_capture_twice_return_and_stop_without_advancing_twice() {
     for q in [g, igui, stop] {
         let parsed = ChuGame::parse(&q.to_json()).unwrap();
         assert_eq!(parsed.current(), q.current());
-        assert_eq!(parsed.played, q.played);
+        assert_eq!(parsed.game.played, q.game.played);
     }
 }
 #[test]
@@ -237,7 +233,7 @@ fn full_turn_terminal_and_budget_fallback_never_return_partial_paths() {
     let mut calls = 0;
     assert!(
         p.current()
-            .legal_paths(usize::MAX, &mut || {
+            .classical_moves(usize::MAX, &mut || {
                 calls += 1;
                 calls > 5
             })
@@ -245,7 +241,7 @@ fn full_turn_terminal_and_budget_fallback_never_return_partial_paths() {
     );
     assert_eq!(before, p.to_json());
     p.play(mv).unwrap();
-    assert_eq!(p.history.len(), 2);
+    assert_eq!(p.game.history.len(), 2);
 }
 #[test]
 fn wire_path_codec_rejects_unknown_fields_and_invalid_steps() {
@@ -270,13 +266,15 @@ fn pending_paths_are_hashed_filtered_and_restored_without_advancing_history() {
         false,
     );
     let original = g.position_hash();
-    g.pending = Some(Prefix {
-        from: [5, 5],
-        via: [6, 5],
-    });
-    g.pending_ply = 0;
+    g.game = g
+        .game
+        .with_pending(Some(Prefix {
+            from: [5, 5],
+            via: [6, 5],
+        }))
+        .unwrap();
     assert_ne!(g.position_hash(), original);
-    assert_eq!(g.history.len(), 1);
+    assert_eq!(g.game.history.len(), 1);
     let moves = g.moves();
     assert!(!moves.is_empty());
     assert!(
@@ -292,8 +290,8 @@ fn pending_paths_are_hashed_filtered_and_restored_without_advancing_history() {
     let mv: PathMove = serde_json::from_value(r["bestMove"].clone()).unwrap();
     assert!(moves.contains(&mv));
     g.play(mv).unwrap();
-    assert_eq!(g.history.len(), 2);
-    assert!(g.active_pending().is_none());
+    assert_eq!(g.game.history.len(), 2);
+    assert!(g.game.pending().is_none());
     let mut bad: serde_json::Value = serde_json::from_str(&q.to_json()).unwrap();
     bad["pending"]["via"] = serde_json::json!([7, 5]);
     assert!(ChuGame::parse(&bad.to_string()).is_err());
@@ -360,23 +358,165 @@ fn rays_and_hashes_cross_word_boundaries_without_padding_bits() {
     }
 }
 
+fn reducible(g: &ChuGame, mv: PathMove) -> bool {
+    g.game.quiet_for_reduction(to_classical_move(mv))
+}
 #[test]
 fn lmr_protects_chu_turns_with_tactical_or_rule_state() {
     let quiet = one([5, 5], [5, 4], false);
     let ordinary = game(&kings(&[([5, 5], "ae", 0)]), 0, false);
     assert!(ordinary.moves().contains(&quiet));
-    assert!(ordinary.quiet_for_reduction(quiet));
+    assert!(reducible(&ordinary, quiet));
 
     let senjishi = game(&kings(&[([5, 5], "ae", 0)]), 0, true);
-    assert!(!senjishi.quiet_for_reduction(quiet));
+    assert!(!reducible(&senjishi, quiet));
     let lion = game(&kings(&[([5, 5], "bl", 0)]), 0, false);
-    assert!(!lion.quiet_for_reduction(quiet));
-    assert!(!lion.quiet_for_reduction(two([5, 5], [5, 4], [5, 5])));
+    assert!(!reducible(&lion, quiet));
+    assert!(!reducible(&lion, two([5, 5], [5, 4], [5, 5])));
 
     let capture = game(&kings(&[([5, 5], "ae", 0), ([5, 4], "aa", 1)]), 0, false);
-    assert!(!capture.quiet_for_reduction(quiet));
+    assert!(!reducible(&capture, quiet));
 
     let threatened = game(&kings(&[([12, 3], "ag", 0)]), 1, false);
-    assert!(threatened.royal_threatened(1));
-    assert!(!ordinary.royal_threatened(1));
+    assert!(threatened.game.royal_threatened(1));
+    assert!(!ordinary.game.royal_threatened(1));
+}
+
+/// Every board, the moves in order, the outcome, both hashes and the wire text.
+fn assert_same(old: &legacy::ChuGame, new: &ChuGame) {
+    assert_eq!(new.moves(), old.moves());
+    assert_eq!(new.outcome(), old.outcome());
+    assert_eq!(new.position_hash(), old.position_hash());
+    assert_eq!(new.game.context_key(), old.context_key());
+    assert_eq!(new.to_json(), old.to_json());
+}
+#[test]
+fn random_games_match_the_first_engine() {
+    use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
+    let start = start_position_json();
+    let mut rng = StdRng::seed_from_u64(48);
+    let mut ends = 0;
+    for _ in 0..12 {
+        let mut old = legacy::ChuGame::parse(&start).unwrap();
+        let mut new = ChuGame::parse(&start).unwrap();
+        for _ in 0..220 {
+            assert_same(&old, &new);
+            let moves = new.moves();
+            if moves.is_empty() {
+                ends += 1;
+                break;
+            }
+            // Half the time prefer turns that capture, promote or hop twice.
+            let sharp: Vec<_> = moves
+                .iter()
+                .filter(|m| {
+                    m.promotion
+                        || m.path.len() == 2
+                        || new.game.capture_value(to_classical_move(**m)) != 0
+                })
+                .collect();
+            let mv = if !sharp.is_empty() && rng.random_bool(0.5) {
+                **sharp.choose(&mut rng).unwrap()
+            } else {
+                *moves.choose(&mut rng).unwrap()
+            };
+            old.play(mv).unwrap();
+            new.play(mv).unwrap();
+        }
+    }
+    assert!(ends > 0);
+}
+#[test]
+fn random_positions_and_pending_hops_match_the_first_engine() {
+    use rand::{Rng, SeedableRng, rngs::StdRng, seq::IndexedRandom};
+    let mut rng = StdRng::seed_from_u64(144);
+    let (mut seen, mut lions, mut pendings) = (0, 0, 0);
+    for round in 0..1200 {
+        let mut free: Vec<usize> = (0..144).collect();
+        let mut place = |rng: &mut StdRng, id: &str, color: u8| {
+            let at = free.swap_remove(rng.random_range(0..free.len()));
+            PlacedPiece {
+                at: ChuPosition::at(at),
+                piece: id.into(),
+                color,
+            }
+        };
+        let mut pieces = vec![place(&mut rng, "ah", 0), place(&mut rng, "ah", 1)];
+        // Lions and lion-like pieces on every board, then any kinds.
+        for id in ["bl", "dh", "cz", "db"] {
+            if rng.random_bool(0.6) {
+                let color = rng.random_range(0..2);
+                pieces.push(place(&mut rng, id, color));
+            }
+        }
+        for _ in 0..rng.random_range(4..40) {
+            let id = CHU_PIECES[rng.random_range(0..CHU_PIECES.len())].id;
+            let color = rng.random_range(0..2);
+            pieces.push(place(&mut rng, id, color));
+        }
+        let request = |position, pending| {
+            serde_json::to_string(&Request {
+                schema_version: 2,
+                rule_id: RULE_ID,
+                position,
+                history: None,
+                pending,
+            })
+            .unwrap()
+        };
+        let position = WirePosition {
+            side_to_move: (round % 2) as u8,
+            pieces,
+            hands: Default::default(),
+            state: ChuState {
+                senjishi: rng.random_bool(0.3),
+            },
+        };
+        let json = request(position.clone(), None);
+        let old = legacy::ChuGame::parse(&json);
+        let new = ChuGame::parse(&json);
+        assert_eq!(old.is_ok(), new.is_ok());
+        let (Ok(old), Ok(new)) = (old, new) else {
+            continue; // More pieces of a kind than the set holds.
+        };
+        seen += 1;
+        assert_same(&old, &new);
+        for &mv in &new.moves() {
+            lions += usize::from(mv.path.len() == 2);
+            let (mut old, mut new) = (old.clone(), new.clone());
+            old.play(mv).unwrap();
+            new.play(mv).unwrap();
+            assert_eq!(new.outcome(), old.outcome());
+            assert_eq!(new.to_json(), old.to_json());
+            assert_eq!(new.game.context_key(), old.context_key());
+        }
+        // A turn stopped after its first hop, also where that is illegal.
+        let hops: Vec<_> = new
+            .moves()
+            .into_iter()
+            .filter(|m| m.path.len() == 2)
+            .collect();
+        let any = new.moves();
+        for mv in [hops.choose(&mut rng), any.choose(&mut rng)]
+            .into_iter()
+            .flatten()
+        {
+            let prefix = Prefix {
+                from: mv.from,
+                via: mv.path[0],
+            };
+            let json = request(position.clone(), Some(prefix));
+            let old = legacy::ChuGame::parse(&json);
+            let new = ChuGame::parse(&json);
+            assert_eq!(old.is_ok(), new.is_ok());
+            if let (Ok(old), Ok(new)) = (old, new) {
+                pendings += 1;
+                assert_same(&old, &new);
+            }
+        }
+    }
+    assert!(
+        seen > 150 && lions > 1000 && pendings > 100,
+        "{seen} {lions} {pendings}"
+    );
 }

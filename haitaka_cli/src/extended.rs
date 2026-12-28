@@ -20,6 +20,27 @@ enum Action {
     Perft,
     Search,
     Oracle,
+    /// Quantum self-play training rows (see quantum::nnue).
+    #[cfg(feature = "quantum")]
+    Datagen(crate::extended_quantum::DatagenArgs),
+    /// Print features (and the --nnue evaluation) of raw training rows.
+    #[cfg(feature = "quantum")]
+    Features(crate::extended_quantum::DatagenArgs),
+    /// Paired-opening match: --nnue against --nnue-b (handcrafted if absent).
+    #[cfg(feature = "quantum")]
+    Match(crate::extended_quantum::DatagenArgs),
+    /// Write the handcrafted evaluation of each raw row to <input>.hc (i16).
+    #[cfg(feature = "quantum")]
+    Annotate(crate::extended_quantum::DatagenArgs),
+    /// Write --nnue as a quantized QNQ1 network to --out.
+    #[cfg(feature = "quantum")]
+    Quantize(crate::extended_quantum::DatagenArgs),
+    /// Search --count rows of --input with --pruning and print search statistics.
+    #[cfg(feature = "quantum")]
+    Bench(crate::extended_quantum::DatagenArgs),
+    /// Static-evaluation change of quiet moves of --count rows of --input.
+    #[cfg(feature = "quantum")]
+    Swing(crate::extended_quantum::DatagenArgs),
     /// Paired self-play between two JSON search settings (`--candidate-pruning`).
     SelfMatch(self_match::SelfMatchArgs),
     /// Play players of Gorimuchu shogi, who see only part of the board.
@@ -68,11 +89,12 @@ pub struct JsonArgs {
     nodes: u32,
     #[arg(long, global = true)]
     r#move: Option<String>,
-    /// Rule-specific NNUE evaluation file.
+    /// Rule-specific NNUE evaluation file (quantum: QNN1, QNR1 or QNQ1).
     #[cfg(any(
         feature = "chushogi",
         feature = "classical-nnue",
-        feature = "four-player"
+        feature = "four-player",
+        feature = "quantum"
     ))]
     #[arg(long, global = true)]
     nnue: Option<std::path::PathBuf>,
@@ -95,9 +117,58 @@ pub fn run(args: JsonArgs) -> Result<()> {
     }
     #[cfg(feature = "chushogi")]
     anyhow::ensure!(
-        args.nnue.is_none() || matches!(args.action, Action::Search),
+        cfg!(feature = "classical-nnue")
+            || args.nnue.is_none()
+            || matches!(args.action, Action::Search),
         "--nnue requires json search"
     );
+    #[cfg(feature = "quantum")]
+    match &args.action {
+        Action::Datagen(options) => {
+            return crate::extended_quantum::datagen(options, args.nodes, args.nnue.as_deref());
+        }
+        Action::Features(options) => {
+            return crate::extended_quantum::features(options, args.nnue.as_deref());
+        }
+        Action::Annotate(options) => return crate::extended_quantum::annotate(options),
+        Action::Quantize(options) => {
+            return crate::extended_quantum::quantize(options, args.nnue.as_deref());
+        }
+        Action::Swing(options) => {
+            return crate::extended_quantum::swing(options, args.nnue.as_deref());
+        }
+        Action::Bench(options) => {
+            return crate::extended_quantum::bench(
+                options,
+                args.depth,
+                args.nodes,
+                args.timeout_ms,
+                args.nnue.as_deref(),
+            );
+        }
+        Action::Match(options) => {
+            return crate::extended_quantum::play_match(
+                options,
+                args.nodes,
+                args.timeout_ms,
+                args.nnue.as_deref(),
+            );
+        }
+        Action::Search if args.nnue.is_some() => {
+            let mut input = String::new();
+            io::stdin().read_to_string(&mut input)?;
+            let result = crate::extended_quantum::search(
+                &input,
+                args.depth,
+                args.timeout_ms,
+                args.nodes,
+                args.nnue.as_deref().unwrap(),
+            )?;
+            println!("{result}");
+            return Ok(());
+        }
+        _ => {}
+    }
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     {
         anyhow::ensure!(
@@ -173,22 +244,20 @@ pub fn run(args: JsonArgs) -> Result<()> {
         Action::NnueEval => return nnue::evaluate(&input, args.nnue.as_deref()),
         Action::Search => {
             #[cfg(feature = "chushogi")]
-            if let Some(path) = args.nnue {
-                use anyhow::Context;
-                let bytes =
-                    std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-                let model = MinaseNnue::from_bytes(&bytes).map_err(|e| anyhow!(e))?;
-                return search_json_with_nnue(
+            if let Some(path) = args.nnue.as_deref() {
+                let result = self_match::load_chu(path)?.search_json(
                     &input,
                     args.depth,
                     args.timeout_ms,
                     args.nodes,
-                    &model,
-                )
-                .map(|result| println!("{result}"))
-                .map_err(|e| anyhow!(e));
+                );
+                println!("{}", result.map_err(|e| anyhow!(e))?);
+                return Ok(());
             }
-            #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
+            #[cfg(all(
+                not(feature = "chushogi"),
+                any(feature = "classical-nnue", feature = "four-player")
+            ))]
             if let Some(path) = args.nnue.as_deref() {
                 nnue::load(path)?
                     .search_json(&input, args.depth, args.timeout_ms, args.nodes)

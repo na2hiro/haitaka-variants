@@ -223,6 +223,9 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     /// Build the neighbor, edge and promotion masks used by classical move effects.
     const PREPARE_EFFECT_MASKS: bool = false;
     const PREPARE_STEP_SOURCES: bool = false;
+    /// Keep each piece's reach on an empty board, to skip pieces that cannot
+    /// capture anything.
+    const OPEN_REACH: bool = false;
     const PREPARE_SANDWICH_RAYS: bool = false;
     const CACHE_ROYALS: bool = false;
     /// The royal's steps wrap from the first file to the last, and vice versa.
@@ -1246,10 +1249,18 @@ pub fn search_json(
     let mut game = ShoGame::parse(json)?;
     search::search_json(&mut game, max_depth, timeout_ms, node_budget)
 }
+/// Chu shogi keeps its JSON v2 API, served by the classical engine.
 #[cfg(feature = "chushogi")]
-pub mod chu;
+pub use classical::chu;
 #[cfg(feature = "chushogi")]
-pub use chu as compiled;
+pub use classical::chu as compiled;
+#[cfg(feature = "quantum")]
+pub mod quantum;
+#[cfg(feature = "quantum")]
+pub mod compiled {
+    pub use super::quantum::QGame as CompiledGame;
+    pub use super::quantum::*;
+}
 /// Shoshogi keeps its JSON v1 API, served by the classical engine.
 #[cfg(feature = "shoshogi")]
 pub use classical::sho_v1 as compiled;

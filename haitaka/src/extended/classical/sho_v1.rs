@@ -219,6 +219,7 @@ fn to_v1_result(r: SearchResult<ClassicalMove<ShoClassical>>) -> SearchResult<Js
     SearchResult {
         schema_version: 1,
         best_move: r.best_move.map(to_v1_move),
+        best_turn: r.best_turn.into_iter().map(to_v1_move).collect(),
         completed_depth: r.completed_depth,
         timed_out: r.timed_out,
         node_limit_reached: r.node_limit_reached,

@@ -66,6 +66,26 @@ pub struct MoveSearchResult<M> {
 pub fn search_ordered_moves<C, M: Copy, E>(
     context: &mut C,
     moves: impl IntoIterator<Item = M>,
+    window: (i32, i32),
+    initial_best_score: i32,
+    search: impl FnMut(&mut C, M, MoveContext) -> Result<Option<i32>, E>,
+    complete: impl FnMut(&mut C, M, MoveUpdate<M>) -> Result<(), E>,
+) -> Result<MoveSearchResult<M>, E> {
+    let mut moves = moves.into_iter();
+    search_moves_from(
+        context,
+        |_| Ok(moves.next()),
+        window,
+        initial_best_score,
+        search,
+        complete,
+    )
+}
+
+/// `search_ordered_moves`, asking `next` for each move when it is needed.
+pub fn search_moves_from<C, M: Copy, E>(
+    context: &mut C,
+    mut next: impl FnMut(&mut C) -> Result<Option<M>, E>,
     (original_alpha, beta): (i32, i32),
     initial_best_score: i32,
     mut search: impl FnMut(&mut C, M, MoveContext) -> Result<Option<i32>, E>,
@@ -75,7 +95,9 @@ pub fn search_ordered_moves<C, M: Copy, E>(
     let mut best_score = initial_best_score;
     let mut best_move = None;
     let mut reduced_fail_low = false;
-    for (number, mv) in (1..).zip(moves) {
+    let mut number = 0;
+    while let Some(mv) = next(context)? {
+        number += 1;
         let node = MoveContext {
             number,
             window: (alpha, beta),
