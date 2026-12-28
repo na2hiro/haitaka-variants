@@ -1,13 +1,10 @@
-pub use super::path::{LionState as ChuState, Path, Prefix};
-// Chu shogi: 144-square bitboards, completed paths, and explicit capture state.
-use super::search::SearchGame;
-use super::*;
-include!("chu_defs.rs");
-mod minase_nnue;
-pub use minase_nnue::MinaseNnue;
-pub const PROTOCOL: &str = "haitaka-json-v2";
-pub const NAME: &str = "chushogi";
-pub const RULE_ID: u32 = 48;
+//! The first Chu engine, kept as the test oracle of the classical one.
+//! Rules, history and outcomes only; it has no search.
+use super::{
+    CHU_INVENTORY, CHU_PIECES, ChuState, History, INITIAL, PathMove, Prefix, Request, continuation,
+};
+use crate::extended::path::Path;
+use crate::extended::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chushogi;
 impl CaptureRoyalRule for Chushogi {
@@ -37,44 +34,11 @@ impl CaptureRoyalRule for Chushogi {
     }
 }
 pub type ChuPosition = Position<Chushogi>;
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct PathMove {
-    pub schema_version: u8,
-    pub from: [u16; 2],
-    pub path: Path,
-    pub promotion: bool,
-}
-impl PathMove {
-    fn new(from: usize, path: Path, promotion: bool) -> Self {
-        Self {
-            schema_version: 2,
-            from: ChuPosition::at(from),
-            path,
-            promotion,
-        }
-    }
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct History {
-    pub initial: WirePosition<ChuState>,
-    pub moves: Vec<PathMove>,
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Request {
-    pub schema_version: u8,
-    pub rule_id: u32,
-    pub position: WirePosition<ChuState>,
-    pub history: Option<History>,
-    pub pending: Option<Prefix>,
+fn new_move(from: usize, path: Path, promotion: bool) -> PathMove {
+    PathMove::new(ChuPosition::at(from), path, promotion)
 }
 fn lion(cell: Cell) -> bool {
     matches!(ChuPosition::def(cell).id, "bl" | "dh")
-}
-fn has_continuation(piece: &str) -> bool {
-    matches!(piece, "bl" | "dh" | "cz" | "db")
 }
 fn adjacent(a: usize, b: usize) -> bool {
     let (x, y) = Rect::<12, 12>::coordinates(a).unwrap();
@@ -182,12 +146,12 @@ impl ChuPosition {
         can_promote: bool,
         limit: usize,
     ) -> bool {
-        out.push(PathMove::new(from, path, false));
+        out.push(new_move(from, path, false));
         if out.len() >= limit {
             return true;
         }
         if can_promote {
-            out.push(PathMove::new(from, path, true));
+            out.push(new_move(from, path, true));
         }
         out.len() >= limit
     }
@@ -482,7 +446,7 @@ impl ChuGame {
     /// The search table key: the whole history, so repetition outcomes never
     /// leak between paths, plus any pending prefix. Uses the incremental
     /// position keys rather than `position_hash`.
-    fn context_key(&self) -> u64 {
+    pub(super) fn context_key(&self) -> u64 {
         let mut current = self.current().search_key();
         if let Some(p) = self.active_pending() {
             for n in p.from.into_iter().chain(p.via) {
@@ -507,200 +471,3 @@ impl ChuGame {
         n
     }
 }
-impl SearchGame for ChuGame {
-    type Move = PathMove;
-    const SCHEMA: u8 = 2;
-    const REDUCE_QUIET_MOVES: bool = true;
-    fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<PathMove>> {
-        self.paths_cancel(limit, stop)
-    }
-    fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
-        self.outcome_cancel(stop)
-    }
-    fn side(&self) -> u8 {
-        self.current().side
-    }
-    fn evaluate(&self) -> i32 {
-        self.current().evaluate()
-    }
-    fn push(&mut self, mv: PathMove) {
-        ChuGame::push(self, mv);
-    }
-    fn pop(&mut self) {
-        self.history.pop();
-        self.played.pop();
-    }
-    fn push_null(&mut self) -> bool {
-        if self.active_pending().is_some() {
-            return false;
-        }
-        let mut next = self.current().clone();
-        next.side ^= 1;
-        // The lion-trade restriction binds only the turn that was passed.
-        next.state.senjishi = false;
-        self.history.push(next);
-        true
-    }
-    fn pop_null(&mut self) {
-        self.history.pop();
-    }
-    fn key(&self) -> u64 {
-        self.context_key()
-    }
-    fn capture_value(&self, mv: PathMove) -> i32 {
-        if let [to] = mv.path[..]
-            && to != mv.from
-        {
-            return self.current().cells[ChuPosition::index(to).unwrap()]
-                .map_or(0, |c| ChuPosition::def(c).value);
-        }
-        let source = ChuPosition::index(mv.from).unwrap();
-        let mut taken = vec![];
-        let mut value = 0;
-        for &at in mv.path.iter() {
-            let i = ChuPosition::index(at).unwrap();
-            if i != source && !taken.contains(&i) {
-                if let Some(c) = self.current().cells[i] {
-                    value += ChuPosition::def(c).value;
-                }
-                taken.push(i);
-            }
-        }
-        value
-    }
-    fn promotion(mv: PathMove) -> bool {
-        mv.promotion
-    }
-    fn quiet_for_reduction(&self, mv: PathMove) -> bool {
-        if mv.promotion || mv.path.len() != 1 || self.active_pending().is_some() {
-            return false;
-        }
-        let position = self.current();
-        let mover = position.cells[ChuPosition::index(mv.from).unwrap()].unwrap();
-        !position.state.senjishi
-            && !ChuPosition::def(mover).royal
-            && !has_continuation(ChuPosition::def(mover).id)
-            && position.cells[ChuPosition::index(mv.path[0]).unwrap()].is_none()
-    }
-    fn position_key(&self) -> u64 {
-        let p = self.current();
-        let mut current = p.search_key();
-        if let Some(pending) = self.active_pending() {
-            for n in pending.from.into_iter().chain(pending.via) {
-                current = current.rotate_left(7) ^ u64::from(n).wrapping_mul(0x9e3779b97f4a7c15);
-            }
-        }
-        let earlier = self.history[..self.history.len() - 1]
-            .iter()
-            .filter(|q| q.key == p.key)
-            .count();
-        search::repetition_key(current, earlier)
-    }
-    fn history_key(&self, mv: PathMove) -> Option<u32> {
-        let &to = mv.path.last()?;
-        Some(ChuPosition::index(mv.from).ok()? as u32 * 144 + ChuPosition::index(to).ok()? as u32)
-    }
-    fn royal_threatened(&self, side: u8) -> bool {
-        let position = self.current();
-        if position.attacked(side) {
-            return true;
-        }
-        // A continuation can reach a royal within two squares, even if no
-        // direct attack was found. Conservatively include blocked paths here.
-        position.cells.iter().enumerate().any(|(from, mover)| {
-            mover.is_some_and(|cell| {
-                cell.color != side && has_continuation(ChuPosition::def(cell).id)
-            }) && position.cells.iter().enumerate().any(|(to, target)| {
-                target.is_some_and(|cell| cell.color == side && ChuPosition::def(cell).royal) && {
-                    let [a, b] = ChuPosition::at(from);
-                    let [c, d] = ChuPosition::at(to);
-                    a.abs_diff(c).max(b.abs_diff(d)) <= 2
-                }
-            })
-        })
-    }
-}
-pub fn start_position_json() -> String {
-    let p = ChuPosition::from_wire(&WirePosition {
-        side_to_move: 0,
-        pieces: Chushogi::initial(),
-        hands: Default::default(),
-        state: ChuState::default(),
-    })
-    .unwrap();
-    ChuGame {
-        history: vec![p],
-        played: vec![],
-        pending: None,
-        pending_ply: 0,
-    }
-    .to_json()
-}
-pub fn validate_position_json(json: &str) -> Result<String, String> {
-    Ok(ChuGame::parse(json)?.to_json())
-}
-pub fn legal_moves_json(json: &str) -> Result<String, String> {
-    serde_json::to_string(&ChuGame::parse(json)?.moves()).map_err(|e| e.to_string())
-}
-pub fn apply_move_json(json: &str, mv: &str) -> Result<String, String> {
-    let mut game = ChuGame::parse(json)?;
-    let mv = serde_json::from_str(mv).map_err(|e| e.to_string())?;
-    game.play(mv)?;
-    Ok(game.to_json())
-}
-pub fn inspect_json(json: &str) -> Result<String, String> {
-    let g = ChuGame::parse(json)?;
-    Ok(serde_json::json!({"schemaVersion":2,"positionHash":format!("{:016x}",g.position_hash()),"contextHash":format!("{:016x}",g.context_key()),"outcome":g.outcome()}).to_string())
-}
-pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
-    if depth > 4 {
-        return Err("Chu perft depth must be <= 4".into());
-    }
-    let mut g = ChuGame::parse(json)?;
-    let start = Instant::now();
-    let nodes = g.perft(depth);
-    let elapsed = start.elapsed().as_secs_f64() * 1000.;
-    Ok(serde_json::json!({"nodes":nodes,"elapsedMs":elapsed,"nps":(nodes as f64*1000./elapsed.max(0.001))as u64}).to_string())
-}
-/// Search a validated position over complete turns.
-pub fn search_position(
-    game: &mut ChuGame,
-    max_depth: u8,
-    timeout_ms: u32,
-    node_budget: u32,
-) -> Result<SearchResult<PathMove>, String> {
-    search::search_position(game, max_depth, timeout_ms, node_budget, None)
-}
-
-/// Search the same completed-turn engine with a native caller's stop flag.
-pub fn search_position_cancellable(
-    game: &mut ChuGame,
-    max_depth: u8,
-    timeout_ms: u32,
-    node_budget: u32,
-    stop: &core::sync::atomic::AtomicBool,
-) -> Result<SearchResult<PathMove>, String> {
-    search::search_position(game, max_depth, timeout_ms, node_budget, Some(stop))
-}
-
-pub fn search_json(
-    json: &str,
-    max_depth: u8,
-    timeout_ms: u32,
-    node_budget: u32,
-) -> Result<String, String> {
-    let mut game = ChuGame::parse(json)?;
-    search_position(&mut game, max_depth, timeout_ms, node_budget)?.to_json()
-}
-pub fn search_json_with_nnue(
-    json: &str,
-    max_depth: u8,
-    timeout_ms: u32,
-    node_budget: u32,
-    model: &MinaseNnue,
-) -> Result<String, String> {
-    let game = ChuGame::parse(json)?;
-    model.search(game, max_depth, timeout_ms, node_budget)
-}
-#[cfg(test)]
-mod tests;

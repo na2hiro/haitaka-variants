@@ -223,6 +223,9 @@ pub trait CaptureRoyalRule: Clone + PartialEq + Eq + core::fmt::Debug {
     /// Build the neighbor, edge and promotion masks used by classical move effects.
     const PREPARE_EFFECT_MASKS: bool = false;
     const PREPARE_STEP_SOURCES: bool = false;
+    /// Keep each piece's reach on an empty board, to skip pieces that cannot
+    /// capture anything.
+    const OPEN_REACH: bool = false;
     const PREPARE_SANDWICH_RAYS: bool = false;
     const CACHE_ROYALS: bool = false;
     /// The royal's steps wrap from the first file to the last, and vice versa.
@@ -611,7 +614,11 @@ impl<R: CaptureRoyalRule> Position<R> {
                         R::Placement::make(
                             Self::at(i),
                             Self::def(c).id,
-                            if R::NEUTRAL_PIECE == Some(c.piece) { 9 } else { c.color },
+                            if R::NEUTRAL_PIECE == Some(c.piece) {
+                                9
+                            } else {
+                                c.color
+                            },
                             R::origin(c.piece),
                         )
                     })
@@ -1218,6 +1225,15 @@ pub fn perft_json(json: &str, depth: u8) -> Result<String, String> {
     Ok(serde_json::json!({"nodes":nodes,"elapsedMs":elapsed,"nps":(nodes as f64*1000./elapsed.max(0.001)) as u64}).to_string())
 }
 
+#[cfg(feature = "four-player")]
+#[cfg_attr(
+    feature = "yonin-medamagaeru",
+    path = "extended/four_player/numbers.rs"
+)]
+pub mod four_player;
+#[cfg(feature = "four-player")]
+pub use four_player::compiled;
+
 pub mod atoms;
 pub mod path;
 mod search;
@@ -1233,10 +1249,18 @@ pub fn search_json(
     let mut game = ShoGame::parse(json)?;
     search::search_json(&mut game, max_depth, timeout_ms, node_budget)
 }
+/// Chu shogi keeps its JSON v2 API, served by the classical engine.
 #[cfg(feature = "chushogi")]
-pub mod chu;
+pub use classical::chu;
 #[cfg(feature = "chushogi")]
-pub use chu as compiled;
+pub use classical::chu as compiled;
+#[cfg(feature = "quantum")]
+pub mod quantum;
+#[cfg(feature = "quantum")]
+pub mod compiled {
+    pub use super::quantum::QGame as CompiledGame;
+    pub use super::quantum::*;
+}
 /// Shoshogi keeps its JSON v1 API, served by the classical engine.
 #[cfg(feature = "shoshogi")]
 pub use classical::sho_v1 as compiled;
@@ -1330,6 +1354,8 @@ pub mod classical;
     feature = "minishogi-3d",
     feature = "kerorinmura",
     feature = "medamagaeru",
+    feature = "random-shogi",
+    feature = "gorimuchu",
 ))]
 pub use classical::compiled;
 

@@ -2,7 +2,7 @@
 use super::{Game, JsonMove, MATE, Outcome, Position, Shoshogi};
 use crate::search::{
     Bound, ChildResult, ChildSearchPhase, ChildTrial, QuiescenceWindow, search_child,
-    search_ordered_moves, select_root_move,
+    search_moves_from, select_root_move,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
 use instant::Instant;
@@ -42,6 +42,10 @@ pub fn set_iteration_stop_factor(factor: u32) {
     ITERATION_STOP_FACTOR.with(|c| c.set(factor));
 }
 
+pub(super) fn iteration_stop_factor() -> u32 {
+    ITERATION_STOP_FACTOR.with(Cell::get)
+}
+
 /// Runtime-selectable search options for the JSON engines. Everything is off
 /// by default, so the default search is unchanged. A spec is a comma-separated
 /// list of names (`none`, `all`, or [`JsonPruning::NAMES`]); `-name` removes one.
@@ -67,11 +71,55 @@ pub struct JsonPruning {
     /// In multi-action turns, skip an action that only swaps the order of two
     /// independent actions of the same turn (`SearchGame::reorders_turn`).
     pub reorder: bool,
+    /// Four-player singles: search with alpha-beta as if the three other seats
+    /// played together against the mover, instead of MaxN. The other options
+    /// only act in singles together with this one. No effect elsewhere.
+    pub paranoid: bool,
+    /// Quiescence skips a capture that cannot raise alpha even if the captured
+    /// pieces are never paid for. Not in `all`.
+    pub qdelta: bool,
+    /// Quiescence reads only recaptures on the last landing square from its
+    /// third ply on. Not in `all`.
+    pub qrecap: bool,
+    /// Zero-window searches of every move after the first, re-searched when
+    /// they fail high. Makes the other options act near the root. Not in `all`.
+    pub zw: bool,
+    /// Try only captures and promotions near the leaves when the static score
+    /// is far below alpha. Not in `all`.
+    pub fut: bool,
+    /// Among captures of equal value, try the cheapest capturer first. Not in
+    /// `all`.
+    pub lva: bool,
+    /// Quiescence skips a capture that gives a piece for a cheaper one on a
+    /// protected square (lion rules). Not in `all`.
+    pub qsee: bool,
+    /// Late move pruning: up to depth 4, skip quiet moves other than the best
+    /// and killer moves once enough moves were searched. Not in `all`.
+    pub lmp: bool,
+    /// `qsee` in the main search near the leaves: skip captures that lose the
+    /// exchange (lion rules). Not in `all`.
+    pub see: bool,
 }
 
+/// Slack of `qdelta` for what a capture gains beyond the captured pieces.
+const QDELTA_MARGIN: i32 = 200;
+/// `fut` acts up to this depth, below alpha by this margin per depth.
+const FUTILITY_DEPTH: u8 = 2;
+const FUTILITY_MARGIN: i32 = 300;
+/// `qsee` keeps captures that lose less than this.
+const QSEE_MARGIN: i32 = 50;
+/// `lmp` acts up to this depth, after this many moves at depth 1, and twice as
+/// many for every further depth.
+const LMP_DEPTH: u8 = 4;
+const LMP_MOVES: u32 = 16;
+/// `see` acts up to this depth and keeps captures that lose less than
+/// `QSEE_MARGIN` per depth.
+const SEE_DEPTH: u8 = 3;
+
 impl JsonPruning {
-    pub const NAMES: [&'static str; 8] = [
-        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder",
+    pub const NAMES: [&'static str; 17] = [
+        "poskey", "keeptt", "order", "lmr", "rfp", "nmp", "partial", "reorder", "paranoid",
+        "qdelta", "qrecap", "zw", "fut", "lva", "qsee", "lmp", "see",
     ];
     pub const ALL: Self = Self {
         poskey: true,
@@ -82,6 +130,15 @@ impl JsonPruning {
         nmp: false,
         partial: false,
         reorder: false,
+        paranoid: false,
+        qdelta: false,
+        qrecap: false,
+        zw: false,
+        fut: false,
+        lva: false,
+        qsee: false,
+        lmp: false,
+        see: false,
     };
     fn flag(&mut self, name: &str) -> Option<&mut bool> {
         Some(match name {
@@ -93,17 +150,46 @@ impl JsonPruning {
             "nmp" => &mut self.nmp,
             "partial" => &mut self.partial,
             "reorder" => &mut self.reorder,
+            "paranoid" => &mut self.paranoid,
+            "qdelta" => &mut self.qdelta,
+            "qrecap" => &mut self.qrecap,
+            "zw" => &mut self.zw,
+            "fut" => &mut self.fut,
+            "lva" => &mut self.lva,
+            "qsee" => &mut self.qsee,
+            "lmp" => &mut self.lmp,
+            "see" => &mut self.see,
             _ => return None,
         })
     }
     /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
-        if RECOMMENDED.contains(&rule) {
+        let paranoid = RECOMMENDED_SINGLES.contains(&rule);
+        let quiescence = RECOMMENDED_QUIESCENCE.contains(&rule);
+        if rule == "chushogi" {
+            // Measured on Chu shogi only (see plans/search-pruning/json.md).
+            return Self {
+                partial: true,
+                qrecap: true,
+                zw: true,
+                fut: true,
+                lva: true,
+                qsee: true,
+                nmp: true,
+                lmp: true,
+                see: true,
+                ..Self::ALL
+            };
+        }
+        if paranoid || quiescence || RECOMMENDED.contains(&rule) {
             Self {
                 partial: true,
                 // A Volleyball turn is three actions, mostly in any order.
                 reorder: rule == "volleyball",
+                paranoid,
+                qdelta: quiescence,
+                qrecap: quiescence,
                 ..Self::ALL
             }
         } else {
@@ -146,26 +232,36 @@ impl JsonPruning {
     }
 }
 
+/// The large rules measured with `all,partial,qdelta,qrecap` against `none`
+/// (100 ms per move; the handcrafted evaluation, but the net for Maka Dai Dai
+/// Shogi; see plans/search-pruning/json.md).
+const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "maka-dai-dai", "tenjiku-dai"];
+
 /// Rules where `all` measured not significantly worse than `none` and
-/// `all,partial` not worse than `all` (paired self-play, 100 ms per move,
-/// 200 ms for chushogi; see plans/search-pruning/json.md). They get
-/// `all,partial`; Volleyball also gets `reorder`.
+/// `all,partial` not worse than `all` (paired self-play, 100 ms per move; see
+/// plans/search-pruning/json.md). They get `all,partial`; Volleyball also gets
+/// `reorder`.
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
     "alice",
     "all-in",
+    "anti-kiruke",
+    "atomic",
     "checker-shogi",
-    "chushogi",
+    "coin",
     "cylinder",
     "daishogi",
     "diamond",
     "dobutsu",
+    "donden-gaeshi",
     "donut",
     "doukin",
     "duck",
+    "epoxy",
     "footwork",
     "fuseki",
+    "gravity",
     "gyaku",
     "hanno",
     "happokei",
@@ -179,6 +275,7 @@ const RECOMMENDED: &[&str] = &[
     "kanashibari",
     "kerorinmura",
     "kinkei-mai",
+    "kiruke",
     "kokose",
     "kyo-left",
     "kyo-right",
@@ -198,10 +295,12 @@ const RECOMMENDED: &[&str] = &[
     "nifu-ari",
     "nigyoku",
     "nitesashishogi",
+    "nuclear",
     "patrol",
     "queen-king",
     "reflect",
     "rensa",
+    "reversi",
     "rokuroku",
     "seireigi",
     "semai",
@@ -221,12 +320,20 @@ const RECOMMENDED: &[&str] = &[
     "torishogi",
     "toruichi",
     "totsugeki",
+    "underwater",
     "volleyball",
     "washogi",
     "xiangqi",
+    "yonin-doubles",
+    "yonin-true-doubles",
     "zarikani",
     "zarikani-tonbo",
 ];
+
+/// Four-player singles, measured the same way. They get
+/// `all,partial,paranoid`: without `paranoid` they search with MaxN, where the
+/// other options do nothing.
+const RECOMMENDED_SINGLES: &[&str] = &["goban-yonin-shogi", "yonin-medamagaeru", "yonin-shogi"];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -278,8 +385,13 @@ pub fn put_kept_table(table: Option<Box<dyn core::any::Any>>) {
 /// `moves` stably sorted by descending priority: the hash move, then
 /// captures by value, then promotions. Most moves score zero, so only the
 /// scored ones are sorted and the rest keep their generated order.
-fn by_priority<G: SearchGame>(g: &G, moves: Vec<G::Move>, best: Option<G::Move>) -> Vec<G::Move> {
-    by_priority_inner(g, moves, best, None::<fn(G::Move) -> i32>)
+fn by_priority<G: SearchGame>(
+    g: &G,
+    moves: Vec<G::Move>,
+    best: Option<G::Move>,
+    lva: bool,
+) -> Vec<G::Move> {
+    by_priority_inner(g, moves, best, lva, None::<fn(G::Move) -> i32>)
 }
 
 /// `by_priority`, with the unscored (quiet) moves sorted by `quiet`, highest
@@ -288,15 +400,17 @@ fn by_priority_with<G: SearchGame>(
     g: &G,
     moves: Vec<G::Move>,
     best: Option<G::Move>,
+    lva: bool,
     quiet: impl Fn(G::Move) -> i32,
 ) -> Vec<G::Move> {
-    by_priority_inner(g, moves, best, Some(quiet))
+    by_priority_inner(g, moves, best, lva, Some(quiet))
 }
 
 fn by_priority_inner<G: SearchGame>(
     g: &G,
     mut moves: Vec<G::Move>,
     best: Option<G::Move>,
+    lva: bool,
     quiet: Option<impl Fn(G::Move) -> i32>,
 ) -> Vec<G::Move> {
     if quiet.is_none() && g.all_moves_quiet() {
@@ -309,9 +423,13 @@ fn by_priority_inner<G: SearchGame>(
     let mut zeros = 0;
     for i in 0..moves.len() {
         let m = moves[i];
-        let priority = if Some(m) == best { 100000 } else { 0 }
-            + g.capture_value(m) * 10
+        let capture = g.capture_value(m);
+        let mut priority = if Some(m) == best { 100000 } else { 0 }
+            + capture * 10
             + if G::promotion(m) { 500 } else { 0 };
+        if lva && capture > 0 {
+            priority -= g.mover_value(m);
+        }
         if priority == 0 {
             moves[zeros] = m;
             zeros += 1;
@@ -380,12 +498,16 @@ pub(super) trait SearchGame {
         false
     }
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>>;
-    /// The move to report for a root move of `moves`. A game whose search
-    /// moves stand for several actions returns the first action.
-    fn root_move(&self, mv: Self::Move) -> Self::Move {
-        mv
+    /// The actions a root move of `moves` stands for, in order: just `mv`
+    /// unless the search takes several actions as one move.
+    fn root_turn(&self, mv: Self::Move) -> Vec<Self::Move> {
+        vec![mv]
     }
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome>;
+    /// The mover's score of an outcome without a winner.
+    fn draw_score(&self) -> i32 {
+        0
+    }
     fn side(&self) -> u8;
     fn evaluate(&self) -> i32;
     fn push(&mut self, mv: Self::Move);
@@ -400,6 +522,15 @@ pub(super) trait SearchGame {
         moves.retain(|&m| self.capture_value(m) != 0 || Self::promotion(m));
         Some(moves)
     }
+    /// `tactical_moves` that land on `landing` or capture a royal piece. May
+    /// return more.
+    fn tactical_moves_onto(
+        &self,
+        _landing: [u16; 2],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<Self::Move>> {
+        self.tactical_moves(stop)
+    }
     fn requires_tactical_move(&self) -> bool {
         false
     }
@@ -409,6 +540,9 @@ pub(super) trait SearchGame {
     fn quiet_for_reduction(&self, _mv: Self::Move) -> bool {
         false
     }
+    /// A stored best move may be searched before the others are generated:
+    /// equal `position_key`s have equal legal moves.
+    const STAGED_MOVES: bool = false;
     fn royal_threatened(&self, _side: u8) -> bool {
         true
     }
@@ -420,6 +554,23 @@ pub(super) trait SearchGame {
     /// A small index of a quiet move for the history table, or `None`.
     fn history_key(&self, _mv: Self::Move) -> Option<u32> {
         None
+    }
+    /// The value of the capturing piece, for `lva`.
+    fn mover_value(&self, _mv: Self::Move) -> i32 {
+        0
+    }
+    /// A capture on a protected square that gives up more than `margin` over
+    /// what it takes, for `qsee`.
+    fn loses_exchange(&self, _mv: Self::Move, _margin: i32) -> bool {
+        false
+    }
+    /// The square `mv` ends on, for `qrecap`; `None` keeps every capture.
+    fn landing(&self, _mv: Self::Move) -> Option<[u16; 2]> {
+        None
+    }
+    /// `mv` captures a royal piece, which `qdelta` never skips.
+    fn captures_royal(&self, _mv: Self::Move) -> bool {
+        true
     }
     /// A move that `lmr` may reduce: not a capture, promotion or lion turn.
     fn reducible(&self, mv: Self::Move) -> bool {
@@ -488,6 +639,10 @@ impl SearchGame for Game<Shoshogi> {
 pub struct SearchResult<M = JsonMove> {
     pub schema_version: u8,
     pub best_move: Option<M>,
+    /// Every action of the turn that `best_move` starts, when the search chose
+    /// more than one. Play them all instead of searching again after each.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub best_turn: Vec<M>,
     pub completed_depth: u8,
     pub timed_out: bool,
     pub node_limit_reached: bool,
@@ -571,6 +726,9 @@ struct Search<'a, M> {
     /// `wide[ply]`: the node at `ply` expands every legal move, so with
     /// `reorder` its children may skip reordered actions.
     wide: Vec<bool>,
+    /// `checks[ply]`: whether the side to move at `ply` is in check, when its
+    /// parent already looked.
+    checks: Vec<Option<bool>>,
     /// No iteration has completed yet (searching depth 1), and a move that is
     /// best so far at depth 1 is worth playing (`depth_one_ends_mid_turn`).
     first_iteration: bool,
@@ -599,6 +757,7 @@ fn new_search<M>(
         null_plies: Vec::new(),
         root_partial: None,
         wide: Vec::new(),
+        checks: Vec::new(),
         first_iteration: false,
     }
 }
@@ -610,6 +769,8 @@ fn lmr_reduction(depth: u8, number: u32) -> i32 {
     (0.75 + d * n / 2.25) as i32
 }
 
+/// Capture plies read beyond the nominal depth.
+const QSEARCH_PLIES: u8 = 4;
 const TT_CAPACITY: usize = 65536;
 const KEPT_TT_CAPACITY: usize = 1 << 18;
 
@@ -643,11 +804,11 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
     ) -> Option<Vec<M>> {
         let moves = g.moves(usize::MAX, &mut || self.expired())?;
         if !self.pruning.order {
-            return Some(by_priority(g, moves, best));
+            return Some(by_priority(g, moves, best, self.pruning.lva));
         }
         let killers = self.killers.get(ply as usize).copied().unwrap_or_default();
         let history = &self.history;
-        let moves = by_priority_with(g, moves, best, |m: M| {
+        let moves = by_priority_with(g, moves, best, self.pruning.lva, |m: M| {
             if killers[0] == Some(m) {
                 1 << 30
             } else if killers[1] == Some(m) {
@@ -684,6 +845,18 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
     }
+    fn is_killer(&self, mv: M, ply: i32) -> bool {
+        self.killers
+            .get(ply as usize)
+            .is_some_and(|k| k.contains(&Some(mv)))
+    }
+    fn set_check(&mut self, ply: i32, check: Option<bool>) {
+        let ply = ply as usize;
+        if self.checks.len() <= ply {
+            self.checks.resize(ply + 1, None);
+        }
+        self.checks[ply] = check;
+    }
     fn set_wide(&mut self, ply: i32, wide: bool) {
         let ply = ply as usize;
         if self.wide.len() <= ply {
@@ -707,13 +880,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         if outcome == Outcome::ONGOING {
             None
         } else {
-            Some(outcome.winner.map_or(0, |w| {
-                if w == g.side() {
-                    MATE - ply
-                } else {
-                    -MATE + ply
-                }
-            }))
+            Some(outcome.winner.map_or_else(
+                || g.draw_score(),
+                |w| {
+                    if w == g.side() {
+                        MATE - ply
+                    } else {
+                        -MATE + ply
+                    }
+                },
+            ))
         }
     }
     fn qsearch<G: SearchGame<Move = M>>(
@@ -723,6 +899,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         beta: i32,
         left: u8,
         ply: i32,
+        last: Option<[u16; 2]>,
     ) -> i32 {
         if self.expired() {
             return 0;
@@ -746,9 +923,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     return self.eval(g);
                 }
                 let (mut best, mut alpha) = (-MATE - 1, alpha);
-                for mv in by_priority(g, moves, None) {
+                for mv in by_priority(g, moves, None, self.pruning.lva) {
                     g.push(mv);
-                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1);
+                    let v = -self.qsearch(g, -beta, -alpha, left - 1, ply + 1, None);
                     g.pop();
                     if self.stopped {
                         return 0;
@@ -766,6 +943,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         let full_width = (G::MAY_KEEP_SIDE && g.finish_turn_in_quiescence(left))
             || (left > 0 && g.must_evade_check());
         let mut window = QuiescenceWindow::new(alpha, beta, false);
+        // The static score where captures are optional, so `qdelta` and
+        // `qrecap` may skip some.
+        let mut optional = None;
         if !full_width {
             let stand_pat = self.eval(g);
             // If the static score cannot raise alpha, the obligation does not
@@ -778,7 +958,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             if left == 0 {
                 return window.alpha();
             }
+            optional = (!forced).then_some(stand_pat);
         }
+        // Only the landing square of the previous capture stays contested.
+        let recapture = last.filter(|_| self.pruning.qrecap && left <= QSEARCH_PLIES - 2);
+        let mut only = recapture.filter(|_| {
+            optional.is_some()
+                && !G::FORCES_CAPTURE
+                && !G::MAY_KEEP_SIDE
+                && !is_mate_score(window.alpha())
+        });
         let moves = match generated {
             _ if full_width => match g.quiescence_turn_moves(&mut || self.expired()) {
                 Some(mut moves) => {
@@ -794,7 +983,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 None => return 0,
             },
             Some(moves) => moves,
-            None => match g.tactical_moves(&mut || self.expired()) {
+            None => match match only {
+                Some(landing) => g.tactical_moves_onto(landing, &mut || self.expired()),
+                None => g.tactical_moves(&mut || self.expired()),
+            } {
                 Some(moves) => moves,
                 None => return 0,
             },
@@ -808,14 +1000,33 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         self.set_wide(ply, full_width);
         let side = g.side();
-        for mv in by_priority(g, moves, None) {
+        let mut moves = by_priority(g, moves, None, self.pruning.lva).into_iter();
+        while let Some(mv) = moves.next() {
+            if self.pruning.qsee
+                && optional.is_some()
+                && !is_mate_score(window.alpha())
+                && g.loses_exchange(mv, QSEE_MARGIN)
+            {
+                continue;
+            }
+            let landing = g.landing(mv);
+            if let Some(stand_pat) = optional
+                && !is_mate_score(window.alpha())
+                && ((recapture.is_some() && landing.is_some() && landing != recapture)
+                    || (self.pruning.qdelta
+                        && !G::promotion(mv)
+                        && stand_pat + g.capture_value(mv) + QDELTA_MARGIN <= window.alpha()))
+                && !g.captures_royal(mv)
+            {
+                continue;
+            }
             g.push(mv);
             let (child_alpha, child_beta) = window.child_window();
             let next_left = left.saturating_sub(1);
             let v = if G::MAY_KEEP_SIDE && g.side() == side {
-                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1)
+                self.qsearch(g, -child_beta, -child_alpha, next_left, ply + 1, landing)
             } else {
-                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1)
+                -self.qsearch(g, child_alpha, child_beta, next_left, ply + 1, landing)
             };
             g.pop();
             if self.stopped {
@@ -823,6 +1034,15 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
             if let Some(score) = window.record_child(v, false).result {
                 return score;
+            }
+            if only.is_some() && is_mate_score(window.alpha()) {
+                // The other captures count again: continue with all of them.
+                only = None;
+                let Some(all) = g.tactical_moves(&mut || self.expired()) else {
+                    return 0;
+                };
+                moves = by_priority(g, all, None, self.pruning.lva).into_iter();
+                moves.find(|&m| m == mv);
             }
         }
         window.alpha()
@@ -846,7 +1066,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             return (0, None);
         }
         if depth == 0 {
-            return (self.qsearch(g, alpha, beta, 4, ply), None);
+            return (self.qsearch(g, alpha, beta, QSEARCH_PLIES, ply, None), None);
         }
         let pruning = self.pruning;
         let relative = pruning.ply_relative_mates();
@@ -876,7 +1096,13 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
         }
         let side = g.side();
         let pv_node = beta > alpha + 1;
-        let in_check = (pruning.rfp || pruning.lmr || pruning.nmp) && g.royal_threatened(side);
+        let in_check = (pruning.rfp || pruning.lmr || pruning.nmp)
+            && self
+                .checks
+                .get(ply as usize)
+                .copied()
+                .flatten()
+                .unwrap_or_else(|| g.royal_threatened(side));
         let prunable = !pv_node
             && !in_check
             && !G::FORCES_CAPTURE
@@ -884,7 +1110,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             && !is_mate_score(alpha)
             && !is_mate_score(beta);
         let static_eval = (prunable
-            && ((pruning.rfp && depth <= 6) || (pruning.nmp && depth >= 3)))
+            && ((pruning.rfp && depth <= 6)
+                || (pruning.nmp && depth >= 3)
+                || (pruning.fut && depth <= FUTILITY_DEPTH)))
             .then(|| self.eval(g))
             .filter(|eval| !is_mate_score(*eval));
         if pruning.rfp
@@ -908,8 +1136,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 self.null_plies.resize(child + 1, false);
             }
             self.null_plies[child] = true;
+            self.set_check(ply + 1, None);
             let score = if null_depth == 0 {
-                -self.qsearch(g, -beta, -beta + 1, 4, ply + 1)
+                -self.qsearch(g, -beta, -beta + 1, QSEARCH_PLIES, ply + 1, None)
             } else {
                 -self.negamax(g, null_depth, -beta, -beta + 1, ply + 1).0
             };
@@ -923,9 +1152,41 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 return (if is_mate_score(score) { beta } else { score }, None);
             }
         }
-        let Some(mut moves) = self.ordered(g, entry.and_then(|e| e.best), ply) else {
+        let best = entry.and_then(|e| e.best);
+        // With `fut`: the most a skipped quiet move is taken to score.
+        let futile = static_eval
+            .filter(|_| pruning.fut && depth <= FUTILITY_DEPTH)
+            .map(|eval| eval + FUTILITY_MARGIN * i32::from(depth))
+            .filter(|&bound| bound <= alpha);
+        let first = best.filter(|_| {
+            G::STAGED_MOVES
+                && pruning.poskey
+                && futile.is_none()
+                && reorder.is_none()
+                && !(LMR && G::REDUCE_QUIET_MOVES)
+        });
+        let moves = if first.is_some() {
+            Some(Vec::new())
+        } else if futile.is_some() {
+            g.tactical_moves(&mut || self.expired()).map(|mut moves| {
+                if let Some(best) = best
+                    && !moves.contains(&best)
+                {
+                    moves.push(best);
+                }
+                by_priority(g, moves, best, pruning.lva)
+            })
+        } else {
+            self.ordered(g, best, ply)
+        };
+        let Some(mut moves) = moves else {
             return (0, None);
         };
+        if let Some(bound) = futile
+            && moves.is_empty()
+        {
+            return (bound, None);
+        }
         if reorder.is_some() {
             let all = moves.len();
             moves.retain(|&m| !g.reorders_turn(m));
@@ -935,7 +1196,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             }
         }
         self.set_wide(ply, true);
-        if moves.is_empty() {
+        if moves.is_empty() && first.is_none() {
             return (
                 if G::NO_MOVE_LOSES {
                     -MATE + ply
@@ -954,12 +1215,45 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
             && !is_mate_score(alpha)
             && !is_mate_score(beta)
             && !g.royal_threatened(side);
-        let result = search_ordered_moves(
-            self,
-            moves,
+        // The number of searched moves after which quiet moves are skipped.
+        let late = (pruning.lmp && prunable && depth <= LMP_DEPTH && futile.is_none())
+            .then(|| LMP_MOVES << (depth - 1));
+        let skip_losing = pruning.see && prunable && depth <= SEE_DEPTH;
+        let (mut searched, mut skipped) = (0u32, false);
+        let mut hash_move = first;
+        let mut generated = first.is_none();
+        let mut moves = moves.into_iter();
+        let result = search_moves_from(
+            &mut (&mut *self, &mut *g),
+            |(search, g)| {
+                if let Some(mv) = hash_move.take() {
+                    searched += 1;
+                    return Ok(Some(mv));
+                }
+                if !generated {
+                    generated = true;
+                    moves = search.ordered(&**g, first, ply).ok_or(())?.into_iter();
+                    let repeated = moves.next();
+                    debug_assert!(repeated == first);
+                }
+                let next = moves.find(|&mv| {
+                    let skip = searched > 0
+                        && Some(mv) != best
+                        && ((late.is_some_and(|late| searched >= late)
+                            && g.reducible(mv)
+                            && !search.is_killer(mv, ply))
+                            || (skip_losing
+                                && g.capture_value(mv) != 0
+                                && g.loses_exchange(mv, QSEE_MARGIN * i32::from(depth))));
+                    skipped |= skip;
+                    !skip
+                });
+                searched += u32::from(next.is_some());
+                Ok(next)
+            },
             (alpha, beta),
             -MATE - 1,
-            |search, mv, node| {
+            |(search, g), mv, node| {
                 let quiet_late = can_reduce
                     && node.number >= 5
                     && !is_mate_score(node.best_score)
@@ -971,13 +1265,13 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                     && node.number > 1 + u32::from(pv_node)
                     && entry.is_none_or(|entry| entry.best != Some(mv))
                     && g.reducible(mv);
-                let killer = search
-                    .killers
-                    .get(ply as usize)
-                    .is_some_and(|k| k.contains(&Some(mv)));
+                let killer = search.is_killer(mv, ply);
                 g.push(mv);
                 let same_side = G::MAY_KEEP_SIDE && g.side() == side;
-                let reduction = if reducible && !g.royal_threatened(side ^ 1) {
+                // A turn of several actions may keep the side to move.
+                let check = (reducible || quiet_late).then(|| g.royal_threatened(side ^ 1));
+                search.set_check(ply + 1, check.filter(|_| !G::MAY_KEEP_SIDE));
+                let reduction = if reducible && check == Some(false) {
                     (lmr_reduction(depth, node.number) - i32::from(pv_node) - i32::from(killer))
                         .clamp(0, i32::from(depth) - 2)
                 } else {
@@ -986,8 +1280,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 let trial = if reduction > 0 {
                     search.stats.lmr_reductions += 1;
                     ChildTrial::Reduced(reduction as u8)
-                } else if quiet_late && !g.royal_threatened(side ^ 1) {
+                } else if quiet_late && check == Some(false) {
                     ChildTrial::Lmr
+                } else if pruning.zw && node.number > 1 && node.window.0 + 1 < node.window.1 {
+                    ChildTrial::Pvs
                 } else {
                     ChildTrial::pvs(PVS, depth, node.window, node.number == 1)
                 };
@@ -1014,9 +1310,9 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                         }
                         // search_child uses negated child windows and scores.
                         let value = if same_side {
-                            -search.negamax(g, depth, -beta, -alpha, ply + 1).0
+                            -search.negamax(&mut **g, depth, -beta, -alpha, ply + 1).0
                         } else {
-                            search.negamax(g, depth, alpha, beta, ply + 1).0
+                            search.negamax(&mut **g, depth, alpha, beta, ply + 1).0
                         };
                         if search.stopped {
                             Err(())
@@ -1028,7 +1324,7 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 g.pop();
                 result
             },
-            |search, mv, update| {
+            |(search, _), mv, update| {
                 if ply == 0
                     && update.improved
                     && (search.first_iteration || (pruning.partial && update.number > 1))
@@ -1038,9 +1334,16 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 Ok(())
             },
         );
-        let Ok(result) = result else {
+        let Ok(mut result) = result else {
             return (0, None);
         };
+        if let Some(bound) = futile {
+            result.score = result.score.max(bound);
+        }
+        if skipped && result.score < alpha && is_mate_score(result.score) {
+            // A skipped move may still escape the mate.
+            result.score = alpha;
+        }
         if pruning.order
             && result.score >= beta
             && let Some(mv) = result.best_move
@@ -1121,7 +1424,7 @@ pub(super) fn search_position<G: SearchGame>(
     let mut completed_move = None;
     let mut completed_depth = 0;
     let mut score = search.terminal(game, 0).unwrap_or_else(|| game.evaluate());
-    let stop_factor = ITERATION_STOP_FACTOR.with(Cell::get);
+    let stop_factor = iteration_stop_factor();
     // Nodes used after the previous completed iteration and that iteration's cost.
     let (mut used_after_completed, mut last_iteration_nodes) = (0u64, 0u64);
     if outcome == Outcome::ONGOING && fallback.is_some() {
@@ -1163,10 +1466,15 @@ pub(super) fn search_position<G: SearchGame>(
     }
     let elapsed_ms = search.start.elapsed().as_secs_f64() * 1000.;
     let (best_move, _) = select_root_move(None, completed_move, || fallback);
-    let best_move = best_move.map(|mv| game.root_move(mv));
+    let mut best_turn = best_move.map_or(vec![], |mv| game.root_turn(mv));
+    let best_move = best_turn.first().copied();
+    if best_turn.len() == 1 {
+        best_turn.clear();
+    }
     Ok(SearchResult {
         schema_version: G::SCHEMA,
         best_move,
+        best_turn,
         completed_depth,
         timed_out: search.stopped && elapsed_ms >= f64::from(timeout_ms),
         node_limit_reached: search.stopped && search.nodes >= search.limit,
@@ -1188,7 +1496,7 @@ fn chu_node_budget_restores_completed_turn_history() {
     let before = game.to_json();
     // Enter the first child, then interrupt before it settles.
     let mut search = new_search(Instant::now(), 10_000, 2, None, JsonPruning::default());
-    let result = search.negamax(&mut game, 2, -MATE - 1, MATE + 1, 0);
+    let result = search.negamax(&mut game.game, 2, -MATE - 1, MATE + 1, 0);
     assert!(search.stopped);
     assert_eq!(search.nodes, 2);
     assert_eq!(result, (0, None));
@@ -1204,9 +1512,9 @@ fn chu_node_budget_restores_completed_turn_history() {
 ))]
 #[test]
 fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
-    use super::chu::{ChuGame, ChuPosition, ChuState};
+    use super::chu::{ChuGame, ChuState};
     use super::{PlacedPiece, WirePosition};
-    let position = ChuPosition::from_wire(&WirePosition {
+    let mut game = ChuGame::from_wire(WirePosition {
         side_to_move: 0,
         pieces: [
             ([1, 12], "ah", 0),
@@ -1226,9 +1534,8 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         state: ChuState::default(),
     })
     .unwrap();
-    let mut game = ChuGame::from_position(position);
     let before = game.to_json();
-    let key = game.key();
+    let key = game.game.key();
     let mut search = new_search(
         Instant::now(),
         10_000,
@@ -1236,10 +1543,30 @@ fn chu_late_quiet_moves_are_reduced_and_the_fail_low_is_not_cached() {
         None,
         JsonPruning::default(),
     );
-    assert_eq!(search.negamax(&mut game, 3, 10_000, 10_001, 1).0, 10_000);
+    assert_eq!(
+        search.negamax(&mut game.game, 3, 10_000, 10_001, 1).0,
+        10_000
+    );
     assert!(!search.stopped);
     assert!(search.stats.lmr_reductions > 0);
     assert_eq!(search.stats.lmr_researches, 0);
     assert!(!search.tt.contains_key(&key));
     assert_eq!(game.to_json(), before);
+}
+
+#[test]
+fn recommended_json_pruning_by_rule() {
+    let spec = |rule| JsonPruning::recommended(rule).to_string();
+    let all = "poskey,keeptt,order,lmr,rfp,partial";
+    assert_eq!(
+        spec("chushogi"),
+        "poskey,keeptt,order,lmr,rfp,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see"
+    );
+    assert_eq!(spec("daishogi"), all);
+    assert_eq!(spec("coin"), all);
+    assert_eq!(spec("kiruke"), all);
+    assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("taikyoku"), "none");
 }

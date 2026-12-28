@@ -91,7 +91,10 @@ heian-9x9 = ["heian", "haitaka-types/heian-9x9"]
 extended-rules = ["dep:serde", "dep:serde_json"]
 shoshogi = ["classical-rules"]
 
-chushogi = ["extended-rules", "dep:sha2"]
+chushogi = ["classical-rules", "dep:sha2"]
+
+# Quantum shogi (Shogitter 108 family): superposed pieces with Hall-theorem collapse.
+quantum = ["extended-rules"]
 
 classical-rules = ["extended-rules"]
 torishogi = ["classical-rules"]
@@ -212,3 +215,12 @@ shogi-3d = ["classical-nnue"]
 minishogi-3d = ["classical-nnue"]
 kerorinmura = ["classical-nnue"]
 medamagaeru = ["classical-nnue"]
+
+four-player = ["extended-rules"]
+yonin-shogi = ["four-player"]
+yonin-doubles = ["four-player"]
+yonin-true-doubles = ["four-player"]
+goban-yonin-shogi = ["four-player"]
+yonin-medamagaeru = ["four-player"]
+random-shogi = ["classical-nnue"]
+gorimuchu = ["classical-nnue"]

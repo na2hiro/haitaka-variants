@@ -103,15 +103,7 @@ impl Enumeration<'_> {
                 result = self.emit(p, root, path, eligible, early);
             }
             if result == Some(false) && !early && t.next.is_some() && path.len() < MAX_HOPS {
-                result = self.visit(
-                    p,
-                    root,
-                    t.to,
-                    t.next,
-                    path,
-                    eligible,
-                    first.or(Some(t.to)),
-                );
+                result = self.visit(p, root, t.to, t.next, path, eligible, first.or(Some(t.to)));
             }
             path.pop();
             undo.restore(p);
@@ -156,4 +148,66 @@ pub(super) fn enumerate(
     e.out.sort();
     e.out.dedup();
     Some(e.out)
+}
+/// The turn's capture value, collected in a set of squares.
+pub(super) fn capture_value(p: &Pos, m: LargeMove) -> i32 {
+    let from = Pos::index(m.from).unwrap();
+    let c = p.cells[from].unwrap();
+    let mut seen = BTreeSet::new();
+    let mut value = 0;
+    for &at in m.path.iter() {
+        let i = Pos::index(at).unwrap();
+        if i != from && seen.insert(i) {
+            if let Some(v) = p.cells[i] {
+                value += Pos::def(v).value;
+            }
+        }
+    }
+    let end = Pos::index(*m.path.last().unwrap()).unwrap();
+    if m.path.len() == 1 {
+        let (x, y) = Geometry::coordinates(from).unwrap();
+        let (u, v) = Geometry::coordinates(end).unwrap();
+        let sign = if c.color == 0 { 1 } else { -1 };
+        let dir = (
+            ((u as isize - x as isize).signum()) * sign,
+            ((v as isize - y as isize).signum()) * sign,
+        );
+        if MOVEMENT[c.piece.0 as usize]
+            .root
+            .iter()
+            .any(|p| p.kind == 100 && p.delta == dir)
+        {
+            for i in through_squares(from, end) {
+                if seen.insert(i) {
+                    if let Some(v) = p.cells[i] {
+                        value += if v.color == c.color {
+                            -Pos::def(v).value
+                        } else {
+                            Pos::def(v).value
+                        };
+                    }
+                }
+            }
+        }
+    }
+    let promoted = if m.promotion {
+        Pos::def(c).promotion.map(|id| Cell {
+            piece: id,
+            color: c.color,
+        })
+    } else {
+        None
+    };
+    if fire(c) || promoted.is_some_and(fire) {
+        for &(dx, dy) in KING {
+            if let Some(i) = Geometry::offset(end, dx, dy) {
+                if i != from && seen.insert(i) {
+                    if let Some(v) = p.cells[i].filter(|v| v.color != c.color) {
+                        value += Pos::def(v).value;
+                    }
+                }
+            }
+        }
+    }
+    value
 }

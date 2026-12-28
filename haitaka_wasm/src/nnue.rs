@@ -1,4 +1,4 @@
-#[cfg(feature = "classical-nnue")]
+#[cfg(any(feature = "classical-nnue", feature = "four-player"))]
 pub mod classical;
 
 use haitaka::RuleSpec;
@@ -1473,7 +1473,8 @@ impl FeatureTransformer {
         const _: () = assert!(TRANSFORMED_FEATURE_DIMENSIONS % CHUNK == 0);
         let (removed, added) = (delta.removed(), delta.added());
         for start in (0..TRANSFORMED_FEATURE_DIMENSIONS).step_by(CHUNK) {
-            let mut chunk: [i16; CHUNK] = accumulator.sums[start..start + CHUNK].try_into().unwrap();
+            let mut chunk: [i16; CHUNK] =
+                accumulator.sums[start..start + CHUNK].try_into().unwrap();
             for &index in removed {
                 let row = &self.weights[index * TRANSFORMED_FEATURE_DIMENSIONS + start..][..CHUNK];
                 for (value, &weight) in chunk.iter_mut().zip(row) {
