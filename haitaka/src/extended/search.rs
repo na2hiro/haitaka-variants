@@ -246,16 +246,22 @@ const RECOMMENDED: &[&str] = &[
     "ai-torazu-gin",
     "alice",
     "all-in",
+    "anti-kiruke",
+    "atomic",
     "checker-shogi",
+    "coin",
     "cylinder",
     "daishogi",
     "diamond",
     "dobutsu",
+    "donden-gaeshi",
     "donut",
     "doukin",
     "duck",
+    "epoxy",
     "footwork",
     "fuseki",
+    "gravity",
     "gyaku",
     "hanno",
     "happokei",
@@ -269,6 +275,7 @@ const RECOMMENDED: &[&str] = &[
     "kanashibari",
     "kerorinmura",
     "kinkei-mai",
+    "kiruke",
     "kokose",
     "kyo-left",
     "kyo-right",
@@ -288,10 +295,12 @@ const RECOMMENDED: &[&str] = &[
     "nifu-ari",
     "nigyoku",
     "nitesashishogi",
+    "nuclear",
     "patrol",
     "queen-king",
     "reflect",
     "rensa",
+    "reversi",
     "rokuroku",
     "seireigi",
     "semai",
@@ -311,6 +320,7 @@ const RECOMMENDED: &[&str] = &[
     "torishogi",
     "toruichi",
     "totsugeki",
+    "underwater",
     "volleyball",
     "washogi",
     "xiangqi",
@@ -1534,6 +1544,8 @@ fn recommended_json_pruning_by_rule() {
         "poskey,keeptt,order,lmr,rfp,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see"
     );
     assert_eq!(spec("daishogi"), all);
+    assert_eq!(spec("coin"), all);
+    assert_eq!(spec("kiruke"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
