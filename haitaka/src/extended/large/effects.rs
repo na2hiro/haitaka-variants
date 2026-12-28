@@ -75,10 +75,9 @@ pub(super) fn settle_residents(p: &mut Pos, to: usize) {
     // introduce a resident absent from the prior, already normalized list.
     let cells = &p.cells;
     p.state.shitenno.retain(|r| {
-        cells[Pos::index(r.at).unwrap()]
-            .is_some_and(|c| c.color == r.color && Pos::def(c).id == "fp")
+        cells[Pos::index(r.at).unwrap()].is_some_and(|c| c.color == r.color && has(c, FREEZER))
     });
-    if let Some(c) = p.cells[to].filter(|c| Pos::def(*c).id == "fp") {
+    if let Some(c) = p.cells[to].filter(|c| has(*c, FREEZER)) {
         let r = Resident {
             at: Pos::at(to),
             color: c.color,

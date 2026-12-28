@@ -218,3 +218,16 @@ fn targeted_emperor_validation_matches_complete_generation() {
         );
     }
 }
+
+/// A lion may not take a distant lion that only an emperor protects, unless
+/// another piece keeps that emperor from taking back.
+#[test]
+fn an_emperor_protects_its_lion() {
+    let capture = mv([10, 12], &[[10, 10]], true);
+    let pieces = [([10, 12], "bl", 0), ([10, 10], "bl", 1), ([3, 3], "ix", 1)];
+    assert!(game(&pieces[..2]).moves().contains(&capture));
+    assert!(!game(&pieces).moves().contains(&capture));
+    assert!(game(&pieces).play(capture).is_err());
+    let supported = [pieces[0], pieces[1], pieces[2], ([10, 11], "aa", 0)];
+    assert!(game(&supported).moves().contains(&capture));
+}
