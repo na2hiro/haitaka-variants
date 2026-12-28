@@ -891,6 +891,7 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     type Move = G::Move;
     const SCHEMA: u8 = G::SCHEMA;
     const REDUCE_QUIET_MOVES: bool = G::REDUCE_QUIET_MOVES;
+    const STAGED_MOVES: bool = G::STAGED_MOVES;
     const FORCES_CAPTURE: bool = G::FORCES_CAPTURE;
     const MAY_FORCE_TACTICS: bool = G::MAY_FORCE_TACTICS;
     const NO_MOVE_LOSES: bool = G::NO_MOVE_LOSES;
@@ -990,6 +991,13 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     fn pop_null(&mut self) {
         self.game.pop_null();
         self.stack.pop();
+    }
+    fn tactical_moves_onto(
+        &self,
+        landing: [u16; 2],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<Self::Move>> {
+        self.game.tactical_moves_onto(landing, stop)
     }
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
         self.game.tactical_moves(stop)

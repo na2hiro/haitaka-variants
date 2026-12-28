@@ -287,6 +287,7 @@ const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
     feature = "sanmaime",
     feature = "inochinotokin",
     feature = "shihonkangen",
+    feature = "ningenshogi",
     feature = "igyoku",
     feature = "hitomasuou",
     feature = "minishogi",
@@ -304,9 +305,20 @@ const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
     feature = "suika",
 )) {
     "poskey,lmr,nmp,rfp"
+} else if cfg!(not(any(
+    feature = "donor-category",
+    feature = "win-condition-category",
+    feature = "king-constraint-category",
+    feature = "hand-category",
+    feature = "variant-board",
+    feature = "extended-json"
+))) {
+    // Standard shogi: +19 [-19, +57], in line with the rules above.
+    "poskey,lmr,nmp,rfp"
 } else {
-    // Standard shogi, Board rules without a measurement, and 対面将棋
-    // (taimen), where every measured bundle stayed at or below zero.
+    // Board rules without a measurement, 増殖将棋 (zoshoku, -19) and
+    // 手数将棋 (tesushogi, not measurable), and 対面将棋 (taimen), where
+    // every measured bundle stayed at or below zero.
     "none"
 };
 
@@ -458,6 +470,29 @@ pub(crate) fn null_move_reduction(depth: u8, eval_minus_beta: i32) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recommended_spec_by_build() {
+        let bundle = "poskey,lmr,nmp,rfp";
+        if cfg!(any(
+            feature = "taimen",
+            feature = "zoshoku",
+            feature = "tesushogi"
+        )) {
+            assert_eq!(recommended_spec(), "none");
+        } else if cfg!(feature = "ningenshogi") {
+            assert_eq!(recommended_spec(), bundle);
+        } else if cfg!(not(any(
+            feature = "donor-category",
+            feature = "win-condition-category",
+            feature = "king-constraint-category",
+            feature = "hand-category",
+            feature = "variant-board",
+            feature = "extended-json"
+        ))) {
+            assert_eq!(recommended_spec(), bundle);
+        }
+    }
 
     #[test]
     fn parses_and_prints_specs() {
