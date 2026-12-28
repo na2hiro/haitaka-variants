@@ -867,6 +867,21 @@ impl<R: ClassicalRule> Position<R> {
             R::atoms()
         }
     }
+    /// The squares of `color`'s pieces that `test` accepts.
+    fn squares_where(
+        &self,
+        color: u8,
+        test: impl Fn(PieceId) -> bool,
+    ) -> <R::Geometry as BoardGeometry>::Bits {
+        let mut left = self.occupied[color as usize];
+        let mut found = <R::Geometry as BoardGeometry>::Bits::EMPTY;
+        while let Some(at) = left.pop_first() {
+            if self.cells[at].is_some_and(|c| test(c.piece)) {
+                found.insert(at);
+            }
+        }
+        found
+    }
     /// An enemy `continues` piece within two squares of `color`'s royals,
     /// wherever its path is blocked.
     fn lion_near_royal(&self, color: u8) -> bool {
@@ -905,9 +920,9 @@ impl<R: ClassicalRule> Position<R> {
             let mut protected = false;
             while let Some(from) = defenders.pop_first() {
                 let c = self.cells[from].unwrap();
-                if atoms
-                    .attacks(c.piece, c.color, from, occupied)
-                    .contains(target)
+                let square = <R::Geometry as BoardGeometry>::Bits::EMPTY.with(target);
+                if atoms.attacks_within(c.piece, c.color, from, occupied, square)
+                    != <R::Geometry as BoardGeometry>::Bits::EMPTY
                 {
                     protected = true;
                     break;
@@ -2119,7 +2134,7 @@ impl<R: ClassicalRule> Position<R> {
             };
             return Some(
                 !self
-                    .classical_moves_where::<false>(1, Some(&survives), stop)?
+                    .classical_moves_where::<false>(1, Some(&survives), None, stop)?
                     .is_empty(),
             );
         }
@@ -2131,7 +2146,7 @@ impl<R: ClassicalRule> Position<R> {
         let escapes = |mv| !self.classical_apply(mv).classical_attacked(self.side);
         Some(
             !self
-                .classical_moves_where::<false>(1, Some(&escapes), stop)?
+                .classical_moves_where::<false>(1, Some(&escapes), None, stop)?
                 .is_empty(),
         )
     }
@@ -2229,16 +2244,18 @@ impl<R: ClassicalRule> Position<R> {
         limit: usize,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
-        self.classical_moves_where::<false>(limit, None, stop)
+        self.classical_moves_where::<false>(limit, None, None, stop)
     }
     /// Legal moves that also satisfy `keep`, which is tested first.
     /// With `TACTICAL`, `keep` must reject every move that neither captures
     /// material nor promotes; such candidates are then not even built, and
-    /// drops are skipped.
+    /// drops are skipped. With `R::OPEN_REACH`, `onto` limits single steps and
+    /// slides to these squares; pieces that `continue` are not limited.
     fn classical_moves_where<const TACTICAL: bool>(
         &self,
         limit: usize,
         keep: Option<&dyn Fn(ClassicalMove<R>) -> bool>,
+        onto: Option<<R::Geometry as BoardGeometry>::Bits>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
         if self.classical_capture_outcome() != Outcome::ONGOING || limit == 0 {
@@ -2316,6 +2333,15 @@ impl<R: ClassicalRule> Position<R> {
         };
         if R::SPECIAL != Special::None {
             pieces = self.special_sources(pieces);
+        }
+        if let Some(onto) = onto
+            && R::OPEN_REACH
+        {
+            pieces = R::atoms()
+                .unwrap()
+                .sources(color, onto)
+                .union(self.squares_where(color, |piece| R::continues(piece)))
+                .intersection(pieces);
         }
         if R::DISTINCT_MOVERS {
             for at in R::spent_squares(&self.state).into_iter().flatten() {
@@ -2395,6 +2421,22 @@ impl<R: ClassicalRule> Position<R> {
                     occupied,
                     allowed.intersection(friends.complement()),
                 );
+            } else if TACTICAL && R::OPEN_REACH && !R::continues(c.piece) {
+                let promotion = R::atoms().unwrap().promotion_zone(c.color);
+                let mut allowed = self.occupied[(c.color ^ 1) as usize];
+                if !only_captures {
+                    allowed = if promotion.contains(from) {
+                        friends.complement()
+                    } else {
+                        allowed.union(promotion.intersection(friends.complement()))
+                    };
+                }
+                if let Some(onto) = onto {
+                    allowed = allowed.intersection(onto);
+                }
+                reach = R::atoms()
+                    .unwrap()
+                    .attacks_within(c.piece, c.color, from, occupied, allowed);
             } else if R::BITBOARD_MOVEGEN {
                 reach = if R::RENSA {
                     Self::rensa_targets(from, friends, &direct)
@@ -3066,6 +3108,7 @@ impl<R: ClassicalRule> ClassicalGame<R> {
                         .classical_moves_where::<false>(
                             1,
                             Some(&|candidate| candidate == mv),
+                            None,
                             &mut || false,
                         )
                         .unwrap()
@@ -3452,6 +3495,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     const MAY_FORCE_TACTICS: bool = R::CHECKER || R::SQUEEZE;
     const NO_MOVE_LOSES: bool = R::STUCK_LOSES;
     const REDUCE_QUIET_MOVES: bool = R::REDUCE_QUIET_MOVES;
+    const STAGED_MOVES: bool = R::OPEN_REACH;
     const FORCES_CAPTURE: bool = R::FORCE_CAPTURE;
     const MAY_KEEP_SIDE: bool = !R::TURN_SCHEDULE.is_empty()
         || matches!(R::SPECIAL, Special::Speed | Special::Duck | Special::Tokoyo);
@@ -3560,12 +3604,43 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
             R::MOVE_EFFECTS
                 .is_empty()
                 .then_some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+            None,
             stop,
         )?;
         #[cfg(test)]
         {
             let mut all = self.paths(usize::MAX, &mut || false).unwrap();
             all.retain(|&m| keep(m));
+            assert_eq!(moves, all);
+        }
+        Some(moves)
+    }
+    fn tactical_moves_onto(
+        &self,
+        landing: [u16; 2],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<Self::Move>> {
+        if !R::OPEN_REACH || self.pending().is_some() {
+            return self.tactical_moves(stop);
+        }
+        let position = self.current();
+        let onto = position
+            .squares_where(position.side ^ 1, |piece| R::PIECES[piece.0 as usize].royal)
+            .with(Position::<R>::idx(landing));
+        let keep = |m: ClassicalMove<R>| {
+            (self.landing(m) == Some(landing) && (self.capture_value(m) != 0 || m.promotes()))
+                || self.captures_royal(m)
+        };
+        let moves = position.classical_moves_where::<true>(
+            usize::MAX,
+            Some(&keep as &dyn Fn(ClassicalMove<R>) -> bool),
+            Some(onto),
+            stop,
+        )?;
+        #[cfg(test)]
+        {
+            let mut all = self.tactical_moves(&mut || false).unwrap();
+            all.retain(|&m| self.landing(m) == Some(landing) || self.captures_royal(m));
             assert_eq!(moves, all);
         }
         Some(moves)

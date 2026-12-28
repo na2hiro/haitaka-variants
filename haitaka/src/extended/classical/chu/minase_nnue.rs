@@ -82,7 +82,7 @@ impl MinaseNnue {
 struct V2 {
     linear: Box<[[i16; 2]]>,
     weights: Box<[[i16; WIDTH]]>,
-    bias: [i32; WIDTH],
+    bias: [i16; WIDTH],
     output: [[i16; WIDTH]; 2],
     output_bias: i32,
     scale: i64,
@@ -90,7 +90,8 @@ struct V2 {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Accumulator<const N: usize> {
-    hidden: [[i32; N]; 2],
+    /// `check_hidden` bounds these sums on loading.
+    hidden: [[i16; N]; 2],
     linear: [[i32; 2]; 2],
     pieces: usize,
     lion_square: Option<usize>,
@@ -163,8 +164,8 @@ impl V2 {
         }
         Ok(Self {
             linear,
+            bias: check_hidden(&bias, &weights).map_err(invalid)?,
             weights,
-            bias,
             output,
             output_bias,
             scale: (f64::from(cp_per_logit) * 65_536.0 / (127.0 * 4096.0)).round_ties_even() as i64,
@@ -226,8 +227,8 @@ impl V2 {
         }
         Ok(Self {
             linear: linear.into(),
+            bias: check_hidden(&bias, &weights)?,
             weights: weights.into(),
-            bias,
             output,
             output_bias,
             scale: i64::from(scale),
@@ -236,7 +237,7 @@ impl V2 {
 }
 
 trait Model<const N: usize> {
-    fn bias(&self) -> [i32; N];
+    fn bias(&self) -> [i16; N];
     fn row(&self, feature: usize) -> &[i16; N];
     fn linear(&self, feature: usize) -> [i32; 2];
     fn evaluate(&self, acc: &Accumulator<N>, side: usize) -> i32;
@@ -246,7 +247,7 @@ trait Model<const N: usize> {
             *sum += weight;
         }
         for (sum, &weight) in acc.hidden[side].iter_mut().zip(self.row(feature)) {
-            *sum += i32::from(weight);
+            *sum += weight;
         }
     }
 
@@ -372,28 +373,55 @@ impl Changes {
     }
 }
 
+/// Whether a hidden sum of any position fits an i16: the bias, the 92 pieces
+/// and the lion square at their largest weights.
+pub(super) fn check_hidden<const N: usize>(
+    bias: &[i32; N],
+    weights: &[[i16; N]],
+) -> Result<[i16; N], &'static str> {
+    let mut column = vec![0u16; weights.len()];
+    for (i, bias) in bias.iter().enumerate() {
+        for (value, row) in column.iter_mut().zip(weights) {
+            *value = row[i].unsigned_abs();
+        }
+        let at = column.len() - 93;
+        let (_, &mut least, above) = column.select_nth_unstable(at);
+        let sum = u32::from(least) + above.iter().map(|&v| u32::from(v)).sum::<u32>();
+        if sum + bias.unsigned_abs() > i16::MAX as u32 {
+            return Err("hidden sums may leave 16 bits");
+        }
+    }
+    Ok(bias.map(|v| v as i16))
+}
+
 /// `old` plus the rows of `plus` minus those of `minus`.
-fn rewrite<const N: usize>(old: &[i32; N], plus: &[&[i16; N]], minus: &[&[i16; N]]) -> [i32; N] {
+fn rewrite<const N: usize>(old: &[i16; N], plus: &[&[i16; N]], minus: &[&[i16; N]]) -> [i16; N] {
     let mut out = [0; N];
     match (plus, minus) {
         // A quiet move, and a capture.
         ([a], [b]) => {
             for i in 0..N {
-                out[i] = old[i] + (i32::from(a[i]) - i32::from(b[i]));
+                out[i] = old[i].wrapping_add(a[i]).wrapping_sub(b[i]);
             }
         }
         ([a], [b, c]) => {
             for i in 0..N {
-                out[i] = old[i] + (i32::from(a[i]) - i32::from(b[i]) - i32::from(c[i]));
+                out[i] = old[i]
+                    .wrapping_add(a[i])
+                    .wrapping_sub(b[i])
+                    .wrapping_sub(c[i]);
             }
         }
         _ => {
             out = *old;
-            for (rows, sign) in [(plus, 1), (minus, -1)] {
-                for row in rows {
-                    for (sum, &weight) in out.iter_mut().zip(row.iter()) {
-                        *sum += sign * i32::from(weight);
-                    }
+            for row in plus {
+                for (sum, &weight) in out.iter_mut().zip(row.iter()) {
+                    *sum = sum.wrapping_add(weight);
+                }
+            }
+            for row in minus {
+                for (sum, &weight) in out.iter_mut().zip(row.iter()) {
+                    *sum = sum.wrapping_sub(weight);
                 }
             }
         }
@@ -407,7 +435,7 @@ fn board_feature(square: usize, cell: Cell, side: usize) -> usize {
 }
 
 impl Model<WIDTH> for V2 {
-    fn bias(&self) -> [i32; WIDTH] {
+    fn bias(&self) -> [i16; WIDTH] {
         self.bias
     }
 
@@ -427,7 +455,7 @@ impl Model<WIDTH> for V2 {
         for (perspective, weights) in [side, side ^ 1].into_iter().zip(&self.output) {
             for (&value, &weight) in acc.hidden[perspective].iter().zip(weights) {
                 let value = value.clamp(0, 127);
-                output += ((value * value) >> 7) * i32::from(weight);
+                output += i32::from((value * value) >> 7) * i32::from(weight);
             }
         }
         let nonlinear = (i64::from(output) * self.scale + 32_768) >> 16;
@@ -496,6 +524,7 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
     type Move = ChuMove;
     const SCHEMA: u8 = ClassicalGame::<Chushogi>::SCHEMA;
     const REDUCE_QUIET_MOVES: bool = ClassicalGame::<Chushogi>::REDUCE_QUIET_MOVES;
+    const STAGED_MOVES: bool = ClassicalGame::<Chushogi>::STAGED_MOVES;
     const NO_MOVE_LOSES: bool = ClassicalGame::<Chushogi>::NO_MOVE_LOSES;
 
     fn moves(&self, limit: usize, stop: &mut dyn FnMut() -> bool) -> Option<Vec<ChuMove>> {
@@ -504,6 +533,14 @@ impl<M: Model<N>, const N: usize> SearchGame for NnueGame<'_, M, N> {
 
     fn tactical_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<ChuMove>> {
         self.game.tactical_moves(stop)
+    }
+
+    fn tactical_moves_onto(
+        &self,
+        landing: [u16; 2],
+        stop: &mut dyn FnMut() -> bool,
+    ) -> Option<Vec<ChuMove>> {
+        self.game.tactical_moves_onto(landing, stop)
     }
 
     fn outcome(&self, stop: &mut dyn FnMut() -> bool) -> Option<Outcome> {
