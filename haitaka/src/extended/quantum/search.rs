@@ -984,6 +984,7 @@ impl Searcher<'_> {
         Ok(SearchResult {
             schema_version: super::SCHEMA,
             best_move,
+            best_turn: vec![],
             completed_depth,
             timed_out: s.stopped && elapsed_ms >= f64::from(timeout_ms),
             node_limit_reached: s.stopped && s.nodes >= s.limit,
