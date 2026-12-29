@@ -94,6 +94,8 @@ macro_rules! cube_rule {
             const UCHIFU: Option<PieceId> = Some(PAWN);
             const BITBOARD_MOVEGEN: bool = true;
             const SORTED_MOVES: bool = true;
+            // Every capture takes one piece on its landing square.
+            const EXCHANGES: bool = true;
 
             fn continuation(_: PieceId, _: (isize, isize)) -> Option<&'static [(isize, isize)]> {
                 None

@@ -239,6 +239,9 @@ const RECOMMENDED_EXTRA: &[(&str, &[&str])] = &[
     ("shoshogi", &["zw", "fut", "lva", "lmp"]),
     ("heian-dai", &["zw", "fut", "lva", "lmp"]),
     ("minishogi-3d", &["zw", "fut", "lva"]),
+    // `all,partial` alone lost to no pruning; with the other four the search
+    // gets past depth 1.
+    ("shogi-3d", &["qdelta", "zw", "fut", "lva"]),
     // A Volleyball turn is three actions, mostly in any order.
     ("volleyball", &["reorder"]),
     // Four-player singles: without `paranoid` they search with MaxN, where the
@@ -1573,6 +1576,7 @@ fn recommended_json_pruning_by_rule() {
         assert_eq!(spec(rule), format!("{all},zw,fut,lva,lmp"));
     }
     assert_eq!(spec("minishogi-3d"), format!("{all},zw,fut,lva"));
+    assert_eq!(spec("shogi-3d"), format!("{all},qdelta,zw,fut,lva"));
     assert_eq!(spec("coin"), all);
     assert_eq!(spec("kiruke"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
