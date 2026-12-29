@@ -1621,6 +1621,11 @@ fn every_option_plays_a_legal_game() {
     for _ in 0..12 {
         let found = compiled::search_json(&game, 4, 60_000, 400).unwrap();
         let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+        // Taikyoku Shogi can lose its king within twelve plies.
+        if found["outcome"]["kind"] != "ongoing" {
+            break;
+        }
+        assert!(!found["bestMove"].is_null());
         let mv = found["bestMove"].to_string();
         game = compiled::apply_move_json(&game, &mv).unwrap();
     }
