@@ -243,6 +243,9 @@ pub trait ClassicalRule:
     fn continues(_id: PieceId) -> bool {
         Self::LION
     }
+    /// Landing squares and exchanges for the `qrecap`, `qsee` and `see`
+    /// options. Needs plain captures on the squares of a move's path.
+    const EXCHANGES: bool = Self::OPEN_REACH || Self::LION;
     /// Late move reductions of the `search-lmr` experiment. A move to an
     /// empty square is not quiet under a try win or forced captures.
     const REDUCE_QUIET_MOVES: bool = Self::CHECK
@@ -283,6 +286,7 @@ macro_rules! classical_rule {
             type Geometry = Rect<$size, $size>;
             atom_tables!($size, $size);
             const CACHE_ROYALS: bool = true;
+            const OPEN_REACH: bool = true;
             type State = $state;
             type Hands = $hands;
             type Placement = ClassicalPiece;
@@ -326,6 +330,7 @@ macro_rules! classical_rule {
             const STALEMATE: bool = $stale;
             const ONLY_KINGS: bool = $kings;
             const LION: bool = $lion;
+            const BITBOARD_MOVEGEN: bool = true;
             const UCHIFU: Option<PieceId> = $uchi;
             fn continuation(
                 id: PieceId,
@@ -2258,6 +2263,7 @@ impl<R: ClassicalRule> Position<R> {
         onto: Option<<R::Geometry as BoardGeometry>::Bits>,
         stop: &mut dyn FnMut() -> bool,
     ) -> Option<Vec<ClassicalMove<R>>> {
+        const { assert!(R::BITBOARD_MOVEGEN || !R::OPEN_REACH) };
         if self.classical_capture_outcome() != Outcome::ONGOING || limit == 0 {
             return Some(vec![]);
         }
@@ -3724,7 +3730,7 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
         self.current().cells[Position::<R>::idx(from)].map_or(0, |c| Position::<R>::def(c).value)
     }
     fn loses_exchange(&self, mv: Self::Move, margin: i32) -> bool {
-        if !R::LION {
+        if !R::EXCHANGES {
             return false;
         }
         let ClassicalMove::Move {
@@ -3752,17 +3758,17 @@ impl<R: ClassicalRule> SearchGame for ClassicalGame<R> {
     }
     fn landing(&self, mv: Self::Move) -> Option<[u16; 2]> {
         match mv {
-            ClassicalMove::Move { path, .. } if R::LION => path.last().copied(),
+            ClassicalMove::Move { path, .. } if R::EXCHANGES => path.last().copied(),
             _ => None,
         }
     }
     fn captures_royal(&self, mv: Self::Move) -> bool {
-        // Only the lion rules bound quiescence; elsewhere nothing is skipped.
+        // Only these rules bound quiescence; elsewhere nothing is skipped.
         let ClassicalMove::Move { path, .. } = mv else {
             return true;
         };
         let position = self.current();
-        !R::LION
+        !R::EXCHANGES
             || path.iter().any(|&at| {
                 position.cells[Position::<R>::idx(at)]
                     .is_some_and(|c| c.color != position.side && Position::<R>::def(c).royal)

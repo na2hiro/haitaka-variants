@@ -36,11 +36,8 @@ fn selected(
     }
     let m = &MOVEMENT[c.piece.0 as usize];
     let prims = status.map_or(m.root, |s| m.states.get(s as usize).copied().unwrap_or(&[]));
-    if Pos::def(c).id == "fp"
-        || (MAKA_PROMOTION && Pos::def(c).id == "ix")
-        || prims.iter().any(|v| v.kind == 102 || v.delta == (0, 0))
-    {
-        return targets_selected(p, from, status, ignore, Some(to), cached)
+    if has(c, FREEZER | EMPEROR) || prims.iter().any(|v| v.kind == 102 || v.delta == (0, 0)) {
+        return targets_selected(p, from, status, ignore, Some(to), cached, Keep::All)
             .into_iter()
             .next();
     }

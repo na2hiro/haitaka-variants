@@ -211,3 +211,23 @@ pub(super) fn capture_value(p: &Pos, m: LargeMove) -> i32 {
     }
     value
 }
+/// `attacked` from the complete target lists.
+pub(super) fn attacked(p: &Pos, color: u8) -> bool {
+    p.cells.iter().enumerate().any(|(i, c)| {
+        c.is_some_and(|c| {
+            c.color != color
+                && targets(p, i, None, None)
+                    .iter()
+                    .any(|t| p.cells[t.to].is_some_and(|v| v.color == color && Pos::def(v).royal))
+        })
+    })
+}
+/// `protected` from the complete target lists.
+pub(super) fn protected(p: &Pos, to: usize, capturing: u8, remove: usize) -> bool {
+    p.cells.iter().enumerate().any(|(i, c)| {
+        i != remove
+            && c.is_some_and(|c| {
+                c.color != capturing && targets(p, i, None, Some(remove)).iter().any(|t| t.to == to)
+            })
+    })
+}

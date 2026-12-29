@@ -343,3 +343,78 @@ fn inline_delta_spills_without_losing_any_square_and_restores_its_clone() {
     assert_eq!(p, original);
     assert_eq!(hash::full(&p), key);
 }
+
+/// Self-play rarely brings the special pieces together, so scatter random
+/// pieces over the board. Test builds check every lookup against the reference.
+#[test]
+fn scattered_pieces_move_like_the_reference() {
+    let mut random = 0x5eedu64;
+    let mut pick = move |n: usize| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (random >> 33) as usize % n
+    };
+    // The pieces with rules of their own, and the royals.
+    let special: Vec<_> = (0..PIECES.len())
+        .filter(|&i| PIECES[i].royal || TRAITS[i] & (FIRE | LION | FREEZER | EMPEROR | FLIES) != 0)
+        .collect();
+    let royals: Vec<_> = (0..PIECES.len()).filter(|&i| PIECES[i].royal).collect();
+    let mut position = LargeGame::parse(&compiled::start_position_json())
+        .unwrap()
+        .position;
+    let mut captures = 0;
+    for round in 0..300 {
+        position.cells.fill(None);
+        let mut left = [INVENTORY.to_vec(), INVENTORY.to_vec()];
+        for n in 0..12 + pick(60) {
+            let piece = if n < 2 {
+                royals[pick(royals.len())]
+            } else if n % 3 == 0 {
+                special[pick(special.len())]
+            } else {
+                pick(PIECES.len())
+            };
+            let color = (n % 2) as u8;
+            let base = PIECES[piece].base;
+            if left[n % 2][base] == 0 {
+                continue;
+            }
+            left[n % 2][base] -= 1;
+            let square = pick(Geometry::SQUARES);
+            position.cells[square] = Some(Cell {
+                piece: PieceId(piece as u16),
+                color,
+            });
+        }
+        let wire = position.to_wire();
+        let Ok(scattered) = Pos::from_wire(&wire) else {
+            continue;
+        };
+        for side in [0, 1] {
+            let mut p = scattered.clone();
+            p.side = side;
+            p.state.shitenno = order(&p, &[], None).into_iter().collect();
+            let Ok(game) = LargeGame::root(p) else {
+                continue;
+            };
+            attacked(&game.position, 0);
+            attacked(&game.position, 1);
+            let moves = game.moves();
+            assert_eq!(
+                SearchGame::tactical_moves(&game, &mut || false).unwrap(),
+                moves
+                    .iter()
+                    .copied()
+                    .filter(|&m| m.promotion || capture_value(&game.position, m) != 0)
+                    .collect::<Vec<_>>()
+            );
+            for &m in moves.iter().skip(round % 7).step_by(7) {
+                let _ = SearchGame::loses_exchange(&game, m, 0);
+                captures += usize::from(capture_value(&game.position, m) != 0);
+                game.clone().play(m).unwrap();
+            }
+        }
+    }
+    assert!(captures > 100, "{captures}");
+}
