@@ -20,6 +20,101 @@ pub(in crate::extended) const ORIGINLESS: [u16; PIECES.len()] = {
     }
     kinds
 };
+/// Pieces of Taikyoku Shogi with different names that move, promote and count
+/// alike (tested below). They share features, which leaves room for more
+/// squares per piece within the u16 indices.
+#[cfg(feature = "taikyoku")]
+const ALIKE: &[&[&str]] = &[
+    &["gh", "0c"],
+    &["sx", "vu"],
+    &["xh", "er"],
+    &["df", "et"],
+    &["ni", "zy"],
+    &["mu", "zk", "wk"],
+    &["pe", "mt"],
+    &["ny", "0b"],
+    &["jt", "of"],
+    &["rb", "0d"],
+    &["sm", "rr"],
+    &["od", "pm"],
+    &["qx", "tk"],
+    &["wh", "zj"],
+    &["my", "wv"],
+    &["jx", "rf"],
+    &["de", "rh"],
+    &["cw", "pt"],
+    &["vx", "ti", "xg"],
+    &["qj", "zz"],
+    &["vw", "tl", "jv"],
+    &["wz", "zx"],
+    &["nz", "0a"],
+    &["dd", "ex", "vb"],
+    &["qr", "wt", "nf", "ju", "ws"],
+    &["os", "dj", "ut", "vh"],
+    &["uk", "es"],
+    &["nu", "oh"],
+    &["pg", "pi", "pk", "po"],
+];
+#[cfg(not(feature = "taikyoku"))]
+const ALIKE: &[&[&str]] = &[];
+
+/// The entry a piece shares its features with: `ORIGINLESS`, and among `ALIKE`
+/// pieces the one listed first.
+const fn representative(piece: usize) -> usize {
+    let kind = ORIGINLESS[piece] as usize;
+    let mut group = 0;
+    while group < ALIKE.len() {
+        let mut i = 1;
+        while i < ALIKE[group].len() {
+            if same(ALIKE[group][i], PIECES[kind].id) {
+                let mut first = 0;
+                while !same(PIECES[first].id, ALIKE[group][0]) {
+                    first += 1;
+                }
+                return first;
+            }
+            i += 1;
+        }
+        group += 1;
+    }
+    kind
+}
+/// Pieces with features of their own.
+pub(in crate::extended) const FEATURE_KINDS: usize = {
+    let (mut n, mut i) = (0, 0);
+    while i < ORIGINLESS_KINDS {
+        n += (representative(i) == i) as usize;
+        i += 1;
+    }
+    n
+};
+/// The piece of each kind of feature.
+pub(in crate::extended) const FEATURE_PIECES: [u16; FEATURE_KINDS] = {
+    let mut pieces = [0; FEATURE_KINDS];
+    let (mut n, mut i) = (0, 0);
+    while i < ORIGINLESS_KINDS {
+        if representative(i) == i {
+            pieces[n] = i as u16;
+            n += 1;
+        }
+        i += 1;
+    }
+    pieces
+};
+/// The kind of feature of each piece.
+pub(in crate::extended) static FEATURE_KIND: [u16; PIECES.len()] = {
+    let mut kinds = [0; PIECES.len()];
+    let mut i = 0;
+    while i < PIECES.len() {
+        let piece = representative(i);
+        while FEATURE_PIECES[kinds[i] as usize] as usize != piece {
+            kinds[i] += 1;
+        }
+        i += 1;
+    }
+    kinds
+};
+
 /// The entries without an origin come first.
 pub(in crate::extended) const ORIGINLESS_KINDS: usize = {
     let mut n = 0;
@@ -95,7 +190,13 @@ mod tests {
                 .rows(position, position.side)
                 .map(|row| values[usize::from(row)])
                 .sum();
-            assert_eq!(sum, position.evaluate());
+            // Taikyoku Shogi rounds the advance to its zones of two ranks.
+            let rounding = if RULE_ID == 64 {
+                position.cells.iter().flatten().count() as i32
+            } else {
+                0
+            };
+            assert!((sum - position.evaluate()).abs() <= rounding);
             unequal += usize::from(sum.abs() > 300);
             let moves = game.moves();
             if moves.is_empty() {
@@ -125,12 +226,14 @@ mod tests {
     #[test]
     fn pieces_sharing_features_play_alike() {
         for (i, def) in PIECES.iter().enumerate() {
-            let kind = usize::from(ORIGINLESS[i]);
+            let kind = usize::from(FEATURE_PIECES[usize::from(FEATURE_KIND[i])]);
             let shared = &PIECES[kind];
+            if kind == usize::from(ORIGINLESS[i]) {
+                assert_eq!(def.id, shared.id);
+            }
             assert_eq!(
-                (def.id, def.value, def.royal, def.dead_ranks, def.promotion),
+                (def.value, def.royal, def.dead_ranks, def.promotion),
                 (
-                    shared.id,
                     shared.value,
                     shared.royal,
                     shared.dead_ranks,
@@ -139,12 +242,13 @@ mod tests {
             );
             assert_eq!(movement(i), movement(kind));
         }
-        let shared = PIECES.len() - ORIGINLESS_KINDS;
+        let shared = PIECES.len() - FEATURE_KINDS;
         assert_eq!(
             shared,
             match RULE_ID {
                 61 => 21,
                 63 => 51,
+                64 => 119,
                 _ => 0,
             }
         );

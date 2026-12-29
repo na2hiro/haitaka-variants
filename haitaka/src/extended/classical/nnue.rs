@@ -7,9 +7,10 @@ const LARGE: bool = cfg!(any(
     feature = "tenjiku-dai",
     feature = "dai-dai",
     feature = "maka-dai-dai",
-    feature = "taishogi"
+    feature = "taishogi",
+    feature = "taikyoku"
 ));
-/// Transformer width (L1). The large rules have 33,792 to 59,400 features, so
+/// Transformer width (L1). The large rules have 33,792 to 60,040 features, so
 /// half the width keeps their nets near the size of the Dai Shogi net.
 pub const WIDTH: usize = if LARGE { 128 } else { 256 };
 pub const BUCKETS: usize = 8;
@@ -23,6 +24,8 @@ pub const ROW_CAPACITY: usize = if cfg!(feature = "daishogi") {
     192
 } else if cfg!(feature = "taishogi") {
     354
+} else if cfg!(feature = "taikyoku") {
+    804
 } else {
     96
 };
@@ -52,6 +55,11 @@ pub trait FeatureRule: CaptureRoyalRule + Clone + 'static {
     #[inline]
     fn feature_kind(id: PieceId) -> usize {
         usize::from(id.0)
+    }
+    /// The entry whose name and value stand for a kind of feature.
+    #[inline]
+    fn feature_piece(kind: usize) -> usize {
+        kind
     }
     /// Board features per piece and side.
     const FEATURE_SQUARES: usize = Self::Geometry::SQUARES;
@@ -97,19 +105,54 @@ const fn file_zone(file: usize) -> usize {
     }
 }
 
+/// Squares of Taikyoku Shogi that share a feature: the 36 files form five zones
+/// by their distance from the edge (left and right alike), and the 36 ranks
+/// nineteen zones of two ranks. The ranks next to the promotion zones (0 to 10
+/// and 25 to 35) stand alone, so no zone crosses the border. 316 kinds of pieces
+/// leave room for 103 zones within the u16 rows.
+#[cfg(feature = "taikyoku")]
+const fn taikyoku_zone(file: usize, rank: usize) -> usize {
+    let edge = if file < 18 { file } else { 35 - file };
+    let file_zone = if edge < 12 {
+        edge / 4
+    } else {
+        3 + (edge - 12) / 3
+    };
+    let rank_zone = if rank < 11 {
+        rank / 2
+    } else if rank < 25 {
+        6 + (rank - 11) / 2
+    } else {
+        13 + (rank - 24) / 2
+    };
+    file_zone * 19 + rank_zone
+}
+
 #[cfg(any(
     feature = "tenjiku-dai",
     feature = "dai-dai",
     feature = "maka-dai-dai",
-    feature = "taishogi"
+    feature = "taishogi",
+    feature = "taikyoku"
 ))]
 impl FeatureRule for crate::extended::large::LargeRule {
     // Entries that differ only in their promotion origin (22 of the 98 in Maka
     // Dai Dai Shogi) share features, which keeps the indices within u16.
-    const FEATURE_KINDS: usize = crate::extended::large::ORIGINLESS_KINDS;
+    const FEATURE_KINDS: usize = crate::extended::large::FEATURE_KINDS;
     #[inline]
     fn feature_kind(id: PieceId) -> usize {
-        usize::from(crate::extended::large::ORIGINLESS[usize::from(id.0)])
+        usize::from(crate::extended::large::FEATURE_KIND[usize::from(id.0)])
+    }
+    #[inline]
+    fn feature_piece(kind: usize) -> usize {
+        usize::from(crate::extended::large::FEATURE_PIECES[kind])
+    }
+    #[cfg(feature = "taikyoku")]
+    const FEATURE_SQUARES: usize = 5 * 19;
+    #[cfg(feature = "taikyoku")]
+    #[inline]
+    fn feature_square(square: usize) -> usize {
+        taikyoku_zone(square / 36, square % 36)
     }
     #[cfg(feature = "taishogi")]
     const FEATURE_SQUARES: usize = 9 * 25;
@@ -345,7 +388,8 @@ impl<R: FeatureRule> FeatureLayout<R> {
                 hash_bytes(&(R::feature_square(square) as u16).to_le_bytes());
             }
         }
-        for def in &R::PIECES[..R::FEATURE_KINDS] {
+        for kind in 0..R::FEATURE_KINDS {
+            let def = &R::PIECES[R::feature_piece(kind)];
             hash_bytes(def.id.as_bytes());
             hash_bytes(&[0]);
             let neutral = R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id);
@@ -390,21 +434,30 @@ impl<R: FeatureRule> FeatureLayout<R> {
     }
 
     /// What each row adds to the handcrafted evaluation: `material`, plus the
-    /// value of royals (`material` leaves them at 0) and the advance.
+    /// value of royals (`material` leaves them at 0) and the advance, averaged
+    /// over the squares that share the row.
     pub fn handcrafted(&self) -> Vec<i32> {
         let mut values = self.material.clone();
-        for (kind, def) in R::PIECES[..R::FEATURE_KINDS].iter().enumerate() {
+        for kind in 0..R::FEATURE_KINDS {
+            let def = &R::PIECES[R::feature_piece(kind)];
             if R::NEUTRAL_PIECE.is_some_and(|n| R::PIECES[n.0 as usize].id == def.id) {
                 continue;
             }
-            for square in 0..R::Geometry::SQUARES {
-                let rank = square % R::LOCAL_RANKS;
-                for (relative, advance) in [R::LOCAL_RANKS - 1 - rank, rank].into_iter().enumerate()
-                {
-                    let advance = if def.royal { 0 } else { advance as i32 * 2 };
-                    let row =
-                        (kind * 2 + relative) * R::FEATURE_SQUARES + R::feature_square(square);
-                    values[row] = (def.value + advance) * if relative == 0 { 1 } else { -1 };
+            for relative in 0..2 {
+                let start = (kind * 2 + relative) * R::FEATURE_SQUARES;
+                let mut advance = vec![(0, 0); R::FEATURE_SQUARES];
+                for square in 0..R::Geometry::SQUARES {
+                    let rank = square % R::LOCAL_RANKS;
+                    let ranks = [R::LOCAL_RANKS - 1 - rank, rank][relative];
+                    let (sum, count) = &mut advance[R::feature_square(square)];
+                    *sum += if def.royal { 0 } else { ranks as i32 * 2 };
+                    *count += 1;
+                }
+                for (zone, (sum, count)) in advance.into_iter().enumerate() {
+                    if count > 0 {
+                        values[start + zone] =
+                            (def.value + sum / count) * if relative == 0 { 1 } else { -1 };
+                    }
                 }
             }
         }

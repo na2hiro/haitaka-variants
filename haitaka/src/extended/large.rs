@@ -64,7 +64,8 @@ mod hash;
         feature = "tenjiku-dai",
         feature = "dai-dai",
         feature = "maka-dai-dai",
-        feature = "taishogi"
+        feature = "taishogi",
+        feature = "taikyoku"
     )
 ))]
 mod nnue;
@@ -74,10 +75,11 @@ mod nnue;
         feature = "tenjiku-dai",
         feature = "dai-dai",
         feature = "maka-dai-dai",
-        feature = "taishogi"
+        feature = "taishogi",
+        feature = "taikyoku"
     )
 ))]
-pub(super) use nnue::{ORIGINLESS, ORIGINLESS_KINDS};
+pub(super) use nnue::{FEATURE_KIND, FEATURE_KINDS, FEATURE_PIECES};
 mod prepared;
 mod selected;
 mod target_builder;
