@@ -133,9 +133,13 @@ fn default_adjudicate_score() -> i32 {
 }
 pub fn layout() -> Result<()> {
     let layout = Layout::new().map_err(|e| anyhow!(e))?;
-    let mut value = serde_json::to_value(&layout)?;
-    value["handcrafted"] = layout.handcrafted().into();
-    println!("{value}");
+    #[cfg(not(feature = "four-player"))]
+    let layout = {
+        let mut value = serde_json::to_value(&layout)?;
+        value["handcrafted"] = layout.handcrafted().into();
+        value
+    };
+    println!("{}", serde_json::to_string(&layout)?);
     Ok(())
 }
 
