@@ -80,7 +80,7 @@ wasm-bindgen --target web --out-dir target/wasm-maka-dai-dai target/wasm32-unkno
 
 CLIの`package --wasm-dir target/wasm-maka-dai-dai --output target/haitaka-maka-dai-dai.tgz`で配布できる。
 ブラウザ組込用は`wasm-bindgen --out-name haitaka_engine`で直接生成する。
-NNUE/SFNN、USI、別ルールIDの指定は拒否する。
+USIと別ルールIDの指定は拒否する。`classical-nnue,nnue-l1-128`を足したビルドだけがNNUEを読む（[nnue-json-rules-results.md](nnue-json-rules-results.md)）。
 駒定義は将棋ったーの`app/bot/makaDaiDaiReference.test.ts`を`MAKA_DAI_DAI_DEFINITIONS=...`で出力し、
 `python3 scripts/generate-tenjiku-dai-defs.py target/maka-dai-dai-definitions.json --ruleset maka-dai-dai`で再生成する。
 

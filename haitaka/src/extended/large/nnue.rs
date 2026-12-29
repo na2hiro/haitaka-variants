@@ -81,6 +81,46 @@ impl LargeGame {
 mod tests {
     use super::*;
 
+    /// The rows of a position add up to its handcrafted evaluation.
+    #[test]
+    fn handcrafted_rows_add_up_to_the_evaluation() {
+        let layout = FeatureLayout::<LargeRule>::new().unwrap();
+        let values = layout.handcrafted();
+        let mut game = LargeGame::parse(&compiled::start_position_json()).unwrap();
+        let mut random = 1u64;
+        let mut unequal = 0;
+        for _ in 0..200 {
+            let position = game.position();
+            let sum: i32 = layout
+                .rows(position, position.side)
+                .map(|row| values[usize::from(row)])
+                .sum();
+            assert_eq!(sum, position.evaluate());
+            unequal += usize::from(sum.abs() > 300);
+            let moves = game.moves();
+            if moves.is_empty() {
+                break;
+            }
+            // Prefer captures, so that royals leave the board too.
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            let pick = (random >> 33) as usize;
+            let captures: Vec<_> = moves
+                .iter()
+                .copied()
+                .filter(|&mv| SearchGame::capture_value(&game, mv) != 0)
+                .collect();
+            let from = if captures.is_empty() {
+                &moves
+            } else {
+                &captures
+            };
+            game.play(from[pick % from.len()]).unwrap();
+        }
+        assert!(unequal > 0);
+    }
+
     /// Sharing features must not hide a difference the search can see.
     #[test]
     fn pieces_sharing_features_play_alike() {
@@ -100,7 +140,14 @@ mod tests {
             assert_eq!(movement(i), movement(kind));
         }
         let shared = PIECES.len() - ORIGINLESS_KINDS;
-        assert_eq!(shared, if RULE_ID == 61 { 21 } else { 0 });
+        assert_eq!(
+            shared,
+            match RULE_ID {
+                61 => 21,
+                63 => 51,
+                _ => 0,
+            }
+        );
     }
 
     fn movement(i: usize) -> String {

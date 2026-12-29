@@ -210,6 +210,20 @@ impl LargeGame {
             // Unknown moves never obtain trust from a hint belonging to another frame.
             self.push_original(m);
         }
+        self.push_frame(cache);
+    }
+    /// Turn over to the other side without moving. `pop` undoes it.
+    pub(super) fn push_pass(&mut self) {
+        let cache = std::mem::take(&mut self.prepared);
+        let delta = Delta::new(&self.position);
+        // The lion-trade restriction binds only the turn that was passed.
+        self.position.state.senjishi = false;
+        self.record_move(LargeMove::new(0, &[[1, 1]], false), delta);
+        if ENABLED {
+            self.push_frame(cache);
+        }
+    }
+    fn push_frame(&mut self, cache: std::sync::OnceLock<Box<Batch>>) {
         self.cache_frames.push(Frame {
             epoch: self.epoch,
             ancestor_bytes: self.ancestor_bytes,

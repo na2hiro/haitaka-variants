@@ -55,7 +55,7 @@ impl BurnCache {
         {
             return false;
         }
-        if p.cells[to].is_some_and(|c| fire(c) || Pos::def(c).id == "fp")
+        if p.cells[to].is_some_and(|c| fire(c) || has(c, FREEZER))
             && !self
                 .actors
                 .iter()

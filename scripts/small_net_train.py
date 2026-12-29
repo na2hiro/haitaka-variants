@@ -347,12 +347,17 @@ class SmallNet(nn.Module):
                 self.out.weight.mul_(0.1)
             self.out.weight[1:] = self.out.weight[:1]
             self.out.bias.zero_()
-            if init == "nnue":
+            if init in ("nnue", "handcrafted"):
                 # variant-nnue-pytorch: FT weights/bias U(+-sqrt(1/rows)), virtual
                 # (factorizer) rows zero, PSQT = material, PSQT bias absent.
                 sigma = math.sqrt(1.0 / train_rows())
                 w[:, :l1].uniform_(-sigma, sigma, generator=g)
                 self.ft_bias.uniform_(-sigma, sigma, generator=g)
+                if init == "handcrafted":
+                    # Start as the handcrafted evaluation: royals and advance too.
+                    values = torch.tensor(CLASSICAL_LAYOUT["handcrafted"]) / NNUE2SCORE
+                    w[:, l1:] = values.unsqueeze(1)
+                    self.out.weight.zero_()
                 if FAMILY == "halfka":
                     w[HALFKA_ROWS:, :] = 0.0
                     w[:HALFKA_REAL, l1:] = mat.repeat(SQUARES).unsqueeze(1).expand(-1, PSQT_BUCKETS)
@@ -721,7 +726,8 @@ def main():
     t.add_argument("--result-ignore", default="", help="comma-separated path substrings whose game results are not trusted")
     t.add_argument("--family", choices=["king-free", "halfka", "king-zone9", "classical"], default="king-free")
     t.add_argument("--rule", choices=sorted(RULE_BLOCK_MIXERS) + sorted(MULTI_DONOR_RULES) + sorted(PLAIN_RULES), default="anhoku", help="donor rule (selects the donor block geometry and hash)")
-    t.add_argument("--init", choices=["small", "nnue"], default="small")
+    t.add_argument("--init", choices=["small", "nnue", "handcrafted"], default="small",
+                   help="handcrafted (classical layouts only): start as the handcrafted evaluation")
     t.add_argument("--init-checkpoint", help="start from this .pt checkpoint (fine-tuning)")
     t.add_argument("--optimizer", choices=["adam", "ranger"], default="adam")
     t.add_argument("--ranger-dir", default="/home/na2hiro/proj/engine/variant-nnue-pytorch")

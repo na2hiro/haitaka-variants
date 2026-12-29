@@ -75,7 +75,7 @@ wasm-bindgen --target web --out-dir target/wasm-taishogi target/wasm32-unknown-u
 
 CLIの`package --wasm-dir target/wasm-taishogi --output target/haitaka-taishogi.tgz`でパッケージ化する。
 ブラウザ組込用は`wasm-bindgen --out-name haitaka_engine`で直接生成する。
-まず手作り評価を使い、NNUE/SFNN・USI・別ルールIDの指定は拒否する。
+`taishogi`だけのビルドは手作り評価を使い、NNUE/SFNN・USI・別ルールIDの指定は拒否する。`classical-nnue,nnue-l1-128`を足すとNNUEを読む（[nnue-json-rules-results.md](nnue-json-rules-results.md)）。
 
 将棋ったーの`app/bot/taishogiReference.test.ts`を`TAISHOGI_DEFINITIONS=...`で実行して駒定義を出力し、
 共通スクリプトで再生成する。

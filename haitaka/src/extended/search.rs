@@ -91,13 +91,13 @@ pub struct JsonPruning {
     /// `all`.
     pub lva: bool,
     /// Quiescence skips a capture that gives a piece for a cheaper one on a
-    /// protected square (lion rules). Not in `all`.
+    /// protected square (rules with a lion, the ancient and the large rules). Not in `all`.
     pub qsee: bool,
     /// Late move pruning: up to depth 4, skip quiet moves other than the best
     /// and killer moves once enough moves were searched. Not in `all`.
     pub lmp: bool,
     /// `qsee` in the main search near the leaves: skip captures that lose the
-    /// exchange (lion rules). Not in `all`.
+    /// exchange (the same rules). Not in `all`.
     pub see: bool,
 }
 
@@ -165,36 +165,21 @@ impl JsonPruning {
     /// The options measured not to hurt `rule` (a compiled rule's `NAME`) in
     /// paired self-play; `none` for rules not measured.
     pub fn recommended(rule: &str) -> Self {
-        let paranoid = RECOMMENDED_SINGLES.contains(&rule);
-        let quiescence = RECOMMENDED_QUIESCENCE.contains(&rule);
-        if rule == "chushogi" {
-            // Measured on Chu shogi only (see plans/search-pruning/json.md).
-            return Self {
-                partial: true,
-                qrecap: true,
-                zw: true,
-                fut: true,
-                lva: true,
-                qsee: true,
-                nmp: true,
-                lmp: true,
-                see: true,
-                ..Self::ALL
-            };
+        let extra = RECOMMENDED_EXTRA
+            .iter()
+            .find(|(name, _)| *name == rule)
+            .map(|&(_, options)| options);
+        if extra.is_none() && !RECOMMENDED.contains(&rule) {
+            return Self::default();
         }
-        if paranoid || quiescence || RECOMMENDED.contains(&rule) {
-            Self {
-                partial: true,
-                // A Volleyball turn is three actions, mostly in any order.
-                reorder: rule == "volleyball",
-                paranoid,
-                qdelta: quiescence,
-                qrecap: quiescence,
-                ..Self::ALL
-            }
-        } else {
-            Self::default()
+        let mut result = Self {
+            partial: true,
+            ..Self::ALL
+        };
+        for name in extra.unwrap_or_default() {
+            *result.flag(name).expect("known option") = true;
         }
+        result
     }
     pub fn parse(spec: &str) -> Result<Self, String> {
         Self::parse_for(spec, None)
@@ -232,15 +217,40 @@ impl JsonPruning {
     }
 }
 
-/// The large rules measured with `all,partial,qdelta,qrecap` against `none`
-/// (100 ms per move; the handcrafted evaluation, but the net for Maka Dai Dai
-/// Shogi; see plans/search-pruning/json.md).
-const RECOMMENDED_QUIESCENCE: &[&str] = &["dai-dai", "maka-dai-dai", "tenjiku-dai"];
+/// What a rule uses on top of `all,partial`, as measured against the set
+/// without it (see plans/search-pruning/json.md). The same option helps one
+/// rule and hurts another, so every rule has its own list.
+const RECOMMENDED_EXTRA: &[(&str, &[&str])] = &[
+    (
+        "chushogi",
+        &["nmp", "qrecap", "zw", "fut", "lva", "qsee", "lmp", "see"],
+    ),
+    // Quiescence would read captures without end on the large boards.
+    ("tenjiku-dai", &["qdelta", "qrecap"]),
+    ("dai-dai", &["qdelta", "qrecap"]),
+    ("maka-dai-dai", &["qdelta", "qrecap"]),
+    ("taishogi", &["qdelta", "qrecap"]),
+    ("taikyoku", &["qdelta", "qrecap"]),
+    (
+        "daishogi",
+        &["nmp", "qrecap", "zw", "fut", "lva", "qsee", "lmp", "see"],
+    ),
+    ("torishogi", &["zw", "fut", "lva", "lmp"]),
+    ("shoshogi", &["zw", "fut", "lva", "lmp"]),
+    ("heian-dai", &["zw", "fut", "lva", "lmp"]),
+    // A Volleyball turn is three actions, mostly in any order.
+    ("volleyball", &["reorder"]),
+    // Four-player singles: without `paranoid` they search with MaxN, where the
+    // other options do nothing.
+    ("goban-yonin-shogi", &["paranoid"]),
+    ("yonin-medamagaeru", &["paranoid"]),
+    ("yonin-shogi", &["paranoid"]),
+];
 
 /// Rules where `all` measured not significantly worse than `none` and
 /// `all,partial` not worse than `all` (paired self-play, 100 ms per move; see
-/// plans/search-pruning/json.md). They get `all,partial`; Volleyball also gets
-/// `reorder`.
+/// plans/search-pruning/json.md). They get `all,partial`, and what
+/// `RECOMMENDED_EXTRA` adds.
 const RECOMMENDED: &[&str] = &[
     "ai-happokei",
     "ai-torazu-gin",
@@ -329,11 +339,6 @@ const RECOMMENDED: &[&str] = &[
     "zarikani",
     "zarikani-tonbo",
 ];
-
-/// Four-player singles, measured the same way. They get
-/// `all,partial,paranoid`: without `paranoid` they search with MaxN, where the
-/// other options do nothing.
-const RECOMMENDED_SINGLES: &[&str] = &["goban-yonin-shogi", "yonin-medamagaeru", "yonin-shogi"];
 
 impl core::fmt::Display for JsonPruning {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -1543,11 +1548,55 @@ fn recommended_json_pruning_by_rule() {
         spec("chushogi"),
         "poskey,keeptt,order,lmr,rfp,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see"
     );
-    assert_eq!(spec("daishogi"), all);
+    assert_eq!(spec("daishogi"), spec("chushogi"));
+    assert_eq!(spec("washogi"), all);
+    for rule in ["heian-dai", "torishogi"] {
+        assert_eq!(spec(rule), format!("{all},zw,fut,lva,lmp"));
+    }
     assert_eq!(spec("coin"), all);
     assert_eq!(spec("kiruke"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("dai-dai"), format!("{all},qdelta,qrecap"));
     assert_eq!(spec("maka-dai-dai"), format!("{all},qdelta,qrecap"));
-    assert_eq!(spec("taikyoku"), "none");
+    assert_eq!(spec("taishogi"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("taikyoku"), format!("{all},qdelta,qrecap"));
+    assert_eq!(spec("shoshogi"), format!("{all},zw,fut,lva,lmp"));
+    assert_eq!(
+        spec("volleyball"),
+        "poskey,keeptt,order,lmr,rfp,partial,reorder"
+    );
+    assert_eq!(
+        spec("yonin-shogi"),
+        "poskey,keeptt,order,lmr,rfp,partial,paranoid"
+    );
+    assert_eq!(spec("unmeasured"), "none");
+}
+
+/// A short game with every option on: the test builds of the engines compare
+/// each generated list, key and accumulator with its reference.
+#[test]
+#[cfg(any(
+    feature = "torishogi",
+    feature = "washogi",
+    feature = "heian-dai",
+    feature = "daishogi",
+    feature = "shoshogi",
+    feature = "tenjiku-dai",
+    feature = "dai-dai",
+    feature = "maka-dai-dai",
+    feature = "taishogi",
+    feature = "taikyoku"
+))]
+fn every_option_plays_a_legal_game() {
+    use crate::extended::compiled;
+    let spec = "all,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see";
+    set_json_pruning(JsonPruning::parse(spec).unwrap());
+    let mut game = compiled::start_position_json();
+    for _ in 0..12 {
+        let found = compiled::search_json(&game, 4, 60_000, 400).unwrap();
+        let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+        let mv = found["bestMove"].to_string();
+        game = compiled::apply_move_json(&game, &mv).unwrap();
+    }
+    set_json_pruning(JsonPruning::default());
 }
