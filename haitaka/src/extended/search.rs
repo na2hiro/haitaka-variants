@@ -238,6 +238,7 @@ const RECOMMENDED_EXTRA: &[(&str, &[&str])] = &[
     ("torishogi", &["zw", "fut", "lva", "lmp"]),
     ("shoshogi", &["zw", "fut", "lva", "lmp"]),
     ("heian-dai", &["zw", "fut", "lva", "lmp"]),
+    ("minishogi-3d", &["zw", "fut", "lva"]),
     // A Volleyball turn is three actions, mostly in any order.
     ("volleyball", &["reorder"]),
     // Four-player singles: without `paranoid` they search with MaxN, where the
@@ -298,7 +299,6 @@ const RECOMMENDED: &[&str] = &[
     "mini-xiangqi-1",
     "mini-xiangqi-2",
     "mini-xiangqi-3",
-    "minishogi-3d",
     "nakodo",
     "naname",
     "narazu",
@@ -1572,6 +1572,7 @@ fn recommended_json_pruning_by_rule() {
     for rule in ["heian-dai", "torishogi"] {
         assert_eq!(spec(rule), format!("{all},zw,fut,lva,lmp"));
     }
+    assert_eq!(spec("minishogi-3d"), format!("{all},zw,fut,lva"));
     assert_eq!(spec("coin"), all);
     assert_eq!(spec("kiruke"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
@@ -1604,11 +1605,13 @@ fn recommended_json_pruning_by_rule() {
     feature = "dai-dai",
     feature = "maka-dai-dai",
     feature = "taishogi",
-    feature = "taikyoku"
+    feature = "taikyoku",
+    feature = "shogi-3d",
+    feature = "minishogi-3d"
 ))]
 fn every_option_plays_a_legal_game() {
     use crate::extended::compiled;
-    let spec = "all,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see";
+    let spec = "all,nmp,partial,qdelta,qrecap,zw,fut,lva,qsee,lmp,see";
     set_json_pruning(JsonPruning::parse(spec).unwrap());
     let mut game = compiled::start_position_json();
     for _ in 0..12 {
