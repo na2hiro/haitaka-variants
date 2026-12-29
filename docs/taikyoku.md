@@ -57,7 +57,7 @@ JSON v4は最大3回移動であり、大局将棋には`haitaka-json-v5`を使�
 
 Native/WASMは`start_position_json`・`validate_position_json`・`inspect_json`・`legal_moves_json`・
 `apply_move_json`・`perft_json`・`search_json`を提供する。
-手作り評価を使い、NNUE/SFNN・USI・別ルールID・JSON v4入力は拒否する。
+`taikyoku`だけのビルドは手作り評価を使い、NNUE/SFNN・USI・別ルールID・JSON v4入力は拒否する。`classical-nnue,nnue-l1-128`を足すとNNUEを読む（[nnue-json-rules-results.md](nnue-json-rules-results.md)）。
 
 探索の各枝は変更マス・状態・手番を差分で戻す。一括捕獲も全除去マスを戻す。
 盤全体のコピーを各枝に追加しない。経路列挙中にも時間とノード制限を調べ、
