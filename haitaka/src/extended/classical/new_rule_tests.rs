@@ -299,3 +299,22 @@ fn a_side_without_a_third_mover_loses() {
     let result = game.search(3, 10_000, 100_000).unwrap();
     assert!(result.score <= -MATE + 3, "{}", result.score);
 }
+
+/// Depth 1 is only trusted for the depth-1 fallback when at most one action of
+/// the turn follows; quiescence plays that one in full.
+#[cfg(any(feature = "nitesashishogi", feature = "volleyball"))]
+#[test]
+fn depth_one_ends_mid_turn_only_before_the_last_two_actions() {
+    let mut game = CompiledGame::start();
+    let mut mid_turn = Vec::new();
+    for _ in 0..12 {
+        mid_turn.push(SearchGame::depth_one_ends_mid_turn(&game));
+        let mv = game.moves()[0];
+        game.push(mv);
+    }
+    if cfg!(feature = "volleyball") {
+        assert_eq!(mid_turn, [true, false, false].repeat(4));
+    } else {
+        assert_eq!(mid_turn, [false; 12]);
+    }
+}

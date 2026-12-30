@@ -238,6 +238,10 @@ const RECOMMENDED_EXTRA: &[(&str, &[&str])] = &[
     ("torishogi", &["zw", "fut", "lva", "lmp"]),
     ("shoshogi", &["zw", "fut", "lva", "lmp"]),
     ("heian-dai", &["zw", "fut", "lva", "lmp"]),
+    ("minishogi-3d", &["zw", "fut", "lva"]),
+    // `all,partial` alone lost to no pruning; with the other four the search
+    // gets past depth 1.
+    ("shogi-3d", &["qdelta", "zw", "fut", "lva"]),
     // A Volleyball turn is three actions, mostly in any order.
     ("volleyball", &["reorder"]),
     // Four-player singles: without `paranoid` they search with MaxN, where the
@@ -298,7 +302,6 @@ const RECOMMENDED: &[&str] = &[
     "mini-xiangqi-1",
     "mini-xiangqi-2",
     "mini-xiangqi-3",
-    "minishogi-3d",
     "nakodo",
     "naname",
     "narazu",
@@ -480,6 +483,12 @@ pub(super) trait SearchGame {
         false
     }
     fn finish_turn_in_quiescence(&self, _left: u8) -> bool {
+        false
+    }
+    /// After one action here the side still has two or more to play, and
+    /// quiescence may stand pat before the opponent's reply. Depth 1 then
+    /// overrates captures of protected pieces, even by the king.
+    fn depth_one_ends_mid_turn(&self) -> bool {
         false
     }
     fn quiescence_turn_moves(&self, stop: &mut dyn FnMut() -> bool) -> Option<Vec<Self::Move>> {
@@ -720,6 +729,7 @@ struct Search<'a, M> {
     /// `null_plies[ply]`: the move into `ply` was a null move.
     null_plies: Vec<bool>,
     /// With `partial`: the root move that beat the first one in this iteration.
+    /// In the first iteration: the best root move searched so far.
     root_partial: Option<M>,
     /// `wide[ply]`: the node at `ply` expands every legal move, so with
     /// `reorder` its children may skip reordered actions.
@@ -727,6 +737,9 @@ struct Search<'a, M> {
     /// `checks[ply]`: whether the side to move at `ply` is in check, when its
     /// parent already looked.
     checks: Vec<Option<bool>>,
+    /// No iteration has completed yet (searching depth 1), and a move that is
+    /// best so far at depth 1 is worth playing (`depth_one_ends_mid_turn`).
+    first_iteration: bool,
 }
 
 fn new_search<M>(
@@ -753,6 +766,7 @@ fn new_search<M>(
         root_partial: None,
         wide: Vec::new(),
         checks: Vec::new(),
+        first_iteration: false,
     }
 }
 
@@ -1319,7 +1333,10 @@ impl<M: Copy + Eq + Serialize> Search<'_, M> {
                 result
             },
             |(search, _), mv, update| {
-                if ply == 0 && pruning.partial && update.improved && update.number > 1 {
+                if ply == 0
+                    && update.improved
+                    && (search.first_iteration || (pruning.partial && update.number > 1))
+                {
                     search.root_partial = Some(mv);
                 }
                 Ok(())
@@ -1429,9 +1446,14 @@ pub(super) fn search_position<G: SearchGame>(
                 break;
             }
             search.root_partial = None;
+            search.first_iteration = completed_depth == 0 && !game.depth_one_ends_mid_turn();
             let (v, mv) = search.negamax(game, depth, -MATE - 1, MATE + 1, 0);
             if search.stopped {
-                if let Some(mv) = search.root_partial {
+                // Without a completed iteration, play the best fully searched
+                // root move rather than the first generated one.
+                if let Some(mv) = search.root_partial
+                    && (pruning.partial || search.first_iteration)
+                {
                     completed_move = Some(mv);
                 }
                 break;
@@ -1553,6 +1575,8 @@ fn recommended_json_pruning_by_rule() {
     for rule in ["heian-dai", "torishogi"] {
         assert_eq!(spec(rule), format!("{all},zw,fut,lva,lmp"));
     }
+    assert_eq!(spec("minishogi-3d"), format!("{all},zw,fut,lva"));
+    assert_eq!(spec("shogi-3d"), format!("{all},qdelta,zw,fut,lva"));
     assert_eq!(spec("coin"), all);
     assert_eq!(spec("kiruke"), all);
     assert_eq!(spec("tenjiku-dai"), format!("{all},qdelta,qrecap"));
@@ -1585,16 +1609,23 @@ fn recommended_json_pruning_by_rule() {
     feature = "dai-dai",
     feature = "maka-dai-dai",
     feature = "taishogi",
-    feature = "taikyoku"
+    feature = "taikyoku",
+    feature = "shogi-3d",
+    feature = "minishogi-3d"
 ))]
 fn every_option_plays_a_legal_game() {
     use crate::extended::compiled;
-    let spec = "all,nmp,partial,qrecap,zw,fut,lva,qsee,lmp,see";
+    let spec = "all,nmp,partial,qdelta,qrecap,zw,fut,lva,qsee,lmp,see";
     set_json_pruning(JsonPruning::parse(spec).unwrap());
     let mut game = compiled::start_position_json();
     for _ in 0..12 {
         let found = compiled::search_json(&game, 4, 60_000, 400).unwrap();
         let found: serde_json::Value = serde_json::from_str(&found).unwrap();
+        // Taikyoku Shogi can lose its king within twelve plies.
+        if found["outcome"]["kind"] != "ongoing" {
+            break;
+        }
+        assert!(!found["bestMove"].is_null());
         let mv = found["bestMove"].to_string();
         game = compiled::apply_move_json(&game, &mv).unwrap();
     }

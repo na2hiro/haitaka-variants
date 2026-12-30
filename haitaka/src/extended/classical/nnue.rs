@@ -1019,6 +1019,10 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
         self.game.finish_turn_in_quiescence(left)
     }
 
+    fn depth_one_ends_mid_turn(&self) -> bool {
+        self.game.depth_one_ends_mid_turn()
+    }
+
     fn all_moves_quiet(&self) -> bool {
         self.game.all_moves_quiet()
     }
