@@ -3,6 +3,11 @@
 use super::*;
 use crate::extended::search::SearchResult;
 
+#[cfg(feature = "minishogi-3d")]
+mod king_zones;
+#[cfg(feature = "minishogi-3d")]
+use king_zones::{KingView, KingZones};
+
 const LARGE: bool = cfg!(any(
     feature = "tenjiku-dai",
     feature = "dai-dai",
@@ -342,6 +347,10 @@ pub struct FeatureLayout<R: FeatureRule> {
     row_capacity: usize,
     /// Transformer width of the nets this build loads.
     l1: usize,
+    /// The rows repeat for each zone of the own king.
+    #[cfg(feature = "minishogi-3d")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    king_zones: Option<KingZones>,
     #[serde(skip)]
     hand_offsets: Vec<usize>,
     #[serde(skip)]
@@ -427,10 +436,56 @@ impl<R: FeatureRule> FeatureLayout<R> {
             max_pieces,
             row_capacity: row_capacity::<R>(),
             l1: WIDTH,
+            #[cfg(feature = "minishogi-3d")]
+            king_zones: None,
             hand_offsets,
             turn_offset,
             rule: PhantomData,
         })
+    }
+
+    /// The layout whose rows also depend on where the own king stands.
+    #[cfg(feature = "minishogi-3d")]
+    pub fn with_king_zones() -> Result<Self, String> {
+        let mut layout = Self::new()?;
+        let king = R::PIECES
+            .iter()
+            .position(|def| def.royal)
+            .ok_or("king zones need a king")?;
+        let squares = R::Geometry::SQUARES;
+        let zones = KingZones::new(
+            layout.material.len(),
+            R::FEATURE_KINDS * 2 * squares,
+            king * 2 * squares,
+        );
+        layout.material = layout.material.repeat(KingZones::COUNT);
+        for byte in zones.hash_bytes() {
+            layout.feature_hash = (layout.feature_hash ^ u32::from(byte)).wrapping_mul(0x01000193);
+        }
+        layout.king_zones = Some(zones);
+        Ok(layout)
+    }
+
+    /// How each side looks at the board; its rows change with it.
+    #[cfg(feature = "minishogi-3d")]
+    #[inline]
+    fn king_views(&self, position: &Position<R>) -> [Option<KingView>; 2] {
+        let Some(zones) = &self.king_zones else {
+            return [None; 2];
+        };
+        std::array::from_fn(|perspective| {
+            let king = position.kinds[zones.king() * 2 + perspective].first();
+            Some(zones.view(Self::oriented(king.unwrap_or(0), perspective as u8)))
+        })
+    }
+
+    #[cfg(feature = "minishogi-3d")]
+    #[inline]
+    fn viewed(&self, view: Option<KingView>, row: u16) -> u16 {
+        match (&self.king_zones, view) {
+            (Some(zones), Some(view)) => zones.row(view, row),
+            _ => row,
+        }
     }
 
     /// What each row adds to the handcrafted evaluation: `material`, plus the
@@ -510,9 +565,15 @@ impl<R: FeatureRule> FeatureLayout<R> {
                         .map(move |slot| self.hand_row(piece, color ^ perspective, slot))
                 })
             });
-        board
+        let rows = board
             .chain(hands)
-            .chain(R::state_rows(self, position, perspective))
+            .chain(R::state_rows(self, position, perspective));
+        #[cfg(feature = "minishogi-3d")]
+        let rows = {
+            let view = self.king_views(position)[usize::from(perspective)];
+            rows.map(move |row| self.viewed(view, row))
+        };
+        rows
     }
 
     fn hand_slots(&self, piece: usize, count: u16) -> std::ops::Range<u16> {
@@ -700,6 +761,8 @@ impl<R: ClassicalRule> FeatureLayout<R> {
             })
     }
 
+    /// Report the changed rows. With king zones, a side whose `king_views` entry
+    /// changes is left out: all of its rows do.
     pub(super) fn update(
         &self,
         before: &Position<R>,
@@ -707,6 +770,19 @@ impl<R: ClassicalRule> FeatureLayout<R> {
         mv: ClassicalMove<R>,
         mut change: impl FnMut(usize, u16, bool),
     ) {
+        #[cfg(feature = "minishogi-3d")]
+        let views = self.king_views(after);
+        #[cfg(feature = "minishogi-3d")]
+        let same = {
+            let old = self.king_views(before);
+            [0, 1].map(|perspective| old[perspective] == views[perspective])
+        };
+        #[cfg(feature = "minishogi-3d")]
+        let mut change = |perspective: usize, row, add| {
+            if same[perspective] {
+                change(perspective, self.viewed(views[perspective], row), add);
+            }
+        };
         let mut board = |square: usize| {
             let old = before.cells[square];
             let new = after.cells[square];
@@ -947,13 +1023,19 @@ fn refresh<R: FeatureRule, N: Network<R>>(
     model: &N,
     position: &Position<R>,
 ) -> [N::Accumulator; 2] {
-    std::array::from_fn(|perspective| {
-        let mut acc = model.empty();
-        for row in model.layout().rows(position, perspective as u8) {
-            model.update(&mut acc, row, true);
-        }
-        acc
-    })
+    std::array::from_fn(|perspective| refresh_side(model, position, perspective as u8))
+}
+
+fn refresh_side<R: FeatureRule, N: Network<R>>(
+    model: &N,
+    position: &Position<R>,
+    perspective: u8,
+) -> N::Accumulator {
+    let mut acc = model.empty();
+    for row in model.layout().rows(position, perspective) {
+        model.update(&mut acc, row, true);
+    }
+    acc
 }
 
 pub fn evaluate<R: FeatureRule, N: Network<R>>(model: &N, position: &Position<R>) -> i32 {
@@ -1061,10 +1143,22 @@ impl<G: FeatureGame, N: Network<G::Rule>> SearchGame for NnueGame<'_, G, N> {
     }
     fn push(&mut self, mv: Self::Move) {
         let mut acc = *self.stack.last().unwrap();
+        #[cfg(feature = "minishogi-3d")]
+        let old_views = self.model.layout().king_views(self.game.position());
         self.game
             .push_changes(self.model.layout(), mv, &mut |perspective, row, add| {
                 self.model.update(&mut acc[perspective], row, add);
             });
+        #[cfg(feature = "minishogi-3d")]
+        {
+            let position = self.game.position();
+            let views = self.model.layout().king_views(position);
+            for perspective in 0..2 {
+                if views[perspective] != old_views[perspective] {
+                    acc[perspective] = refresh_side(self.model, position, perspective as u8);
+                }
+            }
+        }
         #[cfg(test)]
         assert_eq!(acc, refresh(self.model, self.game.position()));
         self.stack.push(acc);
@@ -1224,8 +1318,18 @@ mod tests {
     /// that the updated accumulators equal a full refresh.
     #[test]
     fn random_games_keep_accumulators_in_sync() {
+        accumulators_stay_in_sync(FeatureLayout::new().unwrap());
+    }
+
+    #[cfg(feature = "minishogi-3d")]
+    #[test]
+    fn accumulators_follow_the_king_zones() {
+        accumulators_stay_in_sync(FeatureLayout::with_king_zones().unwrap());
+    }
+
+    fn accumulators_stay_in_sync(layout: FeatureLayout<Selected>) {
         use rand::{SeedableRng, rngs::StdRng, seq::IndexedRandom};
-        let model = Sentinel(FeatureLayout::new().unwrap());
+        let model = Sentinel(layout);
         #[cfg(feature = "shoshogi")]
         use compiled::v3 as compiled;
         #[cfg(feature = "chushogi")]

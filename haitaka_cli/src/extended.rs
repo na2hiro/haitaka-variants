@@ -68,7 +68,11 @@ enum Action {
     #[cfg(feature = "random-shogi")]
     RandomRegret(random_lab::RegretArgs),
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
-    NnueLayout,
+    NnueLayout {
+        /// Rows that also depend on where the own king stands (3D minishogi).
+        #[arg(long)]
+        king_zones: bool,
+    },
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
     NnueGenerate(nnue::GenerateArgs),
     #[cfg(any(feature = "classical-nnue", feature = "four-player"))]
@@ -183,7 +187,7 @@ pub fn run(args: JsonArgs) -> Result<()> {
             "--nnue requires a search, generation, match or evaluation"
         );
         match args.action {
-            Action::NnueLayout => return nnue::layout(),
+            Action::NnueLayout { king_zones } => return nnue::layout(king_zones),
             Action::NnueGenerate(options) => return nnue::generate(options, args.nnue.as_deref()),
             Action::NnueMatch(options) => return nnue::play_match(options, args.nnue.as_deref()),
             _ => {}

@@ -131,7 +131,17 @@ fn default_adjudicate_score() -> i32 {
     #[cfg(feature = "four-player")]
     3000
 }
-pub fn layout() -> Result<()> {
+pub fn layout(king_zones: bool) -> Result<()> {
+    if king_zones {
+        #[cfg(feature = "minishogi-3d")]
+        {
+            let layout = Layout::with_king_zones().map_err(|e| anyhow!(e))?;
+            println!("{}", serde_json::to_string(&layout)?);
+            return Ok(());
+        }
+        #[cfg(not(feature = "minishogi-3d"))]
+        anyhow::bail!("this rule has no king zones");
+    }
     let layout = Layout::new().map_err(|e| anyhow!(e))?;
     #[cfg(not(feature = "four-player"))]
     let layout = {
