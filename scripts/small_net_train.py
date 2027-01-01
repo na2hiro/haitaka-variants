@@ -162,9 +162,30 @@ def configure_classical_layout(args, parser):
         parser.error("invalid classical feature table size")
 
 
+def king_zones():
+    """The layout's king zones: rows are written without them and moved here."""
+    return CLASSICAL_LAYOUT.get("kingZones") if FAMILY == "classical" else None
+
+
+def zone_rows(indices, counts):
+    """Turn each position to its own king and move its rows to the king's zone."""
+    zones, device = king_zones(), indices.device
+    base, start = zones["base"], zones["kingStart"]
+    if "tensors" not in zones or zones["tensors"][0].device != device:
+        zones["tensors"] = [torch.tensor(zones[name], device=device, dtype=torch.int32)
+                            for name in ("zone", "symmetry", "turnedRows")]
+    zone, symmetry, turned = zones["tensors"]
+    mask = torch.arange(indices.shape[1], device=device).unsqueeze(0) < counts.unsqueeze(1)
+    king = mask & (indices >= start) & (indices < start + len(zone))
+    square = ((indices - start) * king).sum(1).long()
+    rows = turned[(symmetry[square].unsqueeze(1) * base + indices).long()]
+    return rows + zone[square].unsqueeze(1) * base
+
+
 def train_rows():
     if FAMILY == "classical":
-        return serialized_rows()
+        # Zoned layouts train a shared copy of the rows next to the zones.
+        return serialized_rows() + (king_zones()["base"] if king_zones() else 0)
     return {"king-free": king_free_rows(), "king-zone9": KZ_TRAIN_ROWS}.get(FAMILY, HALFKA_TRAIN_ROWS)
 
 
@@ -295,6 +316,31 @@ class DenseBag(torch.autograd.Function):
         return total, None, None
 
 
+class GatherBag(torch.autograd.Function):
+    """EmbeddingBag for a GPU and a large table with few rows per position: add
+    one feature slot at a time instead of multiplying by the whole table."""
+
+    @staticmethod
+    def forward(ctx, weight, indices, counts):
+        width = int(counts.max())
+        indices = indices[:, :width].long()
+        mask = torch.arange(width, device=indices.device) < counts.unsqueeze(1)
+        ctx.save_for_backward(indices, mask)
+        ctx.rows = len(weight)
+        total = torch.zeros(len(counts), weight.shape[1], device=weight.device)
+        for slot in range(width):
+            total += weight[indices[:, slot]] * mask[:, slot:slot + 1]
+        return total
+
+    @staticmethod
+    def backward(ctx, grad):
+        indices, mask = ctx.saved_tensors
+        total = torch.zeros(ctx.rows, grad.shape[1], device=grad.device)
+        for slot in range(indices.shape[1]):
+            total.index_add_(0, indices[:, slot], grad * mask[:, slot:slot + 1])
+        return total, None, None
+
+
 def bag_inputs(indices, counts):
     width = indices.shape[1]
     mask = torch.arange(width).unsqueeze(0) < counts.unsqueeze(1)
@@ -322,7 +368,7 @@ class SmallNet(nn.Module):
             w[:, l1:] = 0.0
             if FAMILY == "classical":
                 values = torch.tensor(CLASSICAL_LAYOUT["material"]) / NNUE2SCORE
-                w[:, l1:] = values.unsqueeze(1)
+                w[:len(values), l1:] = values.unsqueeze(1)
             elif FAMILY == "king-free":
                 w[:PIECE_INDICES, l1:] = mat.unsqueeze(1).expand(-1, PSQT_BUCKETS)
             elif FAMILY == "king-zone9":
@@ -358,6 +404,14 @@ class SmallNet(nn.Module):
                     values = torch.tensor(CLASSICAL_LAYOUT["handcrafted"]) / NNUE2SCORE
                     w[:, l1:] = values.unsqueeze(1)
                     self.out.weight.zero_()
+                if king_zones():
+                    # The zones start as zero residuals over the shared rows.
+                    base = king_zones()["base"]
+                    real = serialized_rows()
+                    sigma = math.sqrt(1.0 / base)
+                    w[real:, :l1].uniform_(-sigma, sigma, generator=g)
+                    w[real:, l1:] = w[:base, l1:]
+                    w[:real] = 0.0
                 if FAMILY == "halfka":
                     w[HALFKA_ROWS:, :] = 0.0
                     w[:HALFKA_REAL, l1:] = mat.repeat(SQUARES).unsqueeze(1).expand(-1, PSQT_BUCKETS)
@@ -367,14 +421,19 @@ class SmallNet(nn.Module):
                     w[:KZ_REAL, l1:] = mat_base.repeat(KZ_ZONES).unsqueeze(1).expand(-1, PSQT_BUCKETS)
 
     def forward(self, black, nb, white, nw, stm, bucket):
+        weight = self.ft.weight
+        if king_zones():
+            black, white = zone_rows(black, nb), zone_rows(white, nw)
+            weight = coalesced(weight)
         if black.device.type == "cpu":
             fb, ob = bag_inputs(black, nb)
             fw, ow = bag_inputs(white, nw)
-            ab = self.ft(fb, ob)
-            aw = self.ft(fw, ow)
+            ab = nn.functional.embedding_bag(fb, weight, ob, mode="sum")
+            aw = nn.functional.embedding_bag(fw, weight, ow, mode="sum")
         else:
-            ab = DenseBag.apply(self.ft.weight, black, nb)
-            aw = DenseBag.apply(self.ft.weight, white, nw)
+            bag = GatherBag if king_zones() else DenseBag
+            ab = bag.apply(weight, black, nb)
+            aw = bag.apply(weight, white, nw)
         black_to_move = (stm == 0).unsqueeze(1)
         us = torch.where(black_to_move, ab, aw)
         them = torch.where(black_to_move, aw, ab)
@@ -454,8 +513,17 @@ def evaluate(model, data, k, batch=32768):
 
 
 # ---- export -----------------------------------------------------------------
+def coalesced(weight):
+    """Zone rows with the shared rows added."""
+    base = king_zones()["base"]
+    real = serialized_rows()
+    return (weight[:real].view(-1, base, weight.shape[1]) + weight[real:]).view(real, -1)
+
+
 def coalesced_ft(model):
     w = model.ft.weight.detach()
+    if king_zones():
+        return coalesced(w)
     if FAMILY in ("king-free", "classical"):
         return w
     if FAMILY == "king-zone9":
@@ -549,6 +617,8 @@ def integer_reference(path, data, l1, limit):
     for i in range(n):
         acc, ps = [], []
         for idx, cnt in ((data.black[i], data.nb[i]), (data.white[i], data.nw[i])):
+            if king_zones():
+                idx = zone_rows(torch.from_numpy(idx.astype(np.int32)).unsqueeze(0), cnt.view(1))[0].numpy()
             rows = np.asarray(idx[: int(cnt)]).astype(np.int64)
             rows = rows[rows < nrows]  # drop factorizer virtual rows
             a = ftb + ftw[rows].sum(0)

@@ -35,10 +35,21 @@ impl ClassicalNnue {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, NnueError> {
         let layout = FeatureLayout::new().map_err(NnueError::new)?;
-        let transformer_hash = layout.feature_hash ^ (2 * WIDTH) as u32;
-        let network_hash = transformer_hash ^ output_layer_hash_for_transformer_width(WIDTH);
         let mut reader = ByteReader::new(bytes);
-        if reader.read_u32()? != VERSION || reader.read_u32()? != network_hash {
+        let (version, hash) = (reader.read_u32()?, reader.read_u32()?);
+        let hashes = |feature_hash: u32| {
+            let transformer = feature_hash ^ (2 * WIDTH) as u32;
+            let network = transformer ^ output_layer_hash_for_transformer_width(WIDTH);
+            (transformer, network)
+        };
+        #[cfg(feature = "minishogi-3d")]
+        let layout = if hash == hashes(layout.feature_hash).1 {
+            layout
+        } else {
+            FeatureLayout::with_king_zones().map_err(NnueError::new)?
+        };
+        let (transformer_hash, network_hash) = hashes(layout.feature_hash);
+        if version != VERSION || hash != network_hash {
             return Err(NnueError::new(
                 "incompatible classical NNUE version, rule layout or L1 width",
             ));
