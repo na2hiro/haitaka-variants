@@ -3955,9 +3955,6 @@ fn package(args: PackageArgs) -> Result<()> {
 }
 
 fn package_in_staging(args: PackageArgs, staging: &Path) -> Result<()> {
-    if cfg!(feature = "zoshoku") && args.nnue.is_some() {
-        bail!("zoshoku NNUE packages are not supported");
-    }
     if staging.exists() {
         fs::remove_dir_all(&staging).with_context(|| format!("remove {}", staging.display()))?;
     }

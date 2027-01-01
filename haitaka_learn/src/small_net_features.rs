@@ -32,7 +32,7 @@ pub const MAX_FEATURES: usize = 96;
 /// donor rows per piece than DonorSingleEff.
 pub const KING_FREE_MAX_FEATURES: usize = if cfg!(feature = "anki") {
     256
-} else if cfg!(feature = "antouzai") {
+} else if cfg!(any(feature = "antouzai", feature = "zoshoku")) {
     128
 } else {
     MAX_FEATURES
@@ -123,6 +123,7 @@ pub fn export(input: &Path, output: &Path, family: ExportFamily) -> Result<u64> 
     // Some variant positions reached in play fail Board::from_sfen's standard-shogi validity
     // check (seen in Haimen self-play). Skip those few rows instead of aborting the export.
     let mut skipped = 0u64;
+    let mut too_long = 0u64;
     let mut first_skip: Option<String> = None;
     for record in bytes.chunks_exact(RECORD_BYTES) {
         let packed: &[u8; PACKED_SFEN_BYTES] = record[..PACKED_SFEN_BYTES].try_into()?;
@@ -151,6 +152,11 @@ pub fn export(input: &Path, output: &Path, family: ExportFamily) -> Result<u64> 
                 king_zone9_rows(&board, Color::White),
             ),
         };
+        // Long 増殖将棋 games outgrow the row; those few positions are left out.
+        if cfg!(feature = "zoshoku") && black.len().max(white.len()) > max_features {
+            too_long += 1;
+            continue;
+        }
         for list in [&black, &white] {
             if list.len() > max_features {
                 bail!("{} active features exceed MAX_FEATURES", list.len());
@@ -184,6 +190,9 @@ pub fn export(input: &Path, output: &Path, family: ExportFamily) -> Result<u64> 
         rows += 1;
     }
     writer.flush()?;
+    if too_long > 0 {
+        eprintln!("left out {too_long} positions with more than {max_features} active features");
+    }
     if let Some(first) = &first_skip {
         eprintln!("skipped {skipped} records that do not decode to a valid board; first: {first}");
     }

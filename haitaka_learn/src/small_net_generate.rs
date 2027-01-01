@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use crate::dataset::pack_board_for_training;
+use crate::dataset::{pack_board_for_training, training_record_fits};
 
 const MATE_THRESHOLD: i32 = 29_000;
 const SCORE_CLIP: i32 = 12_000;
@@ -196,7 +196,10 @@ fn play_game(index: u64, args: &GenerateArgs, teacher: &Teacher) -> Result<GameO
         out.nodes += nodes;
         let Some(mut mv) = mv else { break };
         if let Some(score) = score {
-            if score.abs() < MATE_THRESHOLD && ply >= args.record_from_ply {
+            if score.abs() < MATE_THRESHOLD
+                && ply >= args.record_from_ply
+                && training_record_fits(&board)
+            {
                 let packed = pack_board_for_training(&board)?;
                 let clipped = score.clamp(-SCORE_CLIP, SCORE_CLIP) as i16;
                 pending.push((packed, clipped, ply, board.side_to_move()));
