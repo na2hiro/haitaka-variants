@@ -15,6 +15,10 @@ macro_rules! ordinary_rule {
             const INVENTORY: &'static [usize] = $inventory;
             const INVENTORY_MULTIPLIER: usize = 1;
             const CONVERTS_INVENTORY: bool = Self::ID == 20;
+            /// 八方桂 (20): a captured knight changes into the other side's kind.
+            fn inventory_group(base: usize) -> usize {
+                if Self::ID == 20 && base == 7 { 2 } else { base }
+            }
             const CACHE_ROYALS: bool = true;
             const CAPTURE_SUPPORT: i8 = match Self::ID {
                 112 => 1,

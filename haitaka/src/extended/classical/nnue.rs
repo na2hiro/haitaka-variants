@@ -366,10 +366,6 @@ impl<R: FeatureRule> FeatureLayout<R> {
             max_pieces,
             max_active,
         } = R::counts();
-        // Conversion keeps the piece total, but reserve slots count each species.
-        if R::CONVERTS_INVENTORY && R::Hands::ENABLED {
-            return Err("classical NNUE requires fixed piece inventories".into());
-        }
         if max_pieces == 0 || max_active > row_capacity::<R>() {
             return Err("classical NNUE inventory exceeds feature row capacity".into());
         }
@@ -411,7 +407,7 @@ impl<R: FeatureRule> FeatureLayout<R> {
             let slots = if stone {
                 STONE_HAND_SLOTS
             } else if R::in_reserve(PieceId(index as u16)) {
-                R::INVENTORY[def.base] * multiplier
+                R::inventory_limit(def.base)
             } else {
                 0
             };
@@ -1373,6 +1369,47 @@ mod tests {
             }
             assert_eq!(wrapped.stack, vec![root]);
         }
+    }
+
+    /// Captured knights change kind, so one side can hold all four as one piece.
+    #[test]
+    #[cfg(feature = "happokei")]
+    fn converted_knights_fit_in_one_hand() {
+        let position = |knights: u16| {
+            serde_json::json!({
+                "schemaVersion":3,"ruleId":Selected::ID,"position":{
+                    "sideToMove":0,"pieces":[
+                        {"at":[5,9],"piece":"ah","color":0},
+                        {"at":[5,1],"piece":"ah","color":1},
+                        {"at":[4,4],"piece":"aa","color":0},
+                        {"at":[4,3],"piece":"be","color":1}
+                    ],"hands":[{"ac":knights},{}],"state":{}
+                }
+            })
+            .to_string()
+        };
+        // Together with the one on the board, the fifth knight is one too many.
+        assert!(ClassicalGame::<Selected>::parse(&position(4)).is_err());
+        let model = Sentinel(FeatureLayout::new().unwrap());
+        let mut game = ClassicalGame::<Selected>::parse(&position(3)).unwrap();
+        let root = refresh(&model, game.current());
+        let mut wrapped = NnueGame {
+            game: &mut game,
+            model: &model,
+            stack: vec![root],
+        };
+        let capture = wrapped.game.moves().into_iter().find(
+            |mv| matches!(mv, ClassicalMove::Move { from: [4,4], path, .. } if path[..] == [[4,3]]),
+        );
+        wrapped.push(capture.unwrap());
+        let knight = Selected::PIECES.iter().position(|p| p.id == "ac").unwrap();
+        let current = wrapped.game.current();
+        assert_eq!(current.hands.count(0, PieceId(knight as u16)), 4);
+        let rows: std::collections::BTreeSet<_> = model.0.rows(current, 0).collect();
+        assert_eq!(rows.len(), model.0.rows(current, 0).count());
+        assert!(rows.contains(&model.0.hand_row(knight, 0, 3)));
+        wrapped.pop();
+        assert_eq!(wrapped.stack, vec![root]);
     }
 
     #[test]
