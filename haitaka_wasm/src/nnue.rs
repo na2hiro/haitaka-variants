@@ -61,7 +61,7 @@ const PLAIN_RULE_ID: u32 = if cfg!(any(feature = "small-board", feature = "heian
     haitaka::SelectedRule::RULE_ID
 } else {
     let mut id = 0u32;
-    let rules: [(bool, u32); 15] = [
+    let rules: [(bool, u32); 16] = [
         (cfg!(feature = "oute"), 34),
         (cfg!(feature = "sanmaime"), 35),
         (cfg!(feature = "inochinotokin"), 152),
@@ -74,6 +74,7 @@ const PLAIN_RULE_ID: u32 = if cfg!(any(feature = "small-board", feature = "heian
         (cfg!(feature = "nakamaware"), 24),
         (cfg!(feature = "fushiyo"), 54),
         (cfg!(feature = "share"), 57),
+        (cfg!(feature = "zoshoku"), 93),
         (cfg!(feature = "babanuki"), 143),
         (cfg!(feature = "tensuu"), 146),
         (cfg!(feature = "suika"), 155),
@@ -144,6 +145,13 @@ const HALFKAV2_REAL_FEATURES: usize = SQUARES * PIECE_INDICES;
 /// shares one king plane because the own king is implied by the offset).
 const KING_FREE_ENEMY_KING_OFFSET: usize = PIECE_INDICES;
 const KING_FREE_BASE_FEATURES: usize = PIECE_INDICES + SQUARES;
+/// 人間将棋: one row per square and color for a piece that has not moved yet (mate
+/// wins only once every remaining piece has moved). The block follows the base rows.
+const UNMOVED_FEATURES: usize = if cfg!(feature = "ningenshogi") {
+    Color::NUM * SQUARES
+} else {
+    0
+};
 /// Own-king zones: 3 file groups x 3 rank groups (back rank, second rank, rest).
 const KING_ZONES: usize = 9;
 const KING_ZONE_BASE_FEATURES: usize = KING_ZONES * KING_FREE_BASE_FEATURES;
@@ -443,7 +451,7 @@ impl FeatureFamily {
             Self::KingZone9ADonorSingle => KING_ZONE_BASE_FEATURES + DONOR_SINGLE_REAL_FEATURES,
             Self::KingFreeADonorPair => KING_FREE_BASE_FEATURES + DONOR_PAIR_REAL_FEATURES,
             Self::KingFreeADonorKnight8 => KING_FREE_BASE_FEATURES + DONOR_KNIGHT8_REAL_FEATURES,
-            Self::KingFreeA => KING_FREE_BASE_FEATURES,
+            Self::KingFreeA => KING_FREE_BASE_FEATURES + UNMOVED_FEATURES,
         }
     }
 
@@ -483,6 +491,9 @@ impl FeatureFamily {
             Self::KingZone9ADonorSingle => 192,
             Self::KingFreeADonorPair => 256,
             Self::KingFreeADonorKnight8 => 512,
+            // 増殖将棋 has up to 81 pieces on the board and 18 counted copies of each
+            // hand piece; 人間将棋 adds a row per unmoved piece.
+            Self::KingFreeA if cfg!(feature = "zoshoku") => 512,
             Self::KingFreeA => 128,
         }
     }
@@ -902,9 +913,6 @@ impl NnueModel {
                 "NNUE_UNSUPPORTED_RULESET: 9x9 models cannot be loaded by {}",
                 haitaka::SelectedRule::NAME
             )));
-        }
-        if cfg!(feature = "zoshoku") {
-            return Err(NnueError::new("zoshoku NNUE inference is not supported"));
         }
         let mut reader = ByteReader::new(bytes);
         // A small board loads only its own KingFreeA nets; every 9x9 family is rejected
@@ -1958,12 +1966,8 @@ fn build_feature_delta(
     // Diff the actual parent/child counts (sharing, cancellation, and fusion).
     for color in Color::ALL {
         for piece in HAND_PIECES {
-            let before = parent_board.num_in_hand(color, piece) as usize;
-            let after = child_board.num_in_hand(color, piece) as usize;
-            assert!(
-                before <= POCKETS && after <= POCKETS,
-                "NNUE hand inventory exceeds feature capacity"
-            );
+            let before = hand_feature_count(parent_board, color, piece);
+            let after = hand_feature_count(child_board, color, piece);
             for ordinal in after..before {
                 delta.push_removed(hand_feature_index(
                     perspective,
@@ -1984,7 +1988,40 @@ fn build_feature_delta(
             }
         }
     }
+
+    // A piece that leaves its square has moved, and a captured one is gone: the
+    // block only ever loses rows.
+    #[cfg(feature = "ningenshogi")]
+    if family == FeatureFamily::KingFreeA {
+        for square in parent_board.unmoved_pieces() & !child_board.unmoved_pieces() {
+            let color = parent_board
+                .color_on(square)
+                .expect("unmoved piece should be on the board");
+            delta.push_removed(unmoved_feature_index(perspective, color, square));
+        }
+    }
     delta
+}
+
+/// Copies of a hand piece that have a feature row. Hands grow without bound in
+/// 増殖将棋: every copy from the 18th on shares one state.
+fn hand_feature_count(board: &Board, color: Color, piece: Piece) -> usize {
+    let count = board.num_in_hand(color, piece) as usize;
+    if cfg!(feature = "zoshoku") {
+        return count.min(POCKETS);
+    }
+    assert!(
+        count <= POCKETS,
+        "NNUE hand inventory exceeds feature capacity"
+    );
+    count
+}
+
+/// Row of an unmoved piece on `square` (own pieces first).
+#[cfg(feature = "ningenshogi")]
+fn unmoved_feature_index(perspective: Color, color: Color, square: Square) -> usize {
+    let color_offset = if color == perspective { 0 } else { SQUARES };
+    KING_FREE_BASE_FEATURES + color_offset + orient_square(square, perspective)
 }
 
 fn active_features(
@@ -2022,12 +2059,7 @@ fn active_features(
 
     for &color in &[Color::Black, Color::White] {
         for &piece in &HAND_PIECES {
-            let count = board.num_in_hand(color, piece) as usize;
-            assert!(
-                count <= POCKETS,
-                "NNUE hand inventory exceeds feature capacity"
-            );
-            for copy_index in 0..count {
+            for copy_index in 0..hand_feature_count(board, color, piece) {
                 features.push(hand_feature_index(
                     perspective,
                     king_offset,
@@ -2036,6 +2068,16 @@ fn active_features(
                     copy_index,
                 ));
             }
+        }
+    }
+
+    #[cfg(feature = "ningenshogi")]
+    if family == FeatureFamily::KingFreeA {
+        for square in board.unmoved_pieces() {
+            let color = board
+                .color_on(square)
+                .expect("unmoved piece should be on the board");
+            features.push(unmoved_feature_index(perspective, color, square));
         }
     }
 
@@ -3738,6 +3780,77 @@ mod tests {
         }
     }
 
+    /// 増殖将棋 adds two copies per capture and 人間将棋 tracks unmoved pieces; both
+    /// must update incrementally to the same accumulator as a full refresh.
+    #[test]
+    #[cfg(any(feature = "zoshoku", feature = "ningenshogi"))]
+    fn growing_hands_and_unmoved_pieces_update_incrementally() {
+        let model = synthetic_donor_model(FeatureFamily::KingFreeA);
+        let mut seed = 0x9e37_79b9u32;
+        let (mut largest_hand, mut fewest_unmoved) = (0, usize::MAX);
+        for _ in 0..16 {
+            let mut board = Board::startpos();
+            let mut state = model.build_position_state_full(&board);
+            for _ in 0..400 {
+                let mut moves = Vec::new();
+                board.generate_moves(|m| {
+                    moves.extend(m);
+                    false
+                });
+                // Prefer captures, so the hands outgrow their rows.
+                let captures: Vec<_> = moves
+                    .iter()
+                    .copied()
+                    .filter(|m| matches!(m, Move::BoardMove { to, .. } if board.piece_on(*to).is_some()))
+                    .collect();
+                let pool = if captures.is_empty() {
+                    &moves
+                } else {
+                    &captures
+                };
+                if pool.is_empty() {
+                    break;
+                }
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let mv = pool[(seed >> 8) as usize % pool.len()];
+                let mut child = board.clone();
+                child.play_unchecked(mv);
+                if !child.has(Color::Black, Piece::King) || !child.has(Color::White, Piece::King) {
+                    break;
+                }
+                let next = model.apply_move(&board, &child, &state, mv);
+                assert_eq!(
+                    next,
+                    model.build_position_state_full(&child),
+                    "{board} {mv}"
+                );
+                largest_hand = largest_hand.max(child.num_in_hand(Color::Black, Piece::Pawn));
+                #[cfg(feature = "ningenshogi")]
+                {
+                    let active = active_features(
+                        &child,
+                        Color::White,
+                        child.king(Color::White),
+                        FeatureFamily::KingFreeA,
+                    );
+                    let unmoved = active
+                        .iter()
+                        .filter(|&&row| row >= KING_FREE_BASE_FEATURES)
+                        .count();
+                    assert_eq!(unmoved, child.unmoved_pieces().len() as usize);
+                    fewest_unmoved = fewest_unmoved.min(unmoved);
+                }
+                board = child;
+                state = next;
+            }
+        }
+        if cfg!(feature = "zoshoku") {
+            assert!(largest_hand > 18, "{largest_hand}");
+        } else {
+            assert!(fewest_unmoved < 20, "{fewest_unmoved}");
+        }
+    }
+
     #[test]
     #[cfg(not(feature = "zoshoku"))]
     fn hand_rules_incremental_matches_full_inventory_updates() {
@@ -3798,18 +3911,6 @@ mod tests {
                     capture
                 ),
                 model.build_position_state_full(&child)
-            );
-        }
-    }
-
-    #[test]
-    fn hand_rules_nnue_rejects_growth_before_reading_model() {
-        if cfg!(feature = "zoshoku") {
-            assert!(
-                NnueModel::from_bytes(&[])
-                    .unwrap_err()
-                    .to_string()
-                    .contains("zoshoku")
             );
         }
     }
@@ -4345,7 +4446,7 @@ mod small_board_tests {
     #[test]
     fn win_condition_builds_read_their_own_king_free_header() {
         assert_eq!(SQUARES, 81);
-        assert_eq!(KING_FREE_BUILD_FEATURES, 1944);
+        assert_eq!(KING_FREE_BUILD_FEATURES, 1944 + UNMOVED_FEATURES);
         assert!(KING_FREE_BUILD_SUPPORTED);
         assert_ne!(PLAIN_RULE_ID, 0);
         let mut bytes = Vec::new();

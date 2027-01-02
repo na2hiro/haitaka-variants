@@ -303,6 +303,9 @@ const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
     feature = "babanuki",
     feature = "tensuu",
     feature = "suika",
+    // +49 [+10, +88] with the small network; -19 with the handcrafted
+    // evaluation, which the network replaces.
+    feature = "zoshoku",
 )) {
     "poskey,lmr,nmp,rfp"
 } else if cfg!(not(any(
@@ -317,9 +320,9 @@ const RECOMMENDED_SPEC: &str = if cfg!(feature = "tennouzan") {
     // Standard shogi: +19 [-19, +57], in line with the rules above.
     "poskey,lmr,nmp,rfp"
 } else {
-    // Board rules without a measurement, 増殖将棋 (zoshoku, -19) and
-    // 手数将棋 (tesushogi, not measurable), and 対面将棋 (taimen), where
-    // every measured bundle stayed at or below zero.
+    // Board rules without a measurement, 手数将棋 (tesushogi, not
+    // measurable), and 対面将棋 (taimen), where every measured bundle stayed
+    // at or below zero.
     "none"
 };
 
@@ -477,11 +480,10 @@ mod tests {
         let bundle = "poskey,lmr,nmp,rfp";
         if cfg!(any(
             feature = "taimen",
-            feature = "zoshoku",
             feature = "tesushogi"
         )) {
             assert_eq!(recommended_spec(), "none");
-        } else if cfg!(feature = "ningenshogi") {
+        } else if cfg!(any(feature = "ningenshogi", feature = "zoshoku")) {
             assert_eq!(recommended_spec(), bundle);
         } else if cfg!(not(any(
             feature = "donor-category",

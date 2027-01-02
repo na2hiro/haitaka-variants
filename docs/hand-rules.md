@@ -64,8 +64,10 @@ inferring the complement of the standard stock.
 
 All seven rules support handcrafted evaluation, native/USI play, WASM, and
 packaging. R5 NNUE training and inference support six rules; `zoshoku` is
-rejected before learning or loading a network. Its unbounded material growth
-requires a separate data/feature format. R5 terminal King positions are
+rejected before learning or loading such a network, because its material grows
+without bound. It uses the small king-free network instead: hand counts above
+18 share one feature, and data generation leaves out positions with more than
+60 pieces (see `small_net_generate` and `scripts/small_net_train.py`). R5 terminal King positions are
 adjudicated before feature extraction and are not stored as NNUE inputs.
 
 TuyouraOu11 SFNN keeps its original 38-nonking material contract: `share`

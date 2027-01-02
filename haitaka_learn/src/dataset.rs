@@ -6336,17 +6336,23 @@ fn write_training_entry(
     Ok(())
 }
 
+/// Whether the 64-byte record can hold the board. It has room for 60 pieces, which
+/// only 増殖将棋 can exceed (two hand copies per capture, dropped again).
+pub(crate) fn training_record_fits(board: &Board) -> bool {
+    board.occupied().len() <= 60
+}
+
 pub(crate) fn pack_board_for_training(board: &Board) -> Result<[u8; PACKED_SFEN_BYTES]> {
     ensure!(
-        !cfg!(feature = "zoshoku"),
-        "zoshoku NNUE training is not supported"
+        training_record_fits(board),
+        "too many pieces on the board for a 64-byte training record"
     );
     ensure!(
         board.has(Color::Black, Piece::King) && board.has(Color::White, Piece::King),
         "terminal king-capture positions are not NNUE inputs"
     );
     ensure!(
-        board.hands().iter().flatten().all(|&n| n <= 18),
+        cfg!(feature = "zoshoku") || board.hands().iter().flatten().all(|&n| n <= 18),
         "inventory exceeds R5 NNUE capacity"
     );
     ensure!(
@@ -6362,12 +6368,24 @@ pub(crate) fn pack_board_for_training(board: &Board) -> Result<[u8; PACKED_SFEN_
     let trainer_black_king = trainer_square_index(board.king(Color::White));
     writer.write_n_bits(trainer_white_king as u32, 7);
     writer.write_n_bits(trainer_black_king as u32, 7);
+    // 人間将棋: one bit per piece, set while it has not moved (kings here, the others
+    // after their piece code).
+    #[cfg(feature = "ningenshogi")]
+    for color in [Color::Black, Color::White] {
+        writer.write_one_bit(board.unmoved_pieces().has(board.king(color)));
+    }
 
     let mut trainer_board = [None; 81];
+    #[cfg(feature = "ningenshogi")]
+    let mut trainer_unmoved = [false; 81];
     for square_index in 0..Square::NUM {
         let square = Square::index_const(square_index);
         if let Some(colored) = board.colored_piece_on(square) {
             let trainer_square = trainer_square_index(square);
+            #[cfg(feature = "ningenshogi")]
+            {
+                trainer_unmoved[trainer_square] = board.unmoved_pieces().has(square);
+            }
             trainer_board[trainer_square] = Some(TrainerPiece {
                 color: invert_color(colored.color),
                 piece_type: trainer_piece_type(colored.piece),
@@ -6384,7 +6402,11 @@ pub(crate) fn pack_board_for_training(board: &Board) -> Result<[u8; PACKED_SFEN_
 
             match trainer_board[square_index] {
                 None => writer.write_huffman_empty(),
-                Some(piece) => writer.write_board_piece(piece),
+                Some(piece) => {
+                    writer.write_board_piece(piece);
+                    #[cfg(feature = "ningenshogi")]
+                    writer.write_one_bit(trainer_unmoved[square_index]);
+                }
             }
         }
     }
@@ -6428,6 +6450,13 @@ pub(crate) fn unpack_board_from_training(packed: &[u8; PACKED_SFEN_BYTES]) -> Re
         "invalid packed king squares"
     );
 
+    #[cfg(feature = "ningenshogi")]
+    let mut trainer_unmoved = [false; 81];
+    #[cfg(feature = "ningenshogi")]
+    for king in [white_king, black_king] {
+        trainer_unmoved[king] = reader.read_one_bit()?;
+    }
+
     let mut trainer_board = [None; 81];
     trainer_board[white_king] = Some(TrainerPiece {
         color: TrainerColor::White,
@@ -6444,6 +6473,10 @@ pub(crate) fn unpack_board_from_training(packed: &[u8; PACKED_SFEN_BYTES]) -> Re
                 continue;
             }
             trainer_board[square] = reader.read_board_piece()?;
+            #[cfg(feature = "ningenshogi")]
+            if trainer_board[square].is_some() {
+                trainer_unmoved[square] = reader.read_one_bit()?;
+            }
         }
     }
 
@@ -6519,8 +6552,22 @@ pub(crate) fn unpack_board_from_training(packed: &[u8; PACKED_SFEN_BYTES]) -> Re
     };
     let hand_text = trainer_hands_sfen(&hands)?;
     let sfen = format!("{board_text} {side} {hand_text} {fullmove}");
-    Board::from_training_sfen(&sfen)
-        .map_err(|err| anyhow!("decoded packed board is invalid ({sfen}): {err}"))
+    let board = Board::from_training_sfen(&sfen)
+        .map_err(|err| anyhow!("decoded packed board is invalid ({sfen}): {err}"))?;
+    #[cfg(feature = "ningenshogi")]
+    let board = {
+        let mut board = board;
+        let mut unmoved = haitaka::BitBoard::EMPTY;
+        for square_index in 0..Square::NUM {
+            let square = Square::index_const(square_index);
+            if trainer_unmoved[trainer_square_index(square)] {
+                unmoved |= square.bitboard();
+            }
+        }
+        board.set_unmoved_pieces(unmoved);
+        board
+    };
+    Ok(board)
 }
 
 fn trainer_piece_sfen(piece: TrainerPiece) -> Result<String> {
@@ -6660,9 +6707,9 @@ fn trainer_hand_counts(board: &Board) -> [[u8; 10]; 2] {
             Piece::Rook,
             Piece::Gold,
         ] {
+            // Copies past the 18th have no feature row (増殖将棋).
             counts[trainer_color as usize][trainer_piece_type(piece)] =
-                u8::try_from(board.num_in_hand(color, piece))
-                    .expect("validated training hand count");
+                board.num_in_hand(color, piece).min(18) as u8;
         }
     }
     counts
@@ -6763,6 +6810,60 @@ mod tests {
         InitialCheckpoint, LoadedGenerationConfig as LoadedConfig, TrainingConfig,
     };
     use tempfile::tempdir;
+
+    /// Records keep every feature row: hands stop at 18 copies in 増殖将棋, and
+    /// 人間将棋 keeps which pieces have not moved.
+    #[test]
+    #[cfg(any(feature = "zoshoku", feature = "ningenshogi"))]
+    fn training_records_keep_every_feature_row() {
+        use haitaka_wasm::king_free_active_feature_indices;
+        let (mut seed, mut checked, mut capped) = (0x9e37_79b9u32, 0, 0);
+        for _ in 0..32 {
+            let mut board = Board::startpos();
+            for _ in 0..300 {
+                let mut moves = Vec::new();
+                board.generate_moves(|m| {
+                    moves.extend(m);
+                    false
+                });
+                if moves.is_empty() {
+                    break;
+                }
+                let captures: Vec<_> = moves
+                    .iter()
+                    .copied()
+                    .filter(|m| matches!(m, Move::BoardMove { to, .. } if board.piece_on(*to).is_some()))
+                    .collect();
+                let pool = if captures.is_empty() {
+                    &moves
+                } else {
+                    &captures
+                };
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                board.play_unchecked(pool[(seed >> 8) as usize % pool.len()]);
+                if !board.has(Color::Black, Piece::King) || !board.has(Color::White, Piece::King) {
+                    break;
+                }
+                if !training_record_fits(&board) {
+                    assert!(pack_board_for_training(&board).is_err());
+                    continue;
+                }
+                let restored =
+                    unpack_board_from_training(&pack_board_for_training(&board).unwrap()).unwrap();
+                for perspective in Color::ALL {
+                    assert_eq!(
+                        king_free_active_feature_indices(&restored, perspective),
+                        king_free_active_feature_indices(&board, perspective),
+                        "{board}"
+                    );
+                }
+                checked += 1;
+                capped += usize::from(board.num_in_hand(Color::Black, Piece::Pawn) > 18);
+            }
+        }
+        assert!(checked > 500, "{checked}");
+        assert!(!cfg!(feature = "zoshoku") || capped > 0);
+    }
 
     #[test]
     #[cfg(not(feature = "zoshoku"))]
@@ -7180,6 +7281,8 @@ kind = "handcrafted"
         );
     }
 
+    // The signature decoder reads the plain record; 人間将棋 adds the unmoved bits.
+    #[cfg(not(feature = "ningenshogi"))]
     #[test]
     fn packer_preserves_feature_signature() {
         let board = Board::from_sfen(

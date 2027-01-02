@@ -76,6 +76,17 @@ pub struct GenerateArgs {
     /// captures), so they only add noise (toruichi: -9 -> +131 Elo vs hc).
     #[arg(long)]
     skip_capture_positions: bool,
+    /// Random plies before the recorded part of a game. Lower it for rules that random moves end quickly (hasami-tenbin-hashiotoshi)
+    #[arg(long, default_value_t = 8)]
+    opening_plies: u16,
+    /// Node counts of seat 1, one per game in turn (comma-separated). Handicaps the
+    /// side that wins nearly every game (shishio: the lion), so results vary
+    #[arg(long, value_delimiter = ',')]
+    seat1_nodes: Vec<u32>,
+    /// Seat 1 searches with the handcrafted evaluation while seat 0 uses the teacher
+    /// net (a second handicap beside `seat1_nodes`)
+    #[arg(long)]
+    seat1_handcrafted: bool,
     /// Skip a search iteration unlikely to finish within the node budget (see
     /// `set_iteration_stop_factor`; Board datagen uses 2). 0 searches to the budget.
     #[arg(long, default_value_t = 0)]
@@ -110,6 +121,9 @@ pub struct MatchArgs {
     opponent_nodes_per_move: u32,
     #[arg(long, default_value_t = 200, value_parser = clap::value_parser!(u16).range(7..))]
     max_plies: u16,
+    /// Random plies before a pair of games starts
+    #[arg(long, default_value_t = 6)]
+    opening_plies: u16,
     /// Search the opponent without the decided-endgame score (experiments).
     #[arg(long)]
     opponent_no_mop_up: bool,
@@ -390,19 +404,24 @@ fn generate_game(
         rng(args.seed, index)
     };
     let mut game = if args.board_compatible {
-        let Some(game) = opening(initial, &mut rng, 8)? else {
+        let Some(game) = opening(initial, &mut rng, args.opening_plies)? else {
             return Ok(());
         };
         game
     } else {
-        redraw_opening(initial, &mut rng, 8)?
+        redraw_opening(initial, &mut rng, args.opening_plies)?
     };
     let mut rows = Vec::new();
     let mut adjudication = None;
     let mut streak = 0;
     let mut stuck = None;
-    for ply in 8..args.max_plies {
-        let result = search!(game, u32::MAX, args.nodes_per_move, teacher)?;
+    for ply in args.opening_plies..args.max_plies {
+        let nodes = match args.seat1_nodes.as_slice() {
+            counts @ [_, ..] if game.side_to_move() == 1 => counts[index as usize % counts.len()],
+            _ => args.nodes_per_move,
+        };
+        let teacher = teacher.filter(|_| !(args.seat1_handcrafted && game.side_to_move() == 1));
+        let result = search!(game, u32::MAX, nodes, teacher)?;
         let Some(mut mv) = result.best_move else {
             stuck = stuck_winner(&game);
             break;
@@ -502,7 +521,16 @@ pub fn generate(args: GenerateArgs, teacher: Option<&Path>) -> Result<()> {
     if args.skip_capture_positions {
         settings["skipCapturePositions"] = json!(true);
     }
-    // Absent when off, so runs written before the option keep matching.
+    // These are absent at the default, so runs written before the options keep matching.
+    if args.opening_plies != 8 {
+        settings["openingPlies"] = json!(args.opening_plies);
+    }
+    if !args.seat1_nodes.is_empty() {
+        settings["seat1Nodes"] = json!(args.seat1_nodes);
+    }
+    if args.seat1_handcrafted {
+        settings["seat1Handcrafted"] = json!(true);
+    }
     if args.iteration_stop_factor > 0 {
         settings["iterationStopFactor"] = json!(args.iteration_stop_factor);
     }
@@ -682,7 +710,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
     let mut settings = json!({
         "version":1, "candidateSha256":candidate_hash, "opponentSha256":opponent.as_ref().map(|(_, hash)| hash),
         "pairs":args.pairs, "seed":args.seed, "moveMs":args.move_ms, "maxPlies":args.max_plies,
-        "openingRandomPlies":6,
+        "openingRandomPlies":args.opening_plies,
     });
     if args.nodes_per_move > 0 {
         settings["nodesPerMove"] = args.nodes_per_move.into();
@@ -711,7 +739,7 @@ pub fn play_match(args: MatchArgs, candidate: Option<&Path>) -> Result<()> {
             // Small boards can run out of moves within the random plies;
             // redraw from the same stream (unaffected pairs keep their opening).
             let mut opening_rng = rng(args.seed, i);
-            let initial = redraw_opening(&initial, &mut opening_rng, 6)?;
+            let initial = redraw_opening(&initial, &mut opening_rng, args.opening_plies)?;
             let opponent = opponent.as_ref().map(|(model, _)| model);
             let games: Vec<_> = (0..)
                 .zip(CANDIDATE_SEATS)

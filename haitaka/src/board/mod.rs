@@ -1084,6 +1084,13 @@ impl Board {
         self.unmoved_pieces
     }
 
+    /// Restore the movement history that a SFEN cannot carry: of the pieces on
+    /// the board, only those on `squares` still count as not yet moved.
+    #[cfg(feature = "ningenshogi")]
+    pub fn set_unmoved_pieces(&mut self, squares: BitBoard) {
+        self.unmoved_pieces = squares & self.occupied();
+    }
+
     /// Check if two positions are equivalent.
     ///
     /// Normally the move number is ignored. Tesu Shogi includes both the move

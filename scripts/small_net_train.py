@@ -67,9 +67,13 @@ PLAIN_RULES = {
     "tenjiku-mate": (176, 9, 9),
     "igyoku": (119, 9, 9), "hitomasuou": (126, 9, 9),
     "nakamaware": (24, 9, 9), "fushiyo": (54, 9, 9), "share": (57, 9, 9),
-    "babanuki": (143, 9, 9), "tensuu": (146, 9, 9), "suika": (155, 9, 9),
+    "zoshoku": (93, 9, 9), "babanuki": (143, 9, 9), "tensuu": (146, 9, 9), "suika": (155, 9, 9),
     "heian-8x8": (12, 8, 8), "heian-9x8": (13, 9, 8), "heian-9x9": (14, 9, 9),
 }
+# Plain rules with an extra block after the base rows: 人間将棋 marks unmoved pieces.
+PLAIN_EXTRA_ROWS = {"ningenshogi": 2 * 81}
+# Row slots of plain rules whose hands outgrow the usual 96.
+PLAIN_ROW_WIDTH = {"zoshoku": 128}
 SMALL_BOARD_BLOCK_HASH = 0x534D4231
 M32 = 0xFFFFFFFF
 RULE = "anhoku"
@@ -84,13 +88,13 @@ def configure(rule):
     NON_DROP = (2 * PIECE_TYPE_COUNT - 1) * SQUARES
     PIECE_INDICES = NON_DROP + 2 * (PIECE_TYPE_COUNT - 1) * POCKETS
     BASE = PIECE_INDICES + SQUARES
-    DONOR = 0 if rule in PLAIN_RULES else SQUARES * PIECE_TYPE_COUNT * 2
+    DONOR = PLAIN_EXTRA_ROWS.get(rule, 0) if rule in PLAIN_RULES else SQUARES * PIECE_TYPE_COUNT * 2
     NUM_FEATURES = BASE + DONOR
 
 
 def donor_slots():
     if RULE in PLAIN_RULES:
-        return 0
+        return 1
     return MULTI_DONOR_RULES[RULE][0] if RULE in MULTI_DONOR_RULES else 1
 
 
@@ -129,7 +133,7 @@ def classical_row_capacity():
 
 
 def row_dtype(family):
-    king_free_width = MULTI_DONOR_RULES[RULE][2] if RULE in MULTI_DONOR_RULES else 96
+    king_free_width = MULTI_DONOR_RULES[RULE][2] if RULE in MULTI_DONOR_RULES else PLAIN_ROW_WIDTH.get(RULE, 96)
     width, dtype = {"king-free": (king_free_width, "<u2"), "king-zone9": (128, "<u2"),
                     "classical": (classical_row_capacity(), "<u2")}.get(family, (128, "<u4"))
     count_type, padding = ("<u2", 1) if family == "classical" and width > 255 else ("u1", 3)
